@@ -33,6 +33,15 @@ The first run downloads numpy and scipy for [Pyodide](https://pyodide.org)
 The browser tests need `npm run build` first, and `npx playwright install` the
 first time.
 
+## Deployment
+
+When changes are pushed to `main`, `.github/workflows/web.yml` runs the tests. If they
+all pass, it publishes the build to GitHub Pages. This requires the source to be
+"GitHub Actions" in the Pages section of the repository's settings.
+
+GitHub Pages hosts the app in a subdirectory, so all of its URLs have to be relative.
+The browser tests check this.
+
 ## Test recordings
 
 Run this from the root of the repository to generate a synthetic recording and

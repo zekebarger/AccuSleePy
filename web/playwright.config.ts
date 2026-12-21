@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = 4187
+// GitHub Pages hosts the app in a subdirectory, so test it in one
+const BASE = '/AccuSleePy/'
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -9,7 +11,7 @@ export default defineConfig({
   workers: 4,
   timeout: 60_000,
   expect: { timeout: 30_000 },
-  use: { baseURL: `http://localhost:${PORT}/` },
+  use: { baseURL: `http://localhost:${PORT}${BASE}` },
   projects: [
     { name: 'chromium', use: devices['Desktop Chrome'] },
     { name: 'firefox', use: devices['Desktop Firefox'] },
@@ -19,7 +21,7 @@ export default defineConfig({
   ],
   // test the production build - run "npm run build" first
   webServer: {
-    command: `npm run preview -- --port ${PORT} --strictPort`,
+    command: `npm run preview -- --port ${PORT} --strictPort --base ${BASE}`,
     port: PORT,
     reuseExistingServer: false,
   },

@@ -5,21 +5,24 @@ Status: phase 1 is complete, and phase 2 is built but not deployed (see
 
 ### Where we left off (December 21, 2026)
 
-All of the planned phase 2 features work, and the automated tests pass. The work is
-on the `web-app-plan` branch.
+All of the planned phase 2 features work, and the automated tests pass. Saving has
+been tried by hand in Safari, Firefox, and Chrome. The work is on the `web-app-plan`
+branch. Merging it to `main` will deploy it to GitHub Pages
+(`.github/workflows/web.yml`), but the workflow hasn't run on GitHub yet.
 
 Next steps:
 
-1. Try it by hand (`npm run dev` in `web/`):
-   - Safari and Firefox: open the sample and download the labels twice. Is it clear
-     which file is the newest?
-   - Chrome: save twice. The second time should update the same file without asking.
-   - Score a real recording for about 10 minutes, and note anything that's slower or
-     more awkward than the desktop app.
-2. Polish based on what we find, and try it with a screen reader.
-3. Set up deployment to GitHub Pages, then accusleep.info. That domain currently
-   points to the project's GitHub page. There is no deployment workflow yet, only
-   tests (`.github/workflows/web.yml`, which hasn't run on GitHub yet).
+1. Zeke: do more testing by hand (`npm run dev` in `web/`). Score a real recording for
+   about 10 minutes, and note anything that's slower or more awkward than the desktop
+   app. Then polish based on what we find.
+2. Open a pull request, which runs the tests on GitHub without deploying.
+3. Zeke: when testing is finished, and before merging, turn on GitHub Pages. In the
+   repository's settings, under Pages, set the source to "GitHub Actions". This is
+   waiting on purpose. Until it's done, the deployment job will fail on `main`.
+4. Merge, then try the sample at <https://zekebarger.github.io/AccuSleePy/>.
+5. Move it to accusleep.info, which currently redirects to the project's GitHub page.
+   Settings and unsaved labels are stored separately for each address, so do this
+   before telling people about the app.
 
 Playwright shouldn't be used to launch the installed copy of Firefox
 (`channel: 'moz-firefox'`). Trying this seems to have triggered a pending update.
@@ -215,18 +218,24 @@ not the released Firefox and Safari.
 - [x] Explain how saving works in browsers that can't overwrite files
 - [x] Sample recording so visitors can try it immediately
 - [x] User guide, including a statement that data stays local
-- [ ] Keyboard and color accessibility pass
+- [x] Keyboard and color accessibility pass
   - [x] Every action except dragging a range is available from the keyboard
   - [x] Automated checks (axe) of each screen, in each browser
   - [x] Try it with simulated color blindness
-  - [ ] Try it with a screen reader
+  - [x] Try it with a screen reader (briefly, with VoiceOver)
 - [x] CI for lint, tests, and build
-- [ ] Try the released versions of Firefox and Safari, and saving in Chrome. The
+- [x] Try the released versions of Firefox and Safari, and saving in Chrome. The
       automated tests use Playwright's builds, and can't use Chrome's file dialog.
 - [ ] Deploy to GitHub Pages from `main`, then use accusleep.info
+  - [x] Add a deployment workflow, and run the browser tests in a subdirectory like
+        the one GitHub Pages uses
+  - [ ] Turn on GitHub Pages and deploy, after more testing by hand
+  - [ ] Use accusleep.info
 
 ### Phase 2 decisions
 
+- No more work on screen reader support is planned, since scoring is an entirely visual
+  process. The basic support that's already there seemed to work in VoiceOver.
 - Chrome, Firefox, and Safari are fully supported.
 - Firefox and Safari can't overwrite files, so saving downloads a new copy. This
   is explained before opening a recording, after saving, and in the guide. The

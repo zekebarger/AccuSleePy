@@ -61,3 +61,30 @@ jobs:
 
     - name: Run browser tests
       run: npm run test:e2e -- --project=${{ matrix.browser }}
+
+    # publish the same files that were tested
+    - name: Upload site
+      if: github.event_name == 'push' && matrix.browser == 'chromium'
+      uses: actions/upload-pages-artifact@v5
+      with:
+        path: web/dist
+
+  deploy:
+    # only runs for main, since that's the only branch where pushes start this workflow
+    if: github.event_name == 'push'
+    needs: [ check, browser ]
+    runs-on: ubuntu-latest
+    # if several changes are merged at once, deploy them one at a time
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - name: Deploy to GitHub Pages
+      id: deployment
+      uses: actions/deploy-pages@v5

@@ -39,7 +39,7 @@ async function openRecording(
   epochLength = EPOCH_LENGTH,
 ): Promise<void> {
   // this gives us access to the state of the app
-  await page.goto('/?performance')
+  await page.goto('./?performance')
   await page.locator('#recording').setInputFiles(file)
   if (labels) await page.locator('#labels').setInputFiles(labels)
   await page.locator('#sampling-rate').fill(String(samplingRate))
@@ -256,7 +256,7 @@ test('explain that files are downloaded if they cannot be changed', async ({ pag
 })
 
 test('only mention downloads in browsers that need them', async ({ page, browserName }) => {
-  await page.goto('/')
+  await page.goto('./')
   await expect(page.locator('#open h1')).toBeVisible()
   const notice = page.locator('#copies-only')
   await expect(notice).toBeVisible({ visible: browserName !== 'chromium' })
@@ -419,7 +419,7 @@ test('keep confidence scores', async ({ page }) => {
 })
 
 test('change, import, and export settings', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('./')
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByLabel('Use brain state 0').check()
   await page.getByLabel('Name of brain state 0').fill('REM')
@@ -503,7 +503,7 @@ test('restore labels after closing the page without saving', async ({ page }) =>
 })
 
 test('try the sample recording', async ({ page }) => {
-  await page.goto('/?performance')
+  await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
   await expect(page.locator('#position')).toHaveText('Epoch 1 of 1,440 · 00:00:00.0')
   await page.keyboard.press('u')
@@ -515,7 +515,7 @@ test('has no detectable accessibility problems', async ({ page }) => {
     const { violations } = await new AxeBuilder({ page }).analyze()
     expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([])
   }
-  await page.goto('/')
+  await page.goto('./')
   await check()
   await page.getByRole('button', { name: 'Settings' }).click()
   await check()
