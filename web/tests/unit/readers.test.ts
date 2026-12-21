@@ -109,12 +109,22 @@ describe('readRecording', () => {
     expect([...eeg.read(0, 2), ...emg.read(0, 2)]).toEqual([1, 3, 2, 4])
   })
 
+  it('handles files with the wrong extension', async () => {
+    const parquet = new File([await fixture('snappy.parquet').arrayBuffer()], 'a.csv')
+    expect((await readRecording(parquet, ignoreProgress)).eeg.length).toBe(1000)
+    const csv = new File(['eeg,emg\n1,2\n'], 'a.parquet')
+    expect((await readRecording(csv, ignoreProgress)).eeg.length).toBe(1)
+  })
+
   it.each([
     [fixture('missing.parquet'), 'The EEG has 1 missing or invalid value. The first is sample 2'],
     [fixture('no_emg.parquet'), 'no "emg" column'],
     [new File(['eeg,emg\n1,2\n3,x\n5,\n'], 'a.csv'), 'The EMG has 2 missing or invalid values'],
     [new File(['eeg,emg\n'], 'a.csv'), 'empty'],
     [new File([''], 'a.txt'), 'must be a .csv or .parquet'],
+    [new File(['eeg;emg\n1;2\n'], 'a.csv'), 'separated by commas'],
+    [new File(['EEG,EMG\n1,2\n'], 'a.csv'), 'must be lowercase'],
+    [new File(['PAR1 but not really'], 'a.parquet'), 'damaged or incomplete'],
   ])('rejects invalid files (%#)', async (file, message) => {
     await expect(readRecording(file, ignoreProgress)).rejects.toThrow(message)
   })
@@ -134,5 +144,10 @@ describe('labels', () => {
     const { labels, confidence } = await readLabels(file)
     expect([...labels]).toEqual([1, 2])
     expect([...confidence!]).toEqual([0.5, 0.75])
+    expect(formatLabels(labels, confidence)).toBe(await file.text())
+  })
+
+  it('keeps missing confidence scores', () => {
+    expect(formatLabels([1, 2], [0.5, NaN])).toBe('brain_state,confidence_score\n1,0.5\n2,\n')
   })
 })

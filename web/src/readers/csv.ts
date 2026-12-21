@@ -62,11 +62,15 @@ function parseHeader(line: Uint8Array): string[] {
 /** Find a column, or explain what's wrong with the file. */
 export function findColumn(names: string[], name: string): number {
   const index = names.indexOf(name)
-  if (index === -1) {
-    const found = names.slice(0, 10).map((n) => `"${n}"`).join(', ')
-    throw new Error(`There is no "${name}" column in this file. It contains: ${found}`)
+  if (index !== -1) return index
+  if (names.some((n) => /[;\t]/.test(n))) {
+    throw new Error('The columns in this file must be separated by commas')
   }
-  return index
+  const found = names.slice(0, 10).map((n) => `"${n}"`)
+  throw new Error(
+    `There is no "${name}" column in this file. It contains: ${found.join(', ')}` +
+      (names.some((n) => n.toLowerCase() === name) ? '. Column names must be lowercase.' : ''),
+  )
 }
 
 /**

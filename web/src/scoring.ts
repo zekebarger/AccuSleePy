@@ -1,11 +1,12 @@
-import { BRAIN_STATES, EPOCHS_SHOWN, UNDEFINED_LABEL } from './config'
+import { type Config, UNDEFINED_LABEL } from './config'
 import { UpdateTimer } from './performance'
 import { countDecimals, formatTime } from './plots/canvas'
-import { getStateColor } from './plots/colors'
 import { Detail } from './plots/detail'
 import { Overview } from './plots/overview'
-import { LabelSaver } from './save'
-import { ScoringState } from './state'
+import type { RecoveryStore } from './recovery'
+import { canOverwriteFiles, LabelSaver } from './save'
+import { type Command, getCommand } from './shortcuts'
+import { type Direction, type EpochRange, ScoringState } from './state'
 import type { PreparedRecording } from './worker/protocol'
 
 /** Zoom out by this factor for each step of the scroll wheel */
@@ -14,17 +15,27 @@ const ZOOM_FACTOR = 1.1
 const WHEEL_STEP = 100
 /** Pixels per unit of WheelEvent.deltaY, for each WheelEvent.deltaMode */
 const WHEEL_UNITS = [1, 33, 400]
+/** Changes made by each click on a button */
+const SIGNAL_PAN_STEP = 10
+const BRIGHTNESS_FACTOR = 1.07
+/** Movements shorter than this are clicks, not drags, in pixels */
+const MIN_DRAG = 3
+/** How long to show short messages, in milliseconds */
+const MESSAGE_DURATION = 2500
+/** How long to wait before describing the current epoch to screen readers */
+const ANNOUNCEMENT_DELAY = 400
+
+const UNSAVED = 'Unsaved changes'
+
+const EEG = 0
+const EMG = 1
 
 function getElement<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T
 }
 
-/** Get the digit that was pressed, including on keyboards where that needs shift. */
-export function getDigit(event: Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey'>): number | null {
-  if (event.shiftKey) return null
-  if (/^\d$/.test(event.key)) return Number(event.key)
-  const match = /^Digit(\d)$/.exec(event.code)
-  return match ? Number(match[1]) : null
+function getWheelSteps(event: WheelEvent): number {
+  return (event.deltaY * WHEEL_UNITS[event.deltaMode]) / WHEEL_STEP
 }
 
 /** The screen for viewing and labeling a recording */
@@ -34,95 +45,335 @@ export class ScoringScreen {
   readonly #overview: Overview
   readonly #detail: Detail
   readonly #saver: LabelSaver
+  readonly #recovery: RecoveryStore
+  readonly #confidence: Float64Array | null
   readonly #epochLength: number
-  readonly #digits = new Set(BRAIN_STATES.map(({ digit }) => digit))
+  readonly #names: Map<number, string>
   readonly #position = getElement('position')
   readonly #status = getElement('save-status')
-  #savedVersion = 0
+  readonly #message = getElement('message')
+  readonly #announcement = getElement('announcement')
+  readonly #overlay = getElement<HTMLCanvasElement>('overlay')
+  readonly #detailCanvas = getElement<HTMLCanvasElement>('detail')
+  readonly #openGuide: () => void
   #saving = false
+  #storedVersion = 0
+  /** the label that will be given to a range of epochs, if one is being chosen */
+  #rangeLabel: number | null = null
+  #messageTimer: ReturnType<typeof setTimeout> | undefined
+  #announcementTimer: ReturnType<typeof setTimeout> | undefined
   /** when the first event that hasn't been displayed yet occurred */
   #pendingSince: number | null = null
 
-  constructor(recording: PreparedRecording, labelFilename: string) {
-    this.state = new ScoringState(recording.labels, EPOCHS_SHOWN)
+  constructor(
+    recording: PreparedRecording,
+    config: Config,
+    labelFilename: string,
+    recovery: RecoveryStore,
+    openGuide: () => void,
+  ) {
+    const { brain_states: brainStates } = config
+    this.state = new ScoringState(recording.labels, config.epochs_to_show)
+    this.state.autoscroll = config.autoscroll_state
+    this.#confidence = recording.confidence
     this.#epochLength = recording.epochLength
+    this.#names = new Map(brainStates.map(({ name, digit }) => [digit, name]))
+    this.#names.set(UNDEFINED_LABEL, 'Undefined')
     this.#saver = new LabelSaver(labelFilename)
-    const overviewCanvas = getElement<HTMLCanvasElement>('overview')
-    const overlayCanvas = getElement<HTMLCanvasElement>('overlay')
-    const detailCanvas = getElement<HTMLCanvasElement>('detail')
-    this.#overview = new Overview(this.state, recording, overviewCanvas, overlayCanvas)
-    this.#detail = new Detail(this.state, recording, detailCanvas)
+    this.#recovery = recovery
+    this.#openGuide = openGuide
+    const overview = getElement<HTMLCanvasElement>('overview')
+    this.#overview = new Overview(this.state, recording, brainStates, overview, this.#overlay)
+    this.#detail = new Detail(this.state, recording, brainStates, this.#detailCanvas)
 
-    this.#createLegend()
+    this.#connectControls()
+    this.#connectOverview()
+    this.#connectDetail()
     window.addEventListener('keydown', (event) => this.#onKeyDown(event))
-    getElement('save').addEventListener('click', () => void this.#save())
-
-    overlayCanvas.addEventListener('pointerdown', (event) => {
-      const epoch = event.button === 0 ? this.#overview.getEpochAt(event.offsetX) : null
-      if (epoch === null) return
-      this.state.jump(epoch)
-      this.#requestUpdate(event)
+    window.addEventListener('beforeunload', (event) => {
+      if (this.state.hasUnsavedChanges) event.preventDefault()
     })
-    overlayCanvas.addEventListener('pointermove', (event) => {
-      this.#overview.setHover(event.offsetX)
-      this.#requestUpdate(event)
+    window.addEventListener('pagehide', () => recovery.flush())
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) recovery.flush()
     })
-    overlayCanvas.addEventListener('pointerleave', (event) => {
-      this.#overview.setHover(null)
-      this.#requestUpdate(event)
-    })
-    overlayCanvas.addEventListener(
-      'wheel',
-      (event) => {
-        event.preventDefault()
-        const steps = (event.deltaY * WHEEL_UNITS[event.deltaMode]) / WHEEL_STEP
-        this.state.zoom(ZOOM_FACTOR ** steps)
-        this.#requestUpdate(event)
-      },
-      { passive: false },
-    )
 
     // this also draws everything for the first time
     const observer = new ResizeObserver(() => this.#resize())
-    observer.observe(overviewCanvas)
-    observer.observe(detailCanvas)
+    observer.observe(overview)
+    observer.observe(this.#detailCanvas)
     // the resolution can change without affecting the layout
     window.addEventListener('resize', () => this.#resize())
   }
 
-  #createLegend(): void {
-    const items = [
-      ...BRAIN_STATES.map(({ name, digit }) => [String(digit), name, getStateColor(digit)]),
-      ['⌫', 'Undefined', ''],
-    ]
-    getElement('legend').replaceChildren(
-      ...items.map(([key, name, color]) => {
-        const item = document.createElement('span')
-        const keyElement = document.createElement('kbd')
-        keyElement.textContent = key
-        if (color) keyElement.style.borderBottomColor = color
-        item.append(keyElement, ` ${name}`)
-        return item
-      }),
+  /** Continue from labels that weren't saved last time. */
+  restoreLabels(labels: Int8Array): void {
+    this.state.replaceLabels(labels)
+    this.#draw()
+  }
+
+  #connectControls(): void {
+    const { state } = this
+    const actions: Record<string, () => void> = {
+      undo: () => this.#run({ type: 'undo' }),
+      redo: () => this.#run({ type: 'redo' }),
+      save: () => this.#run({ type: 'save' }),
+      'zoom-in': () => this.#run({ type: 'zoom-in' }),
+      'zoom-out': () => this.#run({ type: 'zoom-out' }),
+      'zoom-reset': () => state.resetZoom(),
+      'previous-different': () => this.#run({ type: 'jump-different', direction: -1 }),
+      'next-different': () => this.#run({ type: 'jump-different', direction: 1 }),
+      'previous-undefined': () => this.#run({ type: 'jump-undefined', direction: -1 }),
+      'next-undefined': () => this.#run({ type: 'jump-undefined', direction: 1 }),
+      brighter: () => this.#overview.adjustBrightness(1 / BRIGHTNESS_FACTOR),
+      dimmer: () => this.#overview.adjustBrightness(BRIGHTNESS_FACTOR),
+      'brightness-reset': () => this.#overview.resetBrightness(),
+      'fewer-epochs': () => state.setEpochsShown(state.epochsShown - 2),
+      'more-epochs': () => state.setEpochsShown(state.epochsShown + 2),
+    }
+    for (const [name, signal] of [
+      ['eeg', EEG],
+      ['emg', EMG],
+    ] as const) {
+      actions[`${name}-larger`] = () => this.#detail.zoomSignal(signal, ZOOM_FACTOR)
+      actions[`${name}-smaller`] = () => this.#detail.zoomSignal(signal, 1 / ZOOM_FACTOR)
+      actions[`${name}-up`] = () => this.#detail.panSignal(signal, SIGNAL_PAN_STEP)
+      actions[`${name}-down`] = () => this.#detail.panSignal(signal, -SIGNAL_PAN_STEP)
+      actions[`${name}-reset`] = () => this.#detail.resetSignal(signal)
+    }
+    const screen = getElement('scoring')
+    screen.addEventListener('click', (event) => {
+      const control = (event.target as Element).closest<HTMLElement>('button, input')
+      if (!control) return
+      const action = actions[control.dataset.action ?? '']
+      if (action) {
+        action()
+        this.#requestUpdate(event)
+      }
+      // After a control is used with the mouse, the space bar should go back to
+      // moving between epochs. (detail is 0 if it was used with the keyboard)
+      if (event.detail > 0) control.blur()
+    })
+
+    const autoscroll = getElement<HTMLInputElement>('autoscroll')
+    autoscroll.checked = state.autoscroll
+    autoscroll.addEventListener('change', () => {
+      state.autoscroll = autoscroll.checked
+    })
+    const boundaries = getElement<HTMLInputElement>('boundaries')
+    boundaries.addEventListener('change', (event) => {
+      this.#detail.showBoundaries = boundaries.checked
+      this.#requestUpdate(event)
+    })
+    if (!canOverwriteFiles()) getElement('save').textContent = 'Download labels'
+  }
+
+  /** Listen to the mouse in the upper plots. */
+  #connectOverview(): void {
+    const overlay = this.#overlay
+    /** where the user started to drag, when labeling a range of epochs */
+    let dragStart: number | null = null
+
+    const getRange = (x: number): EpochRange | null => {
+      if (dragStart === null || Math.abs(x - dragStart) < MIN_DRAG) return null
+      return {
+        left: this.#overview.getClosestEpoch(Math.min(x, dragStart)),
+        right: this.#overview.getClosestEpoch(Math.max(x, dragStart)),
+      }
+    }
+
+    overlay.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return
+      if (this.#rangeLabel !== null) {
+        dragStart = event.offsetX
+        overlay.setPointerCapture(event.pointerId)
+        return
+      }
+      const epoch = this.#overview.getEpochAt(event.offsetX)
+      if (epoch === null) return
+      this.state.jump(epoch)
+      this.#requestUpdate(event)
+    })
+    overlay.addEventListener('pointermove', (event) => {
+      const label = this.#rangeLabel
+      // the user can cancel during a drag
+      const range = label === null ? null : getRange(event.offsetX)
+      this.#overview.setSelection(range && label !== null ? { range, label } : null)
+      this.#overview.setHover(event.offsetX)
+      this.#requestUpdate(event)
+    })
+    overlay.addEventListener('pointerup', (event) => {
+      const range = getRange(event.offsetX)
+      dragStart = null
+      if (this.#rangeLabel === null || !range) return
+      this.state.setLabelRange(range, this.#rangeLabel)
+      this.#stopLabelingRange()
+      this.#requestUpdate(event)
+    })
+    overlay.addEventListener('pointercancel', (event) => {
+      dragStart = null
+      this.#overview.setSelection(null)
+      this.#requestUpdate(event)
+    })
+    overlay.addEventListener('pointerleave', (event) => {
+      this.#overview.setHover(null)
+      this.#requestUpdate(event)
+    })
+    overlay.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault()
+        // zooming would move the epochs that are being selected
+        if (dragStart !== null) return
+        this.state.zoom(ZOOM_FACTOR ** getWheelSteps(event))
+        this.#requestUpdate(event)
+      },
+      { passive: false },
+    )
+  }
+
+  /** Listen to the mouse in the lower plots. */
+  #connectDetail(): void {
+    const canvas = this.#detailCanvas
+    let drag: { signal: number; y: number } | null = null
+
+    canvas.addEventListener('pointerdown', (event) => {
+      const signal = this.#detail.getSignalAt(event.offsetX, event.offsetY)
+      if (event.button !== 0 || signal === null) return
+      drag = { signal, y: event.offsetY }
+      canvas.setPointerCapture(event.pointerId)
+    })
+    canvas.addEventListener('pointermove', (event) => {
+      if (!drag) return
+      this.#detail.panSignal(drag.signal, drag.y - event.offsetY)
+      drag.y = event.offsetY
+      this.#requestUpdate(event)
+    })
+    for (const type of ['pointerup', 'pointercancel']) {
+      canvas.addEventListener(type, () => {
+        drag = null
+      })
+    }
+    canvas.addEventListener('dblclick', (event) => {
+      const signal = this.#detail.getSignalAt(event.offsetX, event.offsetY)
+      if (signal === null) return
+      this.#detail.resetSignal(signal)
+      this.#requestUpdate(event)
+    })
+    canvas.addEventListener('contextmenu', (event) => {
+      event.preventDefault()
+      drag = null
+      this.#detail.showBoundaries = !this.#detail.showBoundaries
+      getElement<HTMLInputElement>('boundaries').checked = this.#detail.showBoundaries
+      this.#requestUpdate(event)
+    })
+    canvas.addEventListener(
+      'wheel',
+      (event) => {
+        const signal = this.#detail.getSignalAt(event.offsetX, event.offsetY)
+        if (signal === null) return
+        event.preventDefault()
+        // scrolling up makes the signal larger
+        this.#detail.zoomSignal(signal, ZOOM_FACTOR ** -getWheelSteps(event))
+        this.#requestUpdate(event)
+      },
+      { passive: false },
     )
   }
 
   #onKeyDown(event: KeyboardEvent): void {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault()
-      if (!event.repeat) void this.#save()
-      return
-    }
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (document.querySelector('dialog[open]')) return
+    // let the space bar activate buttons
+    if (event.key === ' ' && (event.target as Element).closest('button, input, summary')) return
 
-    const digit = getDigit(event)
-    if (event.key === 'ArrowRight') this.state.step(1)
-    else if (event.key === 'ArrowLeft') this.state.step(-1)
-    else if (event.key === 'Backspace') this.state.setLabel(UNDEFINED_LABEL)
-    else if (digit !== null && this.#digits.has(digit)) this.state.setLabel(digit)
-    else return
+    const command = getCommand(event)
+    if (!command) return
+    if ('label' in command && !this.#names.has(command.label)) return
+    // otherwise, let the browser close the menu
+    if (command.type === 'cancel' && this.#rangeLabel === null) return
     event.preventDefault()
+    // it only makes sense to do these once if the key is held down
+    if (event.repeat && ['save', 'label-range', 'guide'].includes(command.type)) return
+    this.#run(command)
     this.#requestUpdate(event)
+  }
+
+  #run(command: Command): void {
+    const { state } = this
+    const directionName = (direction: Direction) => (direction === 1 ? 'later' : 'earlier')
+    switch (command.type) {
+      case 'step':
+        state.step(command.direction)
+        break
+      case 'jump-different':
+        if (!state.jumpToDifferent(command.direction)) {
+          this.#showMessage(`All ${directionName(command.direction)} epochs have the same label`)
+        }
+        break
+      case 'jump-undefined':
+        if (!state.jumpToUndefined(command.direction)) {
+          this.#showMessage(`There are no ${directionName(command.direction)} undefined epochs`)
+        }
+        break
+      case 'label':
+        state.setLabel(command.label)
+        break
+      case 'label-range':
+        this.#startLabelingRange(command.label)
+        break
+      case 'cancel':
+        this.#stopLabelingRange()
+        break
+      case 'undo':
+        if (!state.undo()) this.#showMessage('There is nothing to undo')
+        break
+      case 'redo':
+        if (!state.redo()) this.#showMessage('There is nothing to redo')
+        break
+      case 'zoom-in':
+        state.zoom(1 / ZOOM_FACTOR)
+        break
+      case 'zoom-out':
+        state.zoom(ZOOM_FACTOR)
+        break
+      case 'guide':
+        this.#openGuide()
+        break
+      case 'save':
+        void this.#save()
+        break
+    }
+  }
+
+  /** Let the user choose a range of epochs to label. */
+  #startLabelingRange(label: number): void {
+    this.#rangeLabel = label
+    this.#overlay.classList.add('labeling')
+    // the menu would cover part of the plots
+    getElement('view').hidePopover()
+    const name = this.#names.get(label)
+    this.#showMessage(`Drag across the plots to label epochs as ${name}. Press Escape to cancel.`, {
+      persistent: true,
+    })
+  }
+
+  #stopLabelingRange(): void {
+    this.#rangeLabel = null
+    this.#overview.setSelection(null)
+    this.#overlay.classList.remove('labeling')
+    this.#message.hidden = true
+  }
+
+  #showMessage(text: string, { persistent = false } = {}): void {
+    // don't hide the instructions for labeling a range of epochs
+    if (!persistent && this.#rangeLabel !== null) return
+    clearTimeout(this.#messageTimer)
+    this.#message.textContent = text
+    this.#message.hidden = false
+    if (persistent) return
+    this.#messageTimer = setTimeout(() => {
+      this.#message.hidden = true
+    }, MESSAGE_DURATION)
   }
 
   /** Update the screen before the next frame is displayed. */
@@ -146,13 +397,38 @@ export class ScoringScreen {
   #draw(): void {
     this.#overview.draw()
     this.#detail.draw()
-    const { epoch, nEpochs } = this.state
+
+    const { state } = this
+    const { epoch, nEpochs } = state
     const time = formatTime(epoch * this.#epochLength, countDecimals(this.#epochLength))
-    this.#position.textContent =
-      `Epoch ${(epoch + 1).toLocaleString('en')} of ${nEpochs.toLocaleString('en')} · ${time}`
-    if (this.state.labelVersion !== this.#savedVersion && !this.#saving) {
-      this.#setStatus('Unsaved changes')
+    const position = `Epoch ${(epoch + 1).toLocaleString('en')} of ${nEpochs.toLocaleString('en')} · ${time}`
+    this.#position.textContent = position
+    this.#announce(`Epoch ${epoch + 1}, ${this.#names.get(state.labels[epoch])}`)
+
+    // these can still be focused, so the keyboard doesn't lose its place
+    getElement('undo').setAttribute('aria-disabled', String(!state.canUndo))
+    getElement('redo').setAttribute('aria-disabled', String(!state.canRedo))
+    getElement('epochs-shown').textContent = String(state.epochsShown)
+
+    if (state.labelVersion !== this.#storedVersion) {
+      this.#storedVersion = state.labelVersion
+      this.#recovery.schedule(() => (state.hasUnsavedChanges ? state.labels : null))
+      if (!this.#saving) this.#updateUnsavedStatus()
     }
+  }
+
+  /** Describe the current epoch to screen readers, after the user stops moving. */
+  #announce(text: string): void {
+    clearTimeout(this.#announcementTimer)
+    this.#announcementTimer = setTimeout(() => {
+      if (this.#announcement.textContent !== text) this.#announcement.textContent = text
+    }, ANNOUNCEMENT_DELAY)
+  }
+
+  /** Show whether there are unsaved changes, without hiding messages about saving. */
+  #updateUnsavedStatus(): void {
+    if (this.state.hasUnsavedChanges) this.#setStatus(UNSAVED)
+    else if (this.#status.textContent === UNSAVED) this.#setStatus('')
   }
 
   #setStatus(text: string): void {
@@ -162,12 +438,15 @@ export class ScoringScreen {
   async #save(): Promise<void> {
     if (this.#saving) return
     this.#saving = true
-    const version = this.state.labelVersion
+    const labels = this.state.labels.slice()
     try {
-      const message = await this.#saver.save(this.state.labels)
+      const message = await this.#saver.save(labels, this.#confidence)
       if (message !== null) {
-        this.#savedVersion = version
+        this.state.markSaved(labels)
+        this.#recovery.schedule(() => (this.state.hasUnsavedChanges ? this.state.labels : null))
+        this.#recovery.flush()
         this.#setStatus(message)
+        if (!canOverwriteFiles()) getElement('download-notice').hidden = false
       }
     } catch (error) {
       console.error(error)
@@ -177,6 +456,6 @@ export class ScoringScreen {
       this.#saving = false
     }
     // labels might have changed while the file was being saved
-    if (this.state.labelVersion !== this.#savedVersion) this.#setStatus('Unsaved changes')
+    this.#updateUnsavedStatus()
   }
 }

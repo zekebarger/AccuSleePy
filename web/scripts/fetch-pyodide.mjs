@@ -33,7 +33,11 @@ function addWithDependencies(name, names = new Set()) {
 
 async function hasExpectedHash(path, sha256) {
   try {
-    return createHash('sha256').update(await readFile(path)).digest('hex') === sha256
+    return (
+      createHash('sha256')
+        .update(await readFile(path))
+        .digest('hex') === sha256
+    )
   } catch {
     return false
   }

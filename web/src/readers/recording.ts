@@ -31,7 +31,10 @@ async function readParquetRecording(file: File, onProgress: ProgressHandler): Pr
     byteLength: file.size,
     slice: (start: number, end?: number) => file.slice(start, end).arrayBuffer(),
   }
-  const metadata = await parquetMetadataAsync(buffer)
+  const metadata = await parquetMetadataAsync(buffer).catch((error) => {
+    console.error(error)
+    throw new Error("This Parquet file can't be read. It might be damaged or incomplete.")
+  })
   const names = parquetSchema(metadata).children.map((column) => column.element.name)
   for (const column of COLUMNS) findColumn(names, column)
 
@@ -108,10 +111,13 @@ function checkForMissingValues(signal: ChunkedSignal, name: string): void {
 /** Read the EEG and EMG from a CSV or Parquet file. */
 export async function readRecording(file: File, onProgress: ProgressHandler): Promise<Recording> {
   const extension = file.name.split('.').pop()?.toLowerCase()
-  let recording: Recording
-  if (extension === 'parquet') recording = await readParquetRecording(file, onProgress)
-  else if (extension === 'csv') recording = await readCsvRecording(file, onProgress)
-  else throw new Error('The recording must be a .csv or .parquet file')
+  if (extension !== 'csv' && extension !== 'parquet') {
+    throw new Error('The recording must be a .csv or .parquet file')
+  }
+  // check the contents instead of the name, in case the file has the wrong extension
+  const isParquet = (await file.slice(0, 4).text()) === 'PAR1'
+  const read = isParquet ? readParquetRecording : readCsvRecording
+  const recording = await read(file, onProgress)
 
   if (recording.eeg.length === 0) throw new Error('The recording is empty')
   checkForMissingValues(recording.eeg, 'EEG')

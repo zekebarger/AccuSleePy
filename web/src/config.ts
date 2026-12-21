@@ -1,19 +1,174 @@
-// Settings shared with the desktop app. These will be editable in phase 2.
+// Settings, in the same format as the desktop app's config.json
 import defaults from '../../accusleepy/default_config.json'
 
 export interface BrainState {
   name: string
+  /** used as a keyboard shortcut, and to represent the state in label files */
   digit: number
+  /** whether a classification model should score this state */
+  is_scored: boolean
+  /** typical relative frequency, between 0 and 1 */
+  frequency: number
 }
 
-export const UNDEFINED_LABEL = -1
-export const BRAIN_STATES: readonly BrainState[] = defaults.brain_states
-export const DEFAULT_EPOCH_LENGTH: number = defaults.default_epoch_length
-export const EPOCHS_SHOWN: number = defaults.epochs_to_show
+export interface EmgFilter {
+  order: number
+  bp_lower: number
+  bp_upper: number
+}
 
-/** Everything the worker needs to know. This is passed to Python as JSON. */
-export const WORKER_CONFIG = {
-  brain_states: defaults.brain_states,
-  emg_filter: defaults.emg_filter,
-  epochs_to_show: defaults.epochs_to_show,
+/**
+ * The settings used by this app. Files from the desktop app contain others
+ * (e.g., for training models), which are kept so that they can be exported.
+ */
+export interface Config {
+  brain_states: BrainState[]
+  default_epoch_length: number
+  emg_filter: EmgFilter
+  epochs_to_show: number
+  autoscroll_state: boolean
+  [other: string]: unknown
+}
+
+/** Settings that affect how recordings are processed. This is passed to Python as JSON. */
+export type WorkerConfig = Pick<Config, 'brain_states' | 'emg_filter' | 'epochs_to_show'>
+
+export const UNDEFINED_LABEL = -1
+export const DEFAULT_CONFIG: Config = defaults
+export const MIN_EPOCHS_SHOWN = 3
+export const MAX_FILTER_ORDER = 10
+
+const STORAGE_KEY = 'accusleepy.config'
+
+/** Get the position of a digit on a keyboard: 1234567890 */
+export function getKeyboardOrder(digit: number): number {
+  return (digit + 9) % 10
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Check a value from a file, or explain what's wrong with it. */
+function check<T>(value: unknown, valid: boolean, message: string): T {
+  if (!valid) throw new Error(message)
+  return value as T
+}
+
+function parseBrainStates(value: unknown): BrainState[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error('There must be at least one brain state')
+  }
+  const states = value.map((state: unknown): BrainState => {
+    if (!isRecord(state)) throw new Error("The brain states aren't in the expected format")
+    const digit = check<number>(
+      state.digit,
+      Number.isInteger(state.digit) && Number(state.digit) >= 0 && Number(state.digit) <= 9,
+      'Each brain state needs a digit from 0 to 9',
+    )
+    const name = typeof state.name === 'string' ? state.name.trim() : ''
+    if (name === '') throw new Error(`Brain state ${digit} needs a name`)
+    const isScored = check<boolean>(
+      state.is_scored,
+      typeof state.is_scored === 'boolean',
+      `It's not clear whether ${name} should be scored automatically`,
+    )
+    const frequency = check<number>(
+      state.frequency,
+      typeof state.frequency === 'number' && state.frequency >= 0 && state.frequency <= 1,
+      `The typical frequency of ${name} must be between 0 and 1`,
+    )
+    return { name, digit, is_scored: isScored, frequency }
+  })
+  if (new Set(states.map(({ digit }) => digit)).size < states.length) {
+    throw new Error('Each brain state needs a different digit')
+  }
+  if (new Set(states.map(({ name }) => name)).size < states.length) {
+    throw new Error('Each brain state needs a different name')
+  }
+  const total = states.reduce((sum, state) => sum + (state.is_scored ? state.frequency : 0), 0)
+  if (Math.abs(total - 1) > 1e-6) {
+    throw new Error(
+      'The typical frequencies of states that are scored automatically must add up to 1. ' +
+        `Now, they add up to ${Number(total.toFixed(4))}.`,
+    )
+  }
+  return states
+}
+
+function parseFilter(value: unknown): EmgFilter {
+  if (!isRecord(value)) throw new Error("The EMG filter isn't in the expected format")
+  const { order, bp_lower: lower, bp_upper: upper } = value
+  return {
+    order: check(
+      order,
+      Number.isInteger(order) && Number(order) >= 1 && Number(order) <= MAX_FILTER_ORDER,
+      `The EMG filter order must be a whole number from 1 to ${MAX_FILTER_ORDER}`,
+    ),
+    bp_lower: check(
+      lower,
+      typeof lower === 'number' && lower > 0,
+      'The lower cutoff of the EMG filter must be higher than 0 Hz',
+    ),
+    bp_upper: check(
+      upper,
+      typeof upper === 'number' && Number.isFinite(upper) && upper > Number(lower),
+      'The upper cutoff of the EMG filter must be higher than the lower one',
+    ),
+  }
+}
+
+/** Check settings, using defaults for any that are missing. */
+export function validateConfig(value: unknown): Config {
+  if (!isRecord(value) || !('brain_states' in value)) {
+    throw new Error("This doesn't look like an AccuSleePy settings file")
+  }
+  const config: Record<string, unknown> = { ...DEFAULT_CONFIG, ...value }
+  const { default_epoch_length: epochLength, epochs_to_show: epochsShown } = config
+  return {
+    ...config,
+    brain_states: parseBrainStates(config.brain_states),
+    emg_filter: parseFilter(config.emg_filter),
+    default_epoch_length: check(
+      epochLength,
+      typeof epochLength === 'number' && Number.isFinite(epochLength) && epochLength > 0,
+      'The epoch length must be higher than 0',
+    ),
+    epochs_to_show: check(
+      epochsShown,
+      Number.isInteger(epochsShown) && Number(epochsShown) >= MIN_EPOCHS_SHOWN,
+      `The number of epochs to show must be a whole number, and at least ${MIN_EPOCHS_SHOWN}`,
+    ),
+    autoscroll_state: Boolean(config.autoscroll_state),
+  }
+}
+
+export function parseConfig(text: string): Config {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error("This doesn't look like an AccuSleePy settings file")
+  }
+  return validateConfig(value)
+}
+
+export function formatConfig(config: Config): string {
+  return `${JSON.stringify(config, null, 4)}\n`
+}
+
+/** Get the settings stored in this browser, or the defaults. */
+export function loadConfig(): Config {
+  try {
+    const text = localStorage.getItem(STORAGE_KEY)
+    if (text !== null) return parseConfig(text)
+  } catch (error) {
+    // storage can be disabled, and stored settings might not be valid any more
+    console.warn('Using the default settings:', error)
+  }
+  return DEFAULT_CONFIG
+}
+
+/** Store settings in this browser. This throws an error if storage is disabled. */
+export function storeConfig(config: Config): void {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
 }

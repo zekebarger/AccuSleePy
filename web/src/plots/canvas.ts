@@ -13,8 +13,8 @@ export const MARKER_COLOR = '#d6204e'
 export const FONT = '12px system-ui, sans-serif'
 
 /** space for labels on either side of every plot */
-export const LEFT_MARGIN = 72
-export const RIGHT_MARGIN = 16
+export const LEFT_MARGIN = 88
+export const RIGHT_MARGIN = 20
 
 /** A canvas that matches the size of its container and the screen's resolution */
 export class Canvas {
@@ -56,6 +56,18 @@ export function drawFrame(context: CanvasRenderingContext2D, rect: Rect): void {
   context.strokeRect(rect.x - 0.5, rect.y - 0.5, rect.width + 1, rect.height + 1)
 }
 
+/** Shorten text until it fits, instead of squeezing the letters together. */
+export function truncate(
+  text: string,
+  maxWidth: number,
+  measure: (text: string) => number,
+): string {
+  if (measure(text) <= maxWidth) return text
+  let length = text.length - 1
+  while (length > 1 && measure(`${text.slice(0, length).trimEnd()}…`) > maxWidth) length--
+  return `${text.slice(0, length).trimEnd()}…`
+}
+
 /** Write text to the left of a plot. */
 export function drawAxisLabel(
   context: CanvasRenderingContext2D,
@@ -65,7 +77,8 @@ export function drawAxisLabel(
 ): void {
   context.textAlign = 'right'
   context.fillStyle = color
-  context.fillText(text, LEFT_MARGIN - 8, y, LEFT_MARGIN - 12)
+  const label = truncate(text, LEFT_MARGIN - 12, (part) => context.measureText(part).width)
+  context.fillText(label, LEFT_MARGIN - 8, y)
 }
 
 /** Format a time as hh:mm:ss, with decimals only if they're needed. */

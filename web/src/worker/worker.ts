@@ -1,5 +1,4 @@
 // Reads and preprocesses recordings, so that the interface stays responsive.
-import { WORKER_CONFIG } from '../config'
 import { readLabels } from '../readers/labels'
 import { readRecording } from '../readers/recording'
 import { ChunkedSignal, getDisplayScale } from '../signal'
@@ -13,8 +12,6 @@ import type {
 import { type Bridge, describeError, loadBridge } from './python'
 
 declare const self: DedicatedWorkerGlobalScope
-
-const config = JSON.stringify(WORKER_CONFIG)
 
 function post(message: WorkerMessage, transfer: Transferable[] = []): void {
   self.postMessage(message, transfer)
@@ -34,6 +31,7 @@ function load(pyodideURL: string): void {
 
 async function open(request: OpenRequest): Promise<PreparedRecording> {
   const { epochLength } = request
+  const config = JSON.stringify(request.config)
   const timings: PreparedRecording['timings'] = {}
   const warnings: string[] = []
 
@@ -55,9 +53,19 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     return result
   }
 
+  /** Mention which file has a problem. */
+  const describe = (name: string) => (error: unknown) => {
+    const message = describeError(error)
+    throw new Error(`${name}: ${message}`, { cause: error })
+  }
+
   // read the labels first, since they're small and might have errors
-  const labelFile = request.labels ? await readLabels(request.labels) : null
-  let { eeg, emg } = await run('read', (onProgress) => readRecording(request.recording, onProgress))
+  const labelFile = request.labels
+    ? await readLabels(request.labels).catch(describe('Label file'))
+    : null
+  let { eeg, emg } = await run('read', (onProgress) =>
+    readRecording(request.recording, onProgress).catch(describe('Recording')),
+  )
   const bridge = await run('start', () => bridgePromise)
 
   const nSamples = eeg.length
@@ -69,8 +77,9 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   )
 
   let labels = new Int8Array(nEpochs).fill(-1)
+  let confidence: PreparedRecording['confidence'] = null
   if (labelFile) {
-    const [checkedLabels, message] = bridge.check_labels(
+    const [checkedLabels, checkedConfidence, message] = bridge.check_labels(
       labelFile.labels,
       labelFile.confidence ?? undefined,
       length,
@@ -79,10 +88,8 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
       config,
     )
     labels = checkedLabels
+    confidence = checkedConfidence ?? null
     if (message) warnings.push(message)
-    if (labelFile.confidence) {
-      warnings.push("This label file has confidence scores. They won't be included when you save.")
-    }
   }
 
   if (samplingRate !== request.samplingRate) {
@@ -138,6 +145,7 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     samplesPerEpoch: length / nEpochs,
     epochLength,
     labels,
+    confidence,
     warnings,
     spectrogram,
     nFrequencies,
@@ -160,6 +168,7 @@ self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
       recording.spectrogram,
       recording.emgPower,
       recording.labels,
+      ...(recording.confidence ? [recording.confidence] : []),
     ].map((array) => array.buffer)
     post({ type: 'opened', recording }, buffers)
   } catch (error) {

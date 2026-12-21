@@ -13,7 +13,9 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: devices['Desktop Chrome'] },
     { name: 'firefox', use: devices['Desktop Firefox'] },
-    { name: 'webkit', use: devices['Desktop Safari'] },
+    // About 0.5% of clicks in this version of WebKit have coordinates of NaN, even on
+    // a blank page. This breaks Playwright's click(), so try again if that happens.
+    { name: 'webkit', use: devices['Desktop Safari'], retries: 1 },
   ],
   // test the production build - run "npm run build" first
   webServer: {

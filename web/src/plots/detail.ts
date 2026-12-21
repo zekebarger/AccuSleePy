@@ -1,4 +1,4 @@
-import { BRAIN_STATES } from '../config'
+import type { BrainState } from '../config'
 import { ChunkedSignal, type DisplayScale } from '../signal'
 import type { ScoringState } from '../state'
 import type { PreparedRecording } from '../worker/protocol'
@@ -13,12 +13,25 @@ import {
   MUTED_COLOR,
   type Rect,
   RIGHT_MARGIN,
+  truncate,
 } from './canvas'
 import { getStateColor, UNDEFINED_COLOR } from './colors'
 import { drawTrace } from './trace'
 
 const TIME_AXIS_HEIGHT = 22
 const LABEL_HEIGHT = 30
+/** Minimum space for each time on the axis, in pixels */
+const MIN_TICK_SPACING = 80
+/** Minimum width of an epoch for showing the full name of its brain state */
+const MIN_NAME_WIDTH = 44
+const MIN_DIGIT_WIDTH = 12
+
+/** Adjustments the user made to how a signal is displayed */
+interface View {
+  zoom: number
+  /** distance to move the signal up, as a fraction of half the plot's height */
+  offset: number
+}
 
 /** Choose black or white text, whichever is easier to read on this color. */
 function getTextColor(background: string): string {
@@ -34,12 +47,20 @@ function getTextColor(background: string): string {
 export class Detail {
   readonly #state: ScoringState
   readonly #canvas: Canvas
-  readonly #signals: { name: string; signal: ChunkedSignal; display: DisplayScale }[]
+  readonly #signals: { name: string; signal: ChunkedSignal; display: DisplayScale; view: View }[]
   readonly #samplesPerEpoch: number
   readonly #epochLength: number
   readonly #styles: Map<number, { name: string; color: string; textColor: string }>
 
-  constructor(state: ScoringState, recording: PreparedRecording, canvas: HTMLCanvasElement) {
+  /** whether to draw lines between epochs */
+  showBoundaries = false
+
+  constructor(
+    state: ScoringState,
+    recording: PreparedRecording,
+    brainStates: readonly BrainState[],
+    canvas: HTMLCanvasElement,
+  ) {
     this.#state = state
     this.#canvas = new Canvas(canvas)
     this.#signals = [
@@ -49,11 +70,12 @@ export class Detail {
       name,
       signal: new ChunkedSignal(blocks, length),
       display,
+      view: { zoom: 1, offset: 0 },
     }))
     this.#samplesPerEpoch = recording.samplesPerEpoch
     this.#epochLength = recording.epochLength
     this.#styles = new Map(
-      BRAIN_STATES.map(({ name, digit }) => {
+      brainStates.map(({ name, digit }) => {
         const color = getStateColor(digit)
         return [digit, { name, color, textColor: getTextColor(color) }]
       }),
@@ -64,13 +86,37 @@ export class Detail {
     this.#canvas.resize()
   }
 
+  get #traceHeight(): number {
+    return Math.floor((this.#canvas.height - TIME_AXIS_HEIGHT - LABEL_HEIGHT - 4) / 2)
+  }
+
+  /** Find which signal is at a position on the canvas: 0 for EEG, 1 for EMG. */
+  getSignalAt(x: number, y: number): number | null {
+    if (x < LEFT_MARGIN || x > this.#canvas.width - RIGHT_MARGIN) return null
+    const index = Math.floor((y - 2) / this.#traceHeight)
+    return index === 0 || index === 1 ? index : null
+  }
+
+  zoomSignal(index: number, factor: number): void {
+    this.#signals[index].view.zoom *= factor
+  }
+
+  /** Move a signal up by some number of pixels. */
+  panSignal(index: number, pixels: number): void {
+    this.#signals[index].view.offset += pixels / (this.#traceHeight / 2)
+  }
+
+  resetSignal(index: number): void {
+    this.#signals[index].view = { zoom: 1, offset: 0 }
+  }
+
   draw(): void {
     const context = this.#canvas.clear()
-    const { width: canvasWidth, height: canvasHeight } = this.#canvas
+    const { width: canvasWidth } = this.#canvas
     const { detail, epoch, labels, epochsShown } = this.#state
     const x = LEFT_MARGIN
     const width = Math.max(canvasWidth - LEFT_MARGIN - RIGHT_MARGIN, 1)
-    const traceHeight = Math.floor((canvasHeight - TIME_AXIS_HEIGHT - LABEL_HEIGHT - 4) / 2)
+    const traceHeight = this.#traceHeight
     const epochWidth = width / epochsShown
     const epochX = x + (epoch - detail.left) * epochWidth
 
@@ -82,6 +128,13 @@ export class Detail {
       this.#drawSignal(context, i, { x, y: 2 + i * traceHeight, width, height: traceHeight })
     })
 
+    if (this.showBoundaries) {
+      context.fillStyle = MUTED_COLOR
+      for (let i = 1; i < epochsShown; i++) {
+        context.fillRect(x + i * epochWidth - 0.5, 2, 1, traceHeight * 2)
+      }
+    }
+
     context.strokeStyle = MARKER_COLOR
     context.lineWidth = 1.5
     context.strokeRect(epochX, 2, epochWidth, traceHeight * 2)
@@ -89,37 +142,47 @@ export class Detail {
     const axisY = 2 + traceHeight * 2
     const labelY = axisY + TIME_AXIS_HEIGHT
     const nDecimals = countDecimals(this.#epochLength)
-    context.textAlign = 'center'
+    const epochsPerTick = Math.ceil(MIN_TICK_SPACING / epochWidth)
     for (let i = 0; i < epochsShown; i++) {
       const left = x + i * epochWidth
       const current = detail.left + i
-      // start time
-      context.fillStyle = MUTED_COLOR
-      context.fillText(formatTime(current * this.#epochLength, nDecimals), left, axisY + 12)
+      context.textAlign = 'center'
+      if (current % epochsPerTick === 0) {
+        // start time
+        context.fillStyle = MUTED_COLOR
+        context.fillText(formatTime(current * this.#epochLength, nDecimals), left, axisY + 12)
+      }
       // label
-      const { name, color, textColor } = this.#styles.get(labels[current]) ?? {
+      const styles = this.#styles.get(labels[current])
+      const { name, color, textColor } = styles ?? {
         name: 'Undefined',
         color: UNDEFINED_COLOR,
         textColor: '#ffffff',
       }
       context.fillStyle = color
-      context.fillRect(left + 1, labelY, epochWidth - 2, LABEL_HEIGHT)
+      const gap = Math.min(1, epochWidth / 10)
+      context.fillRect(left + gap, labelY, epochWidth - 2 * gap, LABEL_HEIGHT)
       context.fillStyle = textColor
-      context.fillText(name, left + epochWidth / 2, labelY + LABEL_HEIGHT / 2, epochWidth - 8)
+      const text = epochWidth >= MIN_NAME_WIDTH ? name : styles ? String(labels[current]) : '–'
+      if (epochWidth >= MIN_DIGIT_WIDTH) {
+        const textWidth = Math.max(epochWidth - 8, MIN_DIGIT_WIDTH)
+        const label = truncate(text, textWidth, (part) => context.measureText(part).width)
+        context.fillText(label, left + epochWidth / 2, labelY + LABEL_HEIGHT / 2)
+      }
     }
     drawAxisLabel(context, 'State', labelY + LABEL_HEIGHT / 2)
   }
 
   #drawSignal(context: CanvasRenderingContext2D, index: number, rect: Rect): void {
-    const { name, signal, display } = this.#signals[index]
+    const { name, signal, display, view } = this.#signals[index]
     const { detail } = this.#state
     const samples = signal.read(
       detail.left * this.#samplesPerEpoch,
       (detail.right + 1) * this.#samplesPerEpoch,
     )
-    const yScale = (display.scale * rect.height) / 2
+    const yScale = (view.zoom * display.scale * rect.height) / 2
     const middle = rect.y + rect.height / 2
-    const yOffset = middle + display.center * yScale
+    const yOffset = middle + display.center * yScale - (view.offset * rect.height) / 2
     drawTrace(context, samples, rect, this.#canvas.pixelRatio, yScale, yOffset)
     drawFrame(context, rect)
     drawAxisLabel(context, name, middle)

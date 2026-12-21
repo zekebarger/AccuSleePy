@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countDecimals, formatTime } from '../../src/plots/canvas'
+import { countDecimals, formatTime, truncate } from '../../src/plots/canvas'
 import { createLevels } from '../../src/plots/spectrogram'
 import { decimateForDisplay } from '../../src/plots/trace'
 
@@ -46,5 +46,16 @@ describe('time formatting', () => {
 
   it('uses as few decimals as possible', () => {
     expect([4, 2.5, 2.2, 1.25].map(countDecimals)).toEqual([0, 1, 1, 2])
+  })
+})
+
+describe('truncate', () => {
+  // pretend that every character has the same width
+  const measure = (text: string) => text.length
+
+  it('only shortens text that is too long', () => {
+    expect(truncate('Wake', 4, measure)).toBe('Wake')
+    expect(truncate('Transition to REM', 12, measure)).toBe('Transition…')
+    expect(truncate('Wake', 0, measure)).toBe('W…')
   })
 })

@@ -121,3 +121,29 @@ def test_gaps_class_to_digit():
         brain_state_set_gaps.convert_class_to_digit(np.array([0, 1, 2, 3])),
         np.array([5, 0, 3, 7]),
     )
+
+
+@pytest.mark.parametrize(
+    "frequencies", [(0.7, 0.2, 0.1), (0.06, 0.57, 0.37), (0.1,) * 10]
+)
+def test_frequency_rounding_error(frequencies):
+    """Frequencies that add up to 1, except for rounding error, are valid"""
+    BrainStateSet(
+        brain_states=[
+            BrainState(name=str(i), digit=i, is_scored=True, frequency=frequency)
+            for i, frequency in enumerate(frequencies)
+        ],
+        undefined_label=UNDEFINED_LABEL,
+    )
+
+
+def test_invalid_frequencies():
+    """Frequencies must add up to 1"""
+    with pytest.raises(ValueError, match="sum to 1"):
+        BrainStateSet(
+            brain_states=[
+                BrainState(name="A", digit=1, is_scored=True, frequency=0.5),
+                BrainState(name="B", digit=2, is_scored=True, frequency=0.49),
+            ],
+            undefined_label=UNDEFINED_LABEL,
+        )

@@ -1,4 +1,4 @@
-import { BRAIN_STATES, UNDEFINED_LABEL } from '../config'
+import { type BrainState, UNDEFINED_LABEL } from '../config'
 import type { EpochRange, ScoringState } from '../state'
 import type { PreparedRecording } from '../worker/protocol'
 import {
@@ -12,12 +12,18 @@ import {
   MUTED_COLOR,
   type Rect,
   RIGHT_MARGIN,
+  TEXT_COLOR,
 } from './canvas'
 import { getStateColor, UNDEFINED_COLOR } from './colors'
 import { SpectrogramImage } from './spectrogram'
 import { drawTrace } from './trace'
 
 const MARKER_HEIGHT = 16
+const CONFIDENCE_HEIGHT = 24
+/** Height of text in the brain state plot, in pixels */
+const MIN_ROW_HEIGHT = 13
+/** Minimum space between frequencies on the spectrogram's axis, in pixels */
+const MIN_FREQUENCY_SPACING = 14
 const TIME_AXIS_HEIGHT = 22
 const MAX_FREQUENCY = 30
 const FREQUENCY_TICKS = [0, 10, 20, 30]
@@ -27,23 +33,34 @@ const TICK_INTERVALS = [
 ]
 const MIN_TICK_SPACING = 90
 
-/** The upper plots: brain states, spectrogram, and EMG power */
+/** Epochs that are being selected, and the label they'll be given */
+export interface Selection {
+  range: EpochRange
+  label: number
+}
+
+/** The upper plots: confidence scores, brain states, spectrogram, and EMG power */
 export class Overview {
   readonly #state: ScoringState
   readonly #canvas: Canvas
   /** Drawn on top, so that the marker can move without redrawing the plots */
   readonly #overlay: Canvas
   readonly #spectrogram: SpectrogramImage
+  readonly #brainStates: readonly BrainState[]
+  readonly #confidence: Float64Array | null
   readonly #emgPower: Float32Array
   readonly #emgRange: [number, number]
   readonly #epochLength: number
+  readonly #colorRange: [number, number]
   #drawn: { range: EpochRange; labelVersion: number } | null = null
   /** position of the mouse, in epochs */
   #hoverX: number | null = null
+  #selection: Selection | null = null
 
   constructor(
     state: ScoringState,
     recording: PreparedRecording,
+    brainStates: readonly BrainState[],
     canvas: HTMLCanvasElement,
     overlay: HTMLCanvasElement,
   ) {
@@ -55,6 +72,9 @@ export class Overview {
       recording.nFrequencies,
       recording.colorRange,
     )
+    this.#colorRange = recording.colorRange
+    this.#brainStates = brainStates
+    this.#confidence = recording.confidence
     this.#emgPower = recording.emgPower
     this.#emgRange = this.#emgPower.reduce<[number, number]>(
       ([min, max], value) => [Math.min(min, value), Math.max(max, value)],
@@ -66,10 +86,16 @@ export class Overview {
   get #layout() {
     const x = LEFT_MARGIN
     const width = Math.max(this.#canvas.width - LEFT_MARGIN - RIGHT_MARGIN, 1)
-    const available = this.#canvas.height - MARKER_HEIGHT - TIME_AXIS_HEIGHT - 4
-    const labelHeight = Math.round(available * 0.26)
-    const spectrogramHeight = Math.round(available * 0.42)
-    const labels: Rect = { x, y: 2, width, height: labelHeight }
+    const confidenceHeight = this.#confidence ? CONFIDENCE_HEIGHT : 0
+    // leave a small gap below the confidence scores
+    const top = confidenceHeight > 0 ? confidenceHeight + 6 : 2
+    const available = this.#canvas.height - MARKER_HEIGHT - TIME_AXIS_HEIGHT - top - 2
+    // brain states need enough space for their names, up to half of what's available
+    const minLabelHeight = Math.min(this.#brainStates.length * MIN_ROW_HEIGHT, available / 2)
+    const labelHeight = Math.round(Math.max(available * 0.26, minLabelHeight))
+    const spectrogramHeight = Math.round((available - labelHeight) * 0.57)
+    const confidence: Rect = { x, y: 2, width, height: confidenceHeight }
+    const labels: Rect = { x, y: top, width, height: labelHeight }
     const spectrogram: Rect = {
       x,
       y: labels.y + labelHeight + MARKER_HEIGHT,
@@ -82,7 +108,7 @@ export class Overview {
       width,
       height: available - labelHeight - spectrogramHeight,
     }
-    return { labels, spectrogram, emg }
+    return { confidence, labels, spectrogram, emg }
   }
 
   resize(): void {
@@ -99,9 +125,34 @@ export class Overview {
     return position >= left && position < right + 1 ? Math.floor(position) : null
   }
 
+  /** Find the visible epoch that's closest to a position on the canvas. */
+  getClosestEpoch(x: number): number {
+    const { left, right } = this.#state.overview
+    const { labels } = this.#layout
+    const epoch = left + Math.floor(((x - labels.x) / labels.width) * (right - left + 1))
+    return Math.min(Math.max(epoch, left), right)
+  }
+
   /** Show which epoch would be selected by a click. */
   setHover(x: number | null): void {
     this.#hoverX = x === null || this.getEpochAt(x) === null ? null : x
+  }
+
+  /** Preview a change to the labels. */
+  setSelection(selection: Selection | null): void {
+    this.#selection = selection
+  }
+
+  /** Make the spectrogram brighter (factor < 1) or dimmer (factor > 1). */
+  adjustBrightness(factor: number): void {
+    const [min, max] = this.#spectrogram.colorRange
+    this.#spectrogram.colorRange = [min, min + (max - min) * factor]
+    this.#drawn = null
+  }
+
+  resetBrightness(): void {
+    this.#spectrogram.colorRange = this.#colorRange
+    this.#drawn = null
   }
 
   draw(): void {
@@ -117,12 +168,16 @@ export class Overview {
   #drawPlots(range: EpochRange): void {
     const context = this.#canvas.clear()
     const { labels, spectrogram, emg } = this.#layout
+    this.#drawConfidence(context, range)
     this.#drawLabels(context, labels, range)
 
     const pixelWidth = spectrogram.width * this.#canvas.pixelRatio
     this.#spectrogram.draw(context, spectrogram, range, pixelWidth)
     drawFrame(context, spectrogram)
+    const tickSpacing = spectrogram.height / (FREQUENCY_TICKS.length - 1)
     for (const frequency of FREQUENCY_TICKS) {
+      const isEnd = frequency === 0 || frequency === MAX_FREQUENCY
+      if (!isEnd && tickSpacing < MIN_FREQUENCY_SPACING) continue
       const y = spectrogram.y + spectrogram.height * (1 - frequency / MAX_FREQUENCY)
       // keep the first and last labels within the plot
       const offset = frequency === 0 ? -5 : frequency === MAX_FREQUENCY ? 6 : 0
@@ -133,15 +188,46 @@ export class Overview {
     this.#drawEmgPower(context, emg, range)
   }
 
+  #drawConfidence(context: CanvasRenderingContext2D, { left, right }: EpochRange): void {
+    if (!this.#confidence) return
+    const { confidence: rect } = this.#layout
+    const nEpochs = right - left + 1
+    // Show the lowest score in each column, since those epochs need attention
+    const nColumns = Math.min(nEpochs, Math.ceil(rect.width * this.#canvas.pixelRatio))
+    const lowest = new Float32Array(nColumns).fill(1)
+    for (let epoch = left; epoch <= right; epoch++) {
+      const column = Math.floor(((epoch - left) * nColumns) / nEpochs)
+      // treat missing scores as 0
+      lowest[column] = Math.min(lowest[column], this.#confidence[epoch] || 0)
+    }
+    const width = rect.width / nColumns
+    const toY = (score: number) => rect.y + (1 - score) * (rect.height - 1)
+    for (let column = 0; column < nColumns; column++) {
+      const score = lowest[column]
+      const channel = Math.round(255 * score)
+      const x = rect.x + column * width
+      context.fillStyle = `rgb(255 ${channel} ${channel})`
+      context.fillRect(x, rect.y, width, rect.height)
+      // a line that reaches the previous column
+      const y = toY(score)
+      const previousY = column > 0 ? toY(lowest[column - 1]) : y
+      context.fillStyle = TEXT_COLOR
+      context.fillRect(x, y, width, 1)
+      context.fillRect(x, Math.min(y, previousY), Math.min(width, 1), Math.abs(y - previousY) + 1)
+    }
+    drawFrame(context, rect)
+    drawAxisLabel(context, 'Confid.', rect.y + rect.height / 2)
+  }
+
   #drawLabels(context: CanvasRenderingContext2D, rect: Rect, { left, right }: EpochRange): void {
     const nEpochs = right - left + 1
-    const rowHeight = rect.height / BRAIN_STATES.length
-    const rowByDigit = new Map(BRAIN_STATES.map(({ digit }, row) => [digit, row]))
+    const rowHeight = rect.height / this.#brainStates.length
+    const rowByDigit = new Map(this.#brainStates.map(({ digit }, row) => [digit, row]))
 
     // When there are multiple epochs per pixel, show every brain state that
     // occurs there. Otherwise, short bouts could be hidden.
     const nColumns = Math.min(nEpochs, Math.ceil(rect.width * this.#canvas.pixelRatio))
-    const undefinedRow = BRAIN_STATES.length
+    const undefinedRow = this.#brainStates.length
     const statesInColumn = new Uint16Array(nColumns)
     for (let epoch = left; epoch <= right; epoch++) {
       const label = this.#state.labels[epoch]
@@ -163,12 +249,17 @@ export class Overview {
         context.fillRect(rect.x + start * columnWidth, y, width, height)
       }
     }
+    const rowsPerName = Math.ceil((MIN_ROW_HEIGHT - 2) / rowHeight)
     drawRow(undefinedRow, rect.y, rect.height, UNDEFINED_COLOR)
-    BRAIN_STATES.forEach(({ name, digit }, row) => {
+    this.#brainStates.forEach(({ name, digit }, row) => {
       // the first brain state is at the bottom
       const y = rect.y + rect.height - (row + 1) * rowHeight
       drawRow(row, y, rowHeight, getStateColor(digit))
+      // if there still isn't enough space, only show some of the names
+      if (row % rowsPerName !== 0) return
       drawAxisLabel(context, name, y + rowHeight / 2)
+      context.textAlign = 'left'
+      context.fillText(String(digit), rect.x + rect.width + 6, y + rowHeight / 2)
     })
     drawFrame(context, rect)
   }
@@ -227,6 +318,22 @@ export class Overview {
       for (const { y, height } of [labels, spectrogram, emg]) {
         context.fillRect(this.#hoverX - 0.5, y, 1, height)
       }
+    }
+
+    if (this.#selection) {
+      const { range, label } = this.#selection
+      const start = toX(range.left)
+      const width = toX(range.right + 1) - start
+      const color = label === UNDEFINED_LABEL ? UNDEFINED_COLOR : getStateColor(label)
+      context.fillStyle = color
+      context.globalAlpha = 0.45
+      context.fillRect(start, labels.y, width, labels.height)
+      context.globalAlpha = 0.12
+      context.fillRect(start, spectrogram.y, width, emg.y + emg.height - spectrogram.y)
+      context.globalAlpha = 1
+      context.strokeStyle = color
+      context.lineWidth = 2
+      context.strokeRect(start, labels.y, width, labels.height)
     }
 
     // range shown in the lower plots, and the current epoch

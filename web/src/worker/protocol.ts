@@ -1,3 +1,4 @@
+import type { WorkerConfig } from '../config'
 import type { DisplayScale } from '../signal'
 
 /** Settings and files needed to open a recording */
@@ -6,12 +7,12 @@ export interface OpenRequest {
   labels: File | null
   samplingRate: number
   epochLength: number
+  config: WorkerConfig
 }
 
 /** Messages to the worker */
 export type WorkerRequest =
-  | { type: 'load'; pyodideURL: string }
-  | { type: 'open'; request: OpenRequest }
+  { type: 'load'; pyodideURL: string } | { type: 'open'; request: OpenRequest }
 
 export type Stage = 'start' | 'read' | 'resample' | 'spectrogram' | 'emg'
 
@@ -30,6 +31,8 @@ export interface PreparedRecording {
   samplesPerEpoch: number
   epochLength: number
   labels: Int8Array<ArrayBuffer>
+  /** how confident the classification model was in each label, from 0 to 1 */
+  confidence: Float64Array<ArrayBuffer> | null
   /** things the user should know about, that didn't prevent the file from opening */
   warnings: string[]
   /** power in each epoch: [epoch 0 frequency 0, epoch 0 frequency 1, ...] */

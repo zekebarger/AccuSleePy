@@ -52,7 +52,7 @@ def plan_recording(n_samples, sampling_rate, epoch_length, config_json):
     if n_epochs < config["epochs_to_show"]:
         raise ValueError(
             f"The recording is too short. It must contain at least "
-            f"{config['epochs_to_show']} epochs."
+            f"{config['epochs_to_show']} epochs. Check the sampling rate and epoch length."
         )
     return to_js([n_resampled, new_sampling_rate, length, n_epochs])
 
@@ -63,19 +63,38 @@ def resample(read, n_samples, n_resampled, on_chunk):
         on_chunk(to_js(chunk.astype(np.float32)))
 
 
+def find_invalid_label(labels, digits):
+    """Describe the first label that isn't a brain state, if there is one"""
+    invalid = np.flatnonzero(~np.isin(labels, [*digits, UNDEFINED_LABEL]))
+    if invalid.size == 0:
+        return None
+    epoch = invalid[0]
+    if np.isnan(labels[epoch]):
+        return (
+            f"In the label file, the label for epoch {epoch + 1:,} isn't a number. "
+            f"Undefined epochs should be {UNDEFINED_LABEL}."
+        )
+    return (
+        f"The label file contains {labels[epoch]:g}, which isn't one of your brain "
+        f"states. The first one is epoch {epoch + 1:,}. You can add brain states in "
+        "the settings."
+    )
+
+
 def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length, config):
-    """Validate labels, and correct their length if possible"""
+    """Validate labels and confidence scores, and correct their length if possible"""
     labels = np.asarray(labels.to_py())
     if confidence is not None:
         confidence = np.asarray(confidence.to_py())
-    corrected, _, message = validate_and_correct_labels(
+    brain_states = json.loads(config)["brain_states"]
+    corrected, confidence, message = validate_and_correct_labels(
         labels=labels,
         confidence_scores=confidence,
         samples_in_recording=n_samples,
         sampling_rate=sampling_rate,
         epoch_length=epoch_length,
         brain_state_set=BrainStateSet(
-            [BrainState(**state) for state in json.loads(config)["brain_states"]],
+            [BrainState(**state) for state in brain_states],
             UNDEFINED_LABEL,
         ),
     )
@@ -86,8 +105,13 @@ def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length, con
                 f"The label file has {labels.size:,} epochs, but the recording has "
                 f"{n_epochs:,}. Check the sampling rate and epoch length."
             )
-        raise ValueError(f"There is a problem with the labels: {message}.")
-    return to_js([to_js(corrected.astype(np.int8)), message])
+        raise ValueError(
+            find_invalid_label(labels, [state["digit"] for state in brain_states])
+            or f"There is a problem with the labels: {message}."
+        )
+    if confidence is not None:
+        confidence = to_js(confidence.astype(np.float64))
+    return to_js([to_js(corrected.astype(np.int8)), confidence, message])
 
 
 def make_spectrogram(read, n_samples, sampling_rate, epoch_length, on_progress):

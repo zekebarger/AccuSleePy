@@ -32,7 +32,11 @@ export interface Bridge {
     samplingRate: number,
     epochLength: number,
     config: string,
-  ): [labels: Int8Array<ArrayBuffer>, message: string | undefined]
+  ): [
+    labels: Int8Array<ArrayBuffer>,
+    confidence: Float64Array<ArrayBuffer> | undefined,
+    message: string | undefined,
+  ]
   make_spectrogram(
     read: Reader,
     nSamples: number,

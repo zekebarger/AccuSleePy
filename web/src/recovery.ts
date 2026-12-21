@@ -1,0 +1,120 @@
+// Keeps a copy of unsaved labels in the browser, in case it closes unexpectedly
+import { UNDEFINED_LABEL } from './config'
+
+const PREFIX = 'accusleepy.recovery.'
+/** Number of recordings to keep labels for */
+const MAX_ENTRIES = 10
+/** How long to wait before storing changes, in milliseconds */
+const DELAY = 500
+
+export interface RecoveredLabels {
+  labels: Int8Array
+  /** when they were stored, in milliseconds since 1970 */
+  time: number
+}
+
+interface Entry {
+  time: number
+  /** one character per epoch: a digit, or "-" if it's undefined */
+  labels: string
+}
+
+export function encodeLabels(labels: Int8Array): string {
+  return Array.from(labels, (label) => (label === UNDEFINED_LABEL ? '-' : label)).join('')
+}
+
+export function decodeLabels(text: string): Int8Array {
+  return Int8Array.from(text, (character) =>
+    character === '-' ? UNDEFINED_LABEL : Number(character),
+  )
+}
+
+function parseEntry(text: string | null): Entry | null {
+  try {
+    const entry = JSON.parse(text ?? 'null')
+    return typeof entry?.time === 'number' && /^[-\d]+$/.test(entry.labels) ? entry : null
+  } catch {
+    return null
+  }
+}
+
+/** Delete the oldest entries, if there are too many. */
+function removeOldEntries(storage: Storage): void {
+  const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!)
+  const entries = keys
+    .filter((key) => key.startsWith(PREFIX))
+    .map((key) => ({ key, time: parseEntry(storage.getItem(key))?.time ?? 0 }))
+    .sort((a, b) => b.time - a.time)
+  for (const { key } of entries.slice(MAX_ENTRIES)) storage.removeItem(key)
+}
+
+/** Stores unsaved labels for one recording. Recordings themselves aren't stored. */
+export class RecoveryStore {
+  readonly #key: string
+  #timer: ReturnType<typeof setTimeout> | null = null
+  #getLabels: (() => Int8Array | null) | null = null
+
+  /** @param digits the brain states in use. Labels are only valid with the same ones. */
+  constructor(
+    file: Pick<File, 'name' | 'size' | 'lastModified'>,
+    epochLength: number,
+    digits: number[],
+  ) {
+    const { name, size, lastModified } = file
+    const sortedDigits = [...digits].sort().join('')
+    this.#key = PREFIX + JSON.stringify([name, size, lastModified, epochLength, sortedDigits])
+  }
+
+  /** Find labels that weren't saved last time. */
+  find(nEpochs: number): RecoveredLabels | null {
+    try {
+      const entry = parseEntry(localStorage.getItem(this.#key))
+      if (entry?.labels.length !== nEpochs) return null
+      return { labels: decodeLabels(entry.labels), time: entry.time }
+    } catch (error) {
+      console.warn("Couldn't look for unsaved labels:", error)
+      return null
+    }
+  }
+
+  /**
+   * Store labels soon.
+   *
+   * @param getLabels called when it's time to store the labels. If it returns
+   *   null, there are no unsaved changes, so the stored copy is deleted.
+   */
+  schedule(getLabels: () => Int8Array | null): void {
+    this.#getLabels = getLabels
+    this.#timer ??= setTimeout(() => this.flush(), DELAY)
+  }
+
+  /** Store labels now, if there are any waiting to be stored. */
+  flush(): void {
+    if (this.#timer !== null) clearTimeout(this.#timer)
+    this.#timer = null
+    const getLabels = this.#getLabels
+    this.#getLabels = null
+    if (!getLabels) return
+    const labels = getLabels()
+    if (!labels) {
+      this.clear()
+      return
+    }
+    try {
+      const entry: Entry = { time: Date.now(), labels: encodeLabels(labels) }
+      localStorage.setItem(this.#key, JSON.stringify(entry))
+      removeOldEntries(localStorage)
+    } catch (error) {
+      // the user will still be warned before closing the page
+      console.warn("Couldn't store unsaved labels:", error)
+    }
+  }
+
+  clear(): void {
+    try {
+      localStorage.removeItem(this.#key)
+    } catch (error) {
+      console.warn("Couldn't delete stored labels:", error)
+    }
+  }
+}

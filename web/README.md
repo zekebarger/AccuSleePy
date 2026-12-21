@@ -1,8 +1,12 @@
 # AccuSleePy web app
 
-A prototype of a browser-based interface for labeling recordings. It's phase 1
-of the [web app plan](../docs/web-app-plan.md). The page is entirely static, and
+A browser-based interface for labeling recordings. It isn't hosted anywhere yet:
+see the [web app plan](../docs/web-app-plan.md). The page is entirely static, and
 recordings never leave the user's computer.
+
+Current versions of Chrome, Firefox, and Safari are supported. Only Chrome (and
+others based on it, like Edge) can save to the same file repeatedly. The others
+download a new copy each time, and the app explains this to the user.
 
 ## Development
 
@@ -21,6 +25,8 @@ The first run downloads numpy and scipy for [Pyodide](https://pyodide.org)
 |---|---|
 | `npm run dev` | Start a development server |
 | `npm run build` | Check types and create the static site in `dist/` |
+| `npm run lint` | Check for common mistakes and formatting |
+| `npm run format` | Fix formatting |
 | `npm test` | Run the unit tests |
 | `npm run test:e2e` | Test the contents of `dist/` in Chromium, Firefox, and WebKit |
 
@@ -38,6 +44,11 @@ poetry run python web/scripts/make_recording.py web/synthetic/short.parquet
 
 The script's `--help` has the command for the 48-hour stress test.
 
+The sample recording in `public/sample`, which visitors can try, is real. It's the
+first hour of Mouse01, Day1 from the 4-hour recordings in the
+[public AccuSleep dataset](https://osf.io/py5eb/), created by
+`scripts/make_sample.py`. If you change it, update its description in `src/main.ts`.
+
 To see how long it takes to load files and update the plots, add `?performance`
 to the URL.
 
@@ -48,6 +59,13 @@ to the URL.
   and the modules it needs, which are copied into the page during the build).
   Signals are stored outside of Python, and passed in one chunk at a time.
 - `src/readers/` reads CSV and Parquet files incrementally.
-- `src/state.ts` keeps track of the labels and which epochs are visible.
+- `src/state.ts` keeps track of the labels, their history, and which epochs are
+  visible.
+- `src/shortcuts.ts` decides what each key does, and `src/scoring.ts` does it.
+- `src/config.ts` has the settings. They use the same format as the desktop app's
+  `config.json`, and are kept in the browser's local storage.
+- `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
+  restored if the page closes. Recordings are never stored.
+- The user guide is in `index.html`.
 - `src/plots/` draws everything on canvases. Moving between epochs and changing
   labels never involves Python.

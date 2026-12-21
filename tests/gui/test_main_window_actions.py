@@ -246,3 +246,31 @@ class TestRecordingListImportExport:
 
         window.close()
         window2.close()
+
+
+@pytest.mark.gui
+class TestSettingsTab:
+    """Tests for the settings tab."""
+
+    def test_frequency_rounding_error(self, qtbot, monkeypatch):
+        """Frequencies that add up to 1, except for rounding error, can be saved."""
+        saved = []
+        # don't change the user's actual config file
+        monkeypatch.setattr(
+            "accusleepy.gui.settings_widget.save_config",
+            lambda **kwargs: saved.append(kwargs),
+        )
+        window = AccuSleepWindow()
+        qtbot.addWidget(window)
+
+        frequencies = {1: 0.06, 2: 0.57, 3: 0.37}
+        for digit in range(10):
+            getattr(window.ui, f"enable_state_{digit}").setChecked(digit in frequencies)
+        for digit, frequency in frequencies.items():
+            getattr(window.ui, f"state_name_{digit}").setText(str(digit))
+            getattr(window.ui, f"state_scored_{digit}").setChecked(True)
+            getattr(window.ui, f"state_frequency_{digit}").setValue(frequency)
+
+        window.config.save_config()
+        assert saved[0]["brain_state_set"].n_classes == 3
+        window.close()

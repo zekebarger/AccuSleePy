@@ -1,6 +1,28 @@
 # Web app plan
 
-Status: phase 1 is complete (see [`web/`](../web/README.md)).
+Status: phase 1 is complete, and phase 2 is built but not deployed (see
+[`web/`](../web/README.md)).
+
+### Where we left off (December 21, 2026)
+
+All of the planned phase 2 features work, and the automated tests pass. The work is
+on the `web-app-plan` branch.
+
+Next steps:
+
+1. Try it by hand (`npm run dev` in `web/`):
+   - Safari and Firefox: open the sample and download the labels twice. Is it clear
+     which file is the newest?
+   - Chrome: save twice. The second time should update the same file without asking.
+   - Score a real recording for about 10 minutes, and note anything that's slower or
+     more awkward than the desktop app.
+2. Polish based on what we find, and try it with a screen reader.
+3. Set up deployment to GitHub Pages, then accusleep.info. That domain currently
+   points to the project's GitHub page. There is no deployment workflow yet, only
+   tests (`.github/workflows/web.yml`, which hasn't run on GitHub yet).
+
+Playwright shouldn't be used to launch the installed copy of Firefox
+(`channel: 'moz-firefox'`). Trying this seems to have triggered a pending update.
 
 ## Goals
 
@@ -46,7 +68,7 @@ never wait on it.
 | Concern | Proposed choice | Reason |
 |---|---|---|
 | Language and build | TypeScript + Vite | Static output, little configuration |
-| UI framework | None so far | Phase 1 only needed one small form; reconsider when adding settings in phase 2 |
+| UI framework | None so far | The settings and menus only needed standard HTML elements; reconsider in phase 3 |
 | Plots | Custom Canvas 2D | Few plot types, very specific interactions; use WebGL only if measurements call for it |
 | Preprocessing | `accusleepy` in Pyodide | Reuses tested code and avoids numerical drift from a JavaScript port |
 | Inference | ONNX Runtime Web | PyTorch isn't a practical dependency in the browser |
@@ -179,21 +201,44 @@ not the released Firefox and Safari.
 
 ## Phase 2: public labeling app
 
-- [ ] Remaining manual scoring features:
-  - [ ] Undo and redo
-  - [ ] Shift + digit, then drag to label a range; Escape to cancel
-  - [ ] Jump to next/previous different or undefined epoch
-  - [ ] Pan, zoom, and reset for traces; spectrogram brightness
-  - [ ] Epoch boundary markers, autoscroll, number of epochs shown
-  - [ ] Confidence score display, preserved on save
-- [ ] Editable brain states and EMG filter settings, stored in the browser, with
+- [x] Remaining manual scoring features:
+  - [x] Undo and redo
+  - [x] Shift + digit, then drag to label a range; Escape to cancel
+  - [x] Jump to next/previous different or undefined epoch
+  - [x] Pan, zoom, and reset for traces; spectrogram brightness
+  - [x] Epoch boundary markers, autoscroll, number of epochs shown
+  - [x] Confidence score display, preserved on save
+- [x] Editable brain states and EMG filter settings, stored in the browser, with
       import/export compatible with the desktop `config.json`
-- [ ] Label validation using the existing `validation.py` rules
-- [ ] Unsaved-changes warning and crash recovery (autosave to browser storage)
-- [ ] Sample recording so visitors can try it immediately
-- [ ] User guide, including a statement that data stays local
+- [x] Label validation using the existing `validation.py` rules
+- [x] Unsaved-changes warning and crash recovery (autosave to browser storage)
+- [x] Explain how saving works in browsers that can't overwrite files
+- [x] Sample recording so visitors can try it immediately
+- [x] User guide, including a statement that data stays local
 - [ ] Keyboard and color accessibility pass
-- [ ] CI for lint, tests, and build; deploy to GitHub Pages from `main`
+  - [x] Every action except dragging a range is available from the keyboard
+  - [x] Automated checks (axe) of each screen, in each browser
+  - [x] Try it with simulated color blindness
+  - [ ] Try it with a screen reader
+- [x] CI for lint, tests, and build
+- [ ] Try the released versions of Firefox and Safari, and saving in Chrome. The
+      automated tests use Playwright's builds, and can't use Chrome's file dialog.
+- [ ] Deploy to GitHub Pages from `main`, then use accusleep.info
+
+### Phase 2 decisions
+
+- Chrome, Firefox, and Safari are fully supported.
+- Firefox and Safari can't overwrite files, so saving downloads a new copy. This
+  is explained before opening a recording, after saving, and in the guide. The
+  button is also labeled "Download labels" there. Both browsers have a setting
+  that asks where to put each download, which lets the user replace the old file.
+- Confidence scores describe the model's labels, so editing a label doesn't change
+  its score. The desktop scoring code also keeps scores for epochs that the user
+  labeled. (The desktop manual scoring window removes all scores when saving.)
+- Ctrl + arrow keys switch desktops on a Mac, so U and Shift + U also jump to
+  undefined epochs.
+- Settings can only be changed before opening a recording, since some of them
+  affect how it's processed.
 
 **Done when:** someone who has never installed AccuSleePy can score a recording
 from start to finish using only the page and its guide.
@@ -257,13 +302,15 @@ Score screens before starting phase 2.
 
 ## Open questions
 
-- [ ] If a browser fails the 48 h, 1000 Hz stress test, what is the smallest limit
-      we would accept there?
-- [ ] Which browsers must be fully supported?
-- [ ] Is download-only saving acceptable in Safari and Firefox?
-- [ ] Can a real recording be shared publicly as the sample, or should it be
-      synthetic?
-- [ ] Should the app live at a project GitHub Pages address or a custom domain?
+- [x] If a browser fails the 48 h, 1000 Hz stress test, what is the smallest limit
+      we would accept there? *None of them failed.*
+- [x] Which browsers must be fully supported? *Chrome, Firefox, and Safari.*
+- [x] Is download-only saving acceptable in Safari and Firefox? *Yes, if it's clear
+      to the user.*
+- [x] Can a real recording be shared publicly as the sample, or should it be
+      synthetic? *Real: an hour from the public AccuSleep dataset.*
+- [x] Should the app live at a project GitHub Pages address or a custom domain?
+      *accusleep.info, eventually.*
 
 ## First step
 

@@ -37,6 +37,14 @@ export async function readLabels(file: File): Promise<LabelFile> {
 }
 
 /** Create the contents of a label file, in the same format as the desktop app. */
-export function formatLabels(labels: ArrayLike<number>): string {
-  return `${LABEL_COLUMN}\n${Array.from(labels).join('\n')}\n`
+export function formatLabels(
+  labels: ArrayLike<number>,
+  confidence: ArrayLike<number> | null = null,
+): string {
+  if (!confidence) return `${LABEL_COLUMN}\n${Array.from(labels).join('\n')}\n`
+  const lines = Array.from(labels, (label, i) => {
+    const score = confidence[i]
+    return `${label},${Number.isNaN(score) ? '' : score}`
+  })
+  return `${LABEL_COLUMN},${CONFIDENCE_COLUMN}\n${lines.join('\n')}\n`
 }

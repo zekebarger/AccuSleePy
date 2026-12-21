@@ -1,7 +1,16 @@
 import './style.css'
-import { DEFAULT_EPOCH_LENGTH } from './config'
+import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
+import { RecoveryStore } from './recovery'
+import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
-import type { PreparedRecording, Stage, WorkerMessage, WorkerRequest } from './worker/protocol'
+import { SettingsDialog } from './settings'
+import type {
+  OpenRequest,
+  PreparedRecording,
+  Stage,
+  WorkerMessage,
+  WorkerRequest,
+} from './worker/protocol'
 
 const STAGE_NAMES: Record<Stage, string> = {
   read: 'Reading the recording',
@@ -11,27 +20,40 @@ const STAGE_NAMES: Record<Stage, string> = {
   emg: 'Processing the EMG',
 }
 
-const form = document.querySelector<HTMLFormElement>('#open')!
-const recordingInput = form.querySelector<HTMLInputElement>('#recording')!
-const labelsInput = form.querySelector<HTMLInputElement>('#labels')!
-const samplingRateInput = form.querySelector<HTMLInputElement>('#sampling-rate')!
-const epochLengthInput = form.querySelector<HTMLInputElement>('#epoch-length')!
-const fieldset = form.querySelector<HTMLFieldSetElement>('fieldset')!
-const progress = form.querySelector<HTMLElement>('#progress')!
+/** Files in public/sample. See web/README.md for how they were made. */
+const SAMPLE = {
+  recording: 'sample.parquet',
+  labels: 'sample_labels.csv',
+  samplingRate: 256,
+  epochLength: 2.5,
+  notice: 'The last 15 minutes of this sample are undefined, so you can try labeling them.',
+}
+
+const getElement = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const start = getElement('start')
+const form = getElement<HTMLFormElement>('open')
+const recordingInput = getElement<HTMLInputElement>('recording')
+const labelsInput = getElement<HTMLInputElement>('labels')
+const samplingRateInput = getElement<HTMLInputElement>('sampling-rate')
+const epochLengthInput = getElement<HTMLInputElement>('epoch-length')
+const fieldset = form.querySelector('fieldset')!
+const progress = getElement('progress')
 const progressBar = progress.querySelector('progress')!
 const progressText = progress.querySelector('span')!
-const errorText = form.querySelector<HTMLElement>('#error')!
-const scoring = document.querySelector<HTMLElement>('#scoring')!
+const errorText = getElement('error')
+const guide = getElement<HTMLDialogElement>('guide')
 
 /** Show measurements of how fast the app is, for testing. */
 const showPerformance = new URLSearchParams(location.search).has('performance')
 let loadTime = 0
 let openedAt = 0
 
-epochLengthInput.value = String(DEFAULT_EPOCH_LENGTH)
+let config: Config = loadConfig()
+/** what we most recently asked the worker to open */
+let request: (OpenRequest & { config: Config }) | null = null
 
 const worker = new Worker(new URL('./worker/worker.ts', import.meta.url), { type: 'module' })
-const send = (request: WorkerRequest) => worker.postMessage(request)
+const send = (message: WorkerRequest) => worker.postMessage(message)
 send({ type: 'load', pyodideURL: new URL('pyodide/', document.baseURI).href })
 
 function showError(message: string): void {
@@ -47,8 +69,8 @@ worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
       loadTime = data.milliseconds
       break
     case 'progress':
-      progressText.textContent = `${STAGE_NAMES[data.stage]}…`
-      progressBar.value = data.fraction
+      // we can't tell how much of Python has loaded
+      showProgress(`${STAGE_NAMES[data.stage]}…`, data.stage === 'start' ? null : data.fraction)
       break
     case 'opened':
       showScoringScreen(data.recording)
@@ -60,42 +82,158 @@ worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
 }
 worker.onerror = (event) => showError(event.message || 'The background process failed to start')
 
-form.addEventListener('submit', (event) => {
-  event.preventDefault()
-  const recording = recordingInput.files?.[0]
-  if (!recording) return
+/** @param fraction null if the duration is unknown */
+function showProgress(text: string, fraction: number | null): void {
+  // changing this only when necessary avoids repeating it to screen readers
+  if (progressText.textContent !== text) progressText.textContent = text
+  if (fraction === null) progressBar.removeAttribute('value')
+  else progressBar.value = fraction
+}
+
+function startOpening(): void {
   errorText.hidden = true
   progress.hidden = false
   fieldset.disabled = true
   openedAt = performance.now()
+}
+
+function open(newRequest: OpenRequest & { config: Config }): void {
+  request = newRequest
+  const { brain_states, emg_filter, epochs_to_show } = newRequest.config
   send({
     type: 'open',
-    request: {
-      recording,
-      labels: labelsInput.files?.[0] ?? null,
-      samplingRate: samplingRateInput.valueAsNumber,
-      epochLength: epochLengthInput.valueAsNumber,
-    },
+    request: { ...newRequest, config: { brain_states, emg_filter, epochs_to_show } },
+  })
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const recording = recordingInput.files?.[0]
+  if (!recording) return
+  startOpening()
+  open({
+    recording,
+    labels: labelsInput.files?.[0] ?? null,
+    samplingRate: samplingRateInput.valueAsNumber,
+    epochLength: epochLengthInput.valueAsNumber,
+    config,
   })
 })
 
-function showScoringScreen(recording: PreparedRecording): void {
-  const recordingName = recordingInput.files![0].name
-  const labelName =
-    labelsInput.files?.[0]?.name ?? `${recordingName.replace(/\.[^.]*$/, '')}_labels.csv`
-  document.querySelector('#recording-name')!.textContent = recordingName
-  const warnings = document.querySelector<HTMLElement>('#warnings')!
-  warnings.textContent = recording.warnings.join(' ')
-  warnings.hidden = recording.warnings.length === 0
+async function fetchSampleFile(name: string): Promise<File> {
+  const response = await fetch(new URL(`sample/${name}`, document.baseURI))
+  if (!response.ok) throw new Error(`HTTP status ${response.status}`)
+  // use the same date every time, so that unsaved labels can be restored
+  return new File([await response.blob()], name, { lastModified: 0 })
+}
 
-  form.hidden = true
-  scoring.hidden = false
-  const screen = new ScoringScreen(recording, labelName)
+getElement('open-sample').addEventListener('click', async () => {
+  startOpening()
+  showProgress('Downloading the sample recording…', null)
+  try {
+    const [recording, labels] = await Promise.all([
+      fetchSampleFile(SAMPLE.recording),
+      fetchSampleFile(SAMPLE.labels),
+    ])
+    const { samplingRate, epochLength } = SAMPLE
+    // the user's brain states might not match the ones in the sample
+    const sampleConfig = {
+      ...config,
+      brain_states: DEFAULT_CONFIG.brain_states,
+      emg_filter: DEFAULT_CONFIG.emg_filter,
+    }
+    open({ recording, labels, samplingRate, epochLength, config: sampleConfig })
+  } catch (error) {
+    console.error(error)
+    showError("The sample recording couldn't be downloaded. Check your internet connection.")
+  }
+})
+
+function showScoringScreen(recording: PreparedRecording): void {
+  if (!request) return
+  const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
+  const labelName = labelFile?.name ?? `${file.name.replace(/\.[^.]*$/, '')}_labels.csv`
+  const recordingName = getElement('recording-name')
+  recordingName.textContent = file.name
+  recordingName.title = file.name
+  const warnings = getElement('warnings')
+  const messages = [...recording.warnings]
+  if (file.name === SAMPLE.recording) messages.unshift(SAMPLE.notice)
+  warnings.querySelector('span')!.textContent = messages.join(' ')
+  warnings.hidden = messages.length === 0
+
+  start.hidden = true
+  getElement('scoring').hidden = false
+  const digits = openedConfig.brain_states.map(({ digit }) => digit)
+  const recovery = new RecoveryStore(file, epochLength, digits)
+  const screen = new ScoringScreen(recording, openedConfig, labelName, recovery, openGuide)
+  offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
 }
 
+/** If the page closed before labels were saved last time, offer to restore them. */
+function offerRecovery(screen: ScoringScreen, recovery: RecoveryStore): void {
+  const { labels, nEpochs } = screen.state
+  const recovered = recovery.find(nEpochs)
+  if (!recovered) return
+  if (recovered.labels.every((label, i) => label === labels[i])) {
+    recovery.clear()
+    return
+  }
+  const dialog = getElement<HTMLDialogElement>('recover')
+  getElement('recover-time').textContent = new Date(recovered.time).toLocaleString([], {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+  getElement('recover-restore').addEventListener('click', () => {
+    dialog.close()
+    screen.restoreLabels(recovered.labels)
+  })
+  getElement('recover-discard').addEventListener('click', () => {
+    dialog.close()
+    recovery.clear()
+  })
+  // new changes would replace the stored labels, so the user has to choose
+  dialog.addEventListener('cancel', (event) => event.preventDefault())
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') event.preventDefault()
+  })
+  dialog.showModal()
+}
+
+function openGuide(): void {
+  guide.showModal()
+  guide.scrollTop = 0
+}
+
+const useConfig = (newConfig: Config) => {
+  config = newConfig
+  epochLengthInput.value = String(newConfig.default_epoch_length)
+}
+useConfig(config)
+const settings = new SettingsDialog(config, useConfig)
+getElement('open-settings').addEventListener('click', () => settings.open())
+
+for (const button of document.querySelectorAll('[data-guide]')) {
+  button.addEventListener('click', openGuide)
+}
+getElement('close-guide').addEventListener('click', () => guide.close())
+for (const button of document.querySelectorAll('[data-dismiss]')) {
+  button.addEventListener('click', () => {
+    button.closest<HTMLElement>('.notice')!.hidden = true
+  })
+}
+// Reloading the page is the most reliable way to free the memory used by a
+// recording. The browser warns the user first if there are unsaved changes.
+getElement('close-recording').addEventListener('click', () => location.reload())
+getElement('copies-only').hidden = canOverwriteFiles()
+
+if (/mac/i.test(navigator.platform)) {
+  for (const element of document.querySelectorAll('.mod')) element.textContent = '⌘'
+}
+
 function reportPerformance(screen: ScoringScreen, { timings }: PreparedRecording): void {
-  const element = document.querySelector<HTMLElement>('#performance')!
+  const element = getElement('performance')
   const openTime = performance.now() - openedAt
   const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(1)} s`
   const stages = Object.entries(timings).map(([stage, time]) => `${stage} ${seconds(time)}`)

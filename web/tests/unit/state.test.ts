@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getDigit } from '../../src/scoring'
-import { centerRange, ScoringState } from '../../src/state'
+import { centerRange, ScoringState, UNDO_LIMIT } from '../../src/state'
 
 const makeState = (nEpochs = 100) => new ScoringState(new Int8Array(nEpochs).fill(-1), 5)
 
@@ -96,15 +95,168 @@ describe('ScoringState', () => {
   })
 })
 
-describe('getDigit', () => {
-  it.each([
-    ['1', 'Digit1', false, 1],
-    ['1', 'Numpad1', false, 1],
-    ['&', 'Digit1', false, 1], // French keyboard
-    ['!', 'Digit1', true, null],
-    ['End', 'Numpad1', false, null],
-    ['a', 'KeyA', false, null],
-  ])('interprets key %s from %s (shift: %s)', (key, code, shiftKey, expected) => {
-    expect(getDigit({ key, code, shiftKey })).toBe(expected)
+describe('history', () => {
+  it('undoes and redoes changes, and goes to where they happened', () => {
+    const state = makeState()
+    state.setLabel(1)
+    state.jump(50)
+    state.setLabelRange({ left: 40, right: 60 }, 2)
+    state.jump(99)
+
+    expect(state.undo()).toBe(true)
+    expect(state.epoch).toBe(40)
+    expect([...state.labels]).toEqual([1, ...Array(99).fill(-1)])
+    expect(state.undo()).toBe(true)
+    expect(state.epoch).toBe(0)
+    expect(state.labels.every((label) => label === -1)).toBe(true)
+    expect(state.undo()).toBe(false)
+
+    expect(state.redo()).toBe(true)
+    expect(state.redo()).toBe(true)
+    expect(state.redo()).toBe(false)
+    expect([...state.labels.slice(39, 62)]).toEqual([-1, ...Array(21).fill(2), -1])
+  })
+
+  it("can't redo after a new change", () => {
+    const state = makeState()
+    state.setLabel(1)
+    state.undo()
+    state.setLabel(2)
+    expect(state.canRedo).toBe(false)
+    state.undo()
+    expect(state.labels[0]).toBe(-1)
+  })
+
+  it('ignores changes that have no effect', () => {
+    const state = makeState()
+    state.setLabel(1)
+    state.undo()
+    state.setLabel(-1)
+    expect(state.canUndo).toBe(false)
+    expect(state.canRedo).toBe(true)
+  })
+
+  it('has a limit', () => {
+    const state = makeState()
+    for (let i = 0; i < UNDO_LIMIT + 5; i++) state.setLabel(i % 2)
+    let count = 0
+    while (state.undo()) count++
+    expect(count).toBe(UNDO_LIMIT)
+    expect(state.labels[0]).toBe(0)
+  })
+})
+
+describe('unsaved changes', () => {
+  it('compares labels to the ones that were saved', () => {
+    const state = makeState()
+    expect(state.hasUnsavedChanges).toBe(false)
+    state.setLabelRange({ left: 0, right: 9 }, 1)
+    expect(state.hasUnsavedChanges).toBe(true)
+    state.undo()
+    expect(state.hasUnsavedChanges).toBe(false)
+    state.redo()
+    state.markSaved(state.labels.slice())
+    expect(state.hasUnsavedChanges).toBe(false)
+    state.undo()
+    expect(state.hasUnsavedChanges).toBe(true)
+  })
+
+  it('includes changes made while saving', () => {
+    const state = makeState()
+    state.setLabel(1)
+    const snapshot = state.labels.slice()
+    state.setLabel(2)
+    state.markSaved(snapshot)
+    expect(state.hasUnsavedChanges).toBe(true)
+    state.setLabel(1)
+    expect(state.hasUnsavedChanges).toBe(false)
+  })
+
+  it('agrees with a full comparison after random changes', () => {
+    const state = makeState()
+    let saved = state.labels.slice()
+    let seed = 1
+    const random = (max: number) => {
+      seed = (seed * 48271) % 2147483647
+      return seed % max
+    }
+    for (let i = 0; i < 3000; i++) {
+      const action = random(10)
+      if (action < 2) state.undo()
+      else if (action < 3) state.redo()
+      else if (action < 4) {
+        saved = state.labels.slice()
+        state.markSaved(saved)
+      } else {
+        const left = random(100)
+        const right = Math.min(left + random(4), 99)
+        state.setLabelRange({ left, right }, random(2))
+      }
+      expect(state.hasUnsavedChanges).toBe(state.labels.some((label, j) => label !== saved[j]))
+    }
+  })
+
+  it('treats restored labels as a change', () => {
+    const state = makeState(3)
+    state.replaceLabels(Int8Array.of(1, 2, 3))
+    expect(state.hasUnsavedChanges).toBe(true)
+    state.undo()
+    expect([...state.labels]).toEqual([-1, -1, -1])
+    expect(() => state.replaceLabels(new Int8Array(4))).toThrow()
+  })
+})
+
+describe('jumping between labels', () => {
+  const makeLabeled = () => new ScoringState(Int8Array.of(1, 1, -1, 2, 2, -1, 1), 3)
+
+  it('finds different labels', () => {
+    const state = makeLabeled()
+    const visited = [state.epoch]
+    while (state.jumpToDifferent(1)) visited.push(state.epoch)
+    expect(visited).toEqual([0, 2, 3, 5, 6])
+    expect(state.jumpToDifferent(-1)).toBe(true)
+    expect(state.epoch).toBe(5)
+  })
+
+  it('finds undefined epochs', () => {
+    const state = makeLabeled()
+    expect(state.jumpToUndefined(-1)).toBe(false)
+    expect(state.epoch).toBe(0)
+    expect(state.jumpToUndefined(1) && state.jumpToUndefined(1)).toBe(true)
+    expect(state.epoch).toBe(5)
+    expect(state.jumpToUndefined(1)).toBe(false)
+  })
+})
+
+describe('display options', () => {
+  it('advances after labeling if autoscroll is on', () => {
+    const state = makeState(3)
+    state.autoscroll = true
+    for (let i = 0; i < 4; i++) state.setLabel(2)
+    expect([...state.labels]).toEqual([2, 2, 2])
+    expect(state.epoch).toBe(2)
+  })
+
+  it('limits the number of epochs in the detailed view', () => {
+    const state = makeState()
+    state.jump(50)
+    state.zoom(0.01)
+    state.setEpochsShown(9)
+    expect(state.detail).toEqual({ left: 46, right: 54 })
+    // the overview always includes the detailed view
+    expect(state.overview).toEqual({ left: 46, right: 54 })
+    state.setEpochsShown(1)
+    expect(state.epochsShown).toBe(3)
+    state.setEpochsShown(1000)
+    expect(state.epochsShown).toBe(99)
+  })
+
+  it('can show the whole recording again', () => {
+    const state = makeState()
+    state.zoom(0.1)
+    state.resetZoom()
+    expect(state.overview).toEqual({ left: 0, right: 99 })
+    state.zoom(0.5)
+    expect(state.overview.right - state.overview.left + 1).toBe(50)
   })
 })

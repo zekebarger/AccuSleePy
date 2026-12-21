@@ -12,6 +12,11 @@ declare global {
   }
 }
 
+/** Check whether this browser lets us change a file, instead of downloading a new copy. */
+export function canOverwriteFiles(): boolean {
+  return typeof window.showSaveFilePicker === 'function'
+}
+
 /**
  * Saves labels to a file.
  *
@@ -27,11 +32,11 @@ export class LabelSaver {
   }
 
   /** @returns a description of what happened, or null if the user canceled */
-  async save(labels: Int8Array): Promise<string | null> {
-    const contents = formatLabels(labels)
+  async save(labels: Int8Array, confidence: Float64Array | null): Promise<string | null> {
+    const contents = formatLabels(labels, confidence)
     if (!window.showSaveFilePicker) {
-      download(contents, this.#suggestedName)
-      return `Downloaded ${this.#suggestedName}`
+      download(contents, this.#suggestedName, 'text/csv')
+      return 'Downloaded a new copy'
     }
     if (!this.#handle) {
       try {
@@ -51,8 +56,8 @@ export class LabelSaver {
   }
 }
 
-function download(contents: string, filename: string): void {
-  const url = URL.createObjectURL(new Blob([contents], { type: 'text/csv' }))
+export function download(contents: string, filename: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([contents], { type }))
   const link = document.createElement('a')
   link.href = url
   link.download = filename

@@ -1,0 +1,195 @@
+import {
+  type BrainState,
+  type Config,
+  DEFAULT_CONFIG,
+  formatConfig,
+  getKeyboardOrder,
+  parseConfig,
+  storeConfig,
+  validateConfig,
+} from './config'
+import { getStateColor } from './plots/colors'
+import { download } from './save'
+
+interface StateRow {
+  digit: number
+  enabled: HTMLInputElement
+  name: HTMLInputElement
+  isScored: HTMLInputElement
+  frequency: HTMLInputElement
+}
+
+/** Add up frequencies without showing rounding errors, like 0.30000000000000004. */
+const round = (value: number) => Number(value.toFixed(6))
+
+/** The dialog for editing settings. They're stored in the browser. */
+export class SettingsDialog {
+  readonly #dialog = document.querySelector<HTMLDialogElement>('#settings')!
+  readonly #error = this.#dialog.querySelector<HTMLElement>('[role=alert]')!
+  readonly #total = this.#dialog.querySelector<HTMLElement>('#frequency-total')!
+  readonly #rows: StateRow[]
+  readonly #onChange: (config: Config) => void
+  #config: Config
+  /** settings from an imported file, which might include some that aren't shown */
+  #draft: Config
+
+  constructor(config: Config, onChange: (config: Config) => void) {
+    this.#config = config
+    this.#draft = config
+    this.#onChange = onChange
+    const digits = Array.from({ length: 10 }, (_, digit) => digit)
+    digits.sort((a, b) => getKeyboardOrder(a) - getKeyboardOrder(b))
+    this.#rows = digits.map((digit) => this.#createRow(digit))
+
+    const form = this.#dialog.querySelector('form')!
+    form.addEventListener('submit', (event) => {
+      event.preventDefault()
+      this.#save()
+    })
+    form.addEventListener('input', () => this.#updateRows())
+    this.#onClick('#cancel-settings', () => this.#dialog.close())
+    this.#onClick('#reset-settings', () => this.#show(DEFAULT_CONFIG))
+    this.#onClick('#export-settings', () => {
+      const edited = this.#read()
+      if (edited) download(formatConfig(edited), 'config.json', 'application/json')
+    })
+    const importInput = this.#dialog.querySelector<HTMLInputElement>('#import-settings')!
+    importInput.addEventListener('change', async () => {
+      const file = importInput.files?.[0]
+      if (!file) return
+      try {
+        this.#show(parseConfig(await file.text()))
+      } catch (error) {
+        this.#showError(error)
+      }
+      // allow the same file to be chosen again
+      importInput.value = ''
+    })
+  }
+
+  open(): void {
+    this.#show(this.#config)
+    this.#dialog.showModal()
+  }
+
+  #onClick(selector: string, action: () => void): void {
+    this.#dialog.querySelector(selector)!.addEventListener('click', action)
+  }
+
+  #input(id: string): HTMLInputElement {
+    return this.#dialog.querySelector<HTMLInputElement>(`#${id}`)!
+  }
+
+  #createRow(digit: number): StateRow {
+    const row = this.#dialog.querySelector<HTMLTableSectionElement>('tbody')!.insertRow()
+    const createInput = (type: string, label: string) => {
+      const input = document.createElement('input')
+      input.type = type
+      input.setAttribute('aria-label', `${label} ${digit}`)
+      return input
+    }
+    const enabled = createInput('checkbox', 'Use brain state')
+    const name = createInput('text', 'Name of brain state')
+    const isScored = createInput('checkbox', 'Automatically score brain state')
+    const frequency = createInput('number', 'Typical frequency of brain state')
+    Object.assign(frequency, { min: '0', max: '1', step: 'any' })
+    const key = document.createElement('kbd')
+    key.textContent = String(digit)
+    key.style.borderBottomColor = getStateColor(digit)
+    for (const element of [enabled, key, name, isScored, frequency]) {
+      row.insertCell().append(element)
+    }
+    return { digit, enabled, name, isScored, frequency }
+  }
+
+  /** Display settings in the form, without storing them. */
+  #show(config: Config): void {
+    this.#draft = config
+    this.#error.hidden = true
+    const states = new Map(config.brain_states.map((state) => [state.digit, state]))
+    for (const { digit, enabled, name, isScored, frequency } of this.#rows) {
+      const state = states.get(digit)
+      enabled.checked = state !== undefined
+      name.value = state?.name ?? ''
+      isScored.checked = state?.is_scored ?? false
+      frequency.value = String(state?.frequency ?? 0)
+    }
+    this.#input('filter-order').valueAsNumber = config.emg_filter.order
+    this.#input('filter-lower').valueAsNumber = config.emg_filter.bp_lower
+    this.#input('filter-upper').valueAsNumber = config.emg_filter.bp_upper
+    this.#input('default-epoch-length').valueAsNumber = config.default_epoch_length
+    this.#input('default-epochs-shown').valueAsNumber = config.epochs_to_show
+    this.#input('default-autoscroll').checked = config.autoscroll_state
+    this.#updateRows()
+  }
+
+  #updateRows(): void {
+    let total = 0
+    for (const { enabled, name, isScored, frequency } of this.#rows) {
+      name.disabled = !enabled.checked
+      isScored.disabled = !enabled.checked
+      frequency.disabled = !enabled.checked || !isScored.checked
+      if (!frequency.disabled) total += frequency.valueAsNumber || 0
+    }
+    this.#total.textContent = String(round(total))
+  }
+
+  /** Get the settings in the form, or show what's wrong with them. */
+  #read(): Config | null {
+    // the desktop app stores brain states in this order
+    const rows = [...this.#rows].sort((a, b) => a.digit - b.digit)
+    const brainStates = rows
+      .filter(({ enabled }) => enabled.checked)
+      .map(
+        ({ digit, name, isScored, frequency }): BrainState => ({
+          name: name.value,
+          digit,
+          is_scored: isScored.checked,
+          frequency: isScored.checked ? frequency.valueAsNumber : 0,
+        }),
+      )
+    try {
+      const config = validateConfig({
+        ...this.#draft,
+        brain_states: brainStates,
+        emg_filter: {
+          order: this.#input('filter-order').valueAsNumber,
+          bp_lower: this.#input('filter-lower').valueAsNumber,
+          bp_upper: this.#input('filter-upper').valueAsNumber,
+        },
+        default_epoch_length: this.#input('default-epoch-length').valueAsNumber,
+        epochs_to_show: this.#input('default-epochs-shown').valueAsNumber,
+        autoscroll_state: this.#input('default-autoscroll').checked,
+      })
+      this.#error.hidden = true
+      return config
+    } catch (error) {
+      this.#showError(error)
+      return null
+    }
+  }
+
+  #save(): void {
+    const config = this.#read()
+    if (!config) return
+    this.#config = config
+    this.#onChange(config)
+    try {
+      storeConfig(config)
+    } catch (error) {
+      console.error(error)
+      this.#showError(
+        "This browser didn't allow the settings to be stored. They'll be used until you close " +
+          'this page. Export them if you want to use them again.',
+      )
+      return
+    }
+    this.#dialog.close()
+  }
+
+  #showError(error: unknown): void {
+    this.#error.textContent = error instanceof Error ? error.message : String(error)
+    this.#error.hidden = false
+    this.#error.scrollIntoView({ block: 'nearest' })
+  }
+}

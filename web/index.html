@@ -3,61 +3,381 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Label brain states in EEG and EMG recordings, without installing anything. Your files stay on your computer."
+    />
     <title>AccuSleePy</title>
     <link rel="icon" href="data:," />
   </head>
   <body>
-    <form id="open">
-      <h1>AccuSleePy</h1>
-      <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
-      <fieldset>
-        <label class="file">
-          <span>Recording <small>CSV or Parquet, with “eeg” and “emg” columns</small></span>
-          <input id="recording" type="file" accept=".csv,.parquet" required />
-        </label>
-        <label class="file">
-          <span>Labels <small>optional CSV, to continue from existing labels</small></span>
-          <input id="labels" type="file" accept=".csv" />
-        </label>
-        <div class="row">
-          <label>
-            <span>Sampling rate (Hz)</span>
-            <input id="sampling-rate" type="number" min="1" step="any" required />
+    <main id="start">
+      <form id="open" autocomplete="off">
+        <h1>AccuSleePy</h1>
+        <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
+        <fieldset>
+          <label class="file">
+            <span>Recording <small>CSV or Parquet, with “eeg” and “emg” columns</small></span>
+            <input id="recording" type="file" accept=".csv,.parquet" required />
           </label>
-          <label>
-            <span>Epoch length (sec)</span>
-            <input id="epoch-length" type="number" min="0.1" step="any" required />
+          <label class="file">
+            <span>Labels <small>optional CSV, to continue from existing labels</small></span>
+            <input id="labels" type="file" accept=".csv" />
           </label>
+          <div class="row">
+            <label>
+              <span>Sampling rate (Hz)</span>
+              <input id="sampling-rate" type="number" min="1" step="any" required />
+            </label>
+            <label>
+              <span>Epoch length (sec)</span>
+              <input id="epoch-length" type="number" min="0.1" step="any" required />
+            </label>
+          </div>
+          <div class="buttons">
+            <button type="submit" class="primary">Open</button>
+            <button id="open-sample" type="button">Try a sample recording</button>
+          </div>
+        </fieldset>
+        <div id="progress" role="status" hidden>
+          <span></span>
+          <progress max="1" value="0" aria-label="Progress"></progress>
         </div>
-        <button type="submit" class="primary">Open</button>
-      </fieldset>
-      <div id="progress" role="status" hidden>
-        <span></span>
-        <progress max="1" value="0"></progress>
-      </div>
-      <p id="error" role="alert" hidden></p>
-    </form>
+        <p id="error" role="alert" hidden></p>
+        <p id="copies-only" class="notice" hidden>
+          <strong>This browser can’t change files on your computer.</strong>
+          Each time you save, it will download a new copy of your labels, and the original file will
+          stay the same. To save to the same file every time, use Chrome or Edge.
+        </p>
+      </form>
+      <nav>
+        <button id="open-settings" type="button" class="link">Settings</button>
+        <button type="button" class="link" data-guide>Guide</button>
+        <a href="https://github.com/zekebarger/AccuSleePy">Desktop app and source code</a>
+      </nav>
+    </main>
 
     <main id="scoring" hidden>
       <header>
-        <strong id="recording-name"></strong>
+        <h1 id="recording-name"></h1>
         <span id="position"></span>
-        <span id="legend"></span>
         <span id="save-status" role="status"></span>
-        <button id="save" type="button" class="primary">Save labels</button>
+        <span class="buttons">
+          <button type="button" id="undo" data-action="undo">Undo</button>
+          <button type="button" id="redo" data-action="redo">Redo</button>
+          <button type="button" popovertarget="view">View</button>
+          <button type="button" data-guide>Guide</button>
+          <button type="button" id="close-recording">Close</button>
+          <button type="button" id="save" class="primary" data-action="save">Save labels</button>
+        </span>
       </header>
-      <p id="warnings" role="status" hidden></p>
+      <p id="warnings" class="notice" role="status" hidden>
+        <span></span>
+        <button type="button" data-dismiss>OK</button>
+      </p>
+      <p id="download-notice" class="notice" role="status" hidden>
+        <span>
+          <strong>Your labels were downloaded as a new file.</strong>
+          This browser can’t change existing files, so any label file you opened is still the same.
+          Next time, open the newest copy from your downloads folder.
+        </span>
+        <button type="button" data-dismiss>OK</button>
+      </p>
       <div id="overview-container">
-        <canvas id="overview" role="img" aria-label="Brain states, EEG spectrogram, and EMG power"></canvas>
+        <canvas
+          id="overview"
+          role="img"
+          aria-label="Brain states, EEG spectrogram, and EMG power"
+        ></canvas>
         <canvas id="overlay" aria-hidden="true"></canvas>
+        <p id="message" role="status" hidden></p>
       </div>
       <canvas id="detail" role="img" aria-label="EEG and EMG near the current epoch"></canvas>
+      <p id="announcement" class="visually-hidden" aria-live="polite"></p>
       <footer>
         <span><kbd>←</kbd> <kbd>→</kbd> move between epochs</span>
-        <span>Click the upper plots to jump, scroll to zoom</span>
+        <span><kbd>number</kbd> label</span>
+        <span><kbd>⌫</kbd> undefined</span>
+        <span><kbd>space</kbd> next change</span>
+        <span><kbd>U</kbd> next undefined</span>
+        <span><kbd>shift</kbd> + <kbd>number</kbd> label a range</span>
+        <span><kbd>?</kbd> guide</span>
         <span id="performance" hidden></span>
       </footer>
+
+      <div id="view" popover aria-label="View options">
+        <h2>Upper plots</h2>
+        <div class="control">
+          <span>Zoom</span>
+          <button type="button" data-action="zoom-out" aria-label="Zoom out">−</button>
+          <button type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" data-action="zoom-reset" aria-label="Show everything">Reset</button>
+        </div>
+        <div class="control">
+          <span>Spectrogram brightness</span>
+          <button type="button" data-action="dimmer" aria-label="Dimmer">−</button>
+          <button type="button" data-action="brighter" aria-label="Brighter">+</button>
+          <button type="button" data-action="brightness-reset" aria-label="Reset brightness">
+            Reset
+          </button>
+        </div>
+        <h2>Lower plots</h2>
+        <div class="control">
+          <span>Epochs shown: <output id="epochs-shown"></output></span>
+          <button type="button" data-action="fewer-epochs" aria-label="Fewer epochs">−</button>
+          <button type="button" data-action="more-epochs" aria-label="More epochs">+</button>
+        </div>
+        <div class="control">
+          <span>EEG</span>
+          <button type="button" data-action="eeg-smaller" aria-label="Smaller EEG">−</button>
+          <button type="button" data-action="eeg-larger" aria-label="Larger EEG">+</button>
+          <button type="button" data-action="eeg-up" aria-label="Move EEG up">↑</button>
+          <button type="button" data-action="eeg-down" aria-label="Move EEG down">↓</button>
+          <button type="button" data-action="eeg-reset" aria-label="Reset EEG">Reset</button>
+        </div>
+        <div class="control">
+          <span>EMG</span>
+          <button type="button" data-action="emg-smaller" aria-label="Smaller EMG">−</button>
+          <button type="button" data-action="emg-larger" aria-label="Larger EMG">+</button>
+          <button type="button" data-action="emg-up" aria-label="Move EMG up">↑</button>
+          <button type="button" data-action="emg-down" aria-label="Move EMG down">↓</button>
+          <button type="button" data-action="emg-reset" aria-label="Reset EMG">Reset</button>
+        </div>
+        <label><input id="boundaries" type="checkbox" /> Show boundaries between epochs</label>
+        <h2>Go to</h2>
+        <div class="control">
+          <span>Different brain state</span>
+          <button type="button" data-action="previous-different" aria-label="Previous change">
+            ←
+          </button>
+          <button type="button" data-action="next-different" aria-label="Next change">→</button>
+        </div>
+        <div class="control">
+          <span>Undefined epoch</span>
+          <button
+            type="button"
+            data-action="previous-undefined"
+            aria-label="Previous undefined epoch"
+          >
+            ←
+          </button>
+          <button type="button" data-action="next-undefined" aria-label="Next undefined epoch">
+            →
+          </button>
+        </div>
+        <h2>Labeling</h2>
+        <label>
+          <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
+        </label>
+      </div>
     </main>
+
+    <dialog id="recover" aria-labelledby="recover-title">
+      <h2 id="recover-title">Restore unsaved labels?</h2>
+      <p>
+        This recording has labels from <strong id="recover-time"></strong> that weren’t saved.
+        They’re different from the ones you just opened.
+      </p>
+      <div class="buttons">
+        <button type="button" id="recover-restore" class="primary">Restore</button>
+        <button type="button" id="recover-discard">Delete them</button>
+      </div>
+    </dialog>
+
+    <dialog id="settings" aria-labelledby="settings-title">
+      <form novalidate>
+        <h2 id="settings-title">Settings</h2>
+        <p>
+          These are stored in this browser. Settings files are interchangeable with the desktop
+          app’s <code>config.json</code>.
+        </p>
+        <h3>Brain states</h3>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Use</th>
+              <th scope="col">Key</th>
+              <th scope="col">Name</th>
+              <th scope="col">Scored</th>
+              <th scope="col">Frequency</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+          <tfoot>
+            <tr>
+              <td colspan="4">Total (must be 1)</td>
+              <td id="frequency-total"></td>
+            </tr>
+          </tfoot>
+        </table>
+        <p>
+          <small>
+            “Scored” and “Frequency” are only used for automatic scoring, which isn’t available here
+            yet, but the desktop app needs them.
+          </small>
+        </p>
+        <h3>EMG filter</h3>
+        <div class="row">
+          <label>Lower cutoff (Hz) <input id="filter-lower" type="number" step="any" /></label>
+          <label>Upper cutoff (Hz) <input id="filter-upper" type="number" step="any" /></label>
+          <label>Order <input id="filter-order" type="number" min="1" max="10" /></label>
+        </div>
+        <h3>Defaults</h3>
+        <div class="row">
+          <label>
+            Epoch length (sec) <input id="default-epoch-length" type="number" step="any" />
+          </label>
+          <label>
+            Epochs in lower plots <input id="default-epochs-shown" type="number" min="3" step="2" />
+          </label>
+        </div>
+        <label>
+          <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after labeling one
+        </label>
+        <p role="alert" class="error" hidden></p>
+        <div class="buttons">
+          <button type="submit" class="primary">Save settings</button>
+          <button type="button" id="cancel-settings">Cancel</button>
+          <span class="spacer"></span>
+          <label class="button">
+            Import… <input id="import-settings" type="file" accept=".json" class="visually-hidden" />
+          </label>
+          <button type="button" id="export-settings">Export</button>
+          <button type="button" id="reset-settings">Use defaults</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="guide" aria-labelledby="guide-title">
+      <header>
+        <h2 id="guide-title">Guide</h2>
+        <button type="button" id="close-guide">Close</button>
+      </header>
+      <h3>Your data stays on your computer</h3>
+      <p>
+        Recordings and labels are processed inside this page. They’re never uploaded, and there is no
+        account or tracking. Your settings and any unsaved labels are stored in this browser, on this
+        computer.
+      </p>
+
+      <h3>Opening a recording</h3>
+      <ul>
+        <li>
+          Recordings are CSV or Parquet files with one row per sample, and columns named
+          <code>eeg</code> and <code>emg</code>. Parquet is much faster for long recordings.
+        </li>
+        <li>
+          To continue from existing labels, also choose a label file. This is a CSV file with one row
+          per epoch and a <code>brain_state</code> column. Undefined epochs are −1. It can also have a
+          <code>confidence_score</code> column. Files from the desktop app work here, and files saved
+          here work in the desktop app.
+        </li>
+        <li>
+          The sampling rate and epoch length must be the ones used to create the label file, if there
+          is one.
+        </li>
+        <li>If your brain states aren’t REM, wake, and NREM, change them in the settings first.</li>
+      </ul>
+
+      <h3>Reading the plots</h3>
+      <p>
+        The upper plots show the whole recording: brain states, the EEG spectrogram, and EMG power.
+        The red diamond is the current epoch. The red line next to it is the part shown in the lower
+        plots, which have the EEG and EMG signals. The digits on the right side of the brain state plot
+        are the keys used to label each one.
+      </p>
+      <p>
+        If the labels came from automatic scoring, their confidence scores are at the top, and the
+        least certain epochs are red. The scores describe the original labels, so they don’t change
+        when you edit a label.
+      </p>
+
+      <h3>Shortcuts</h3>
+      <table>
+        <tbody>
+          <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous or next epoch</td></tr>
+          <tr>
+            <td><kbd>0</kbd>–<kbd>9</kbd></td>
+            <td>Label the current epoch with this brain state</td>
+          </tr>
+          <tr><td><kbd>backspace</kbd></td><td>Make the current epoch undefined</td></tr>
+          <tr>
+            <td><kbd>shift</kbd> + <kbd>0</kbd>–<kbd>9</kbd> or <kbd>backspace</kbd></td>
+            <td>
+              Label a range: after pressing this, drag across the upper plots. <kbd>esc</kbd> cancels.
+            </td>
+          </tr>
+          <tr><td><kbd class="mod">ctrl</kbd> + <kbd>S</kbd></td><td>Save</td></tr>
+          <tr><td><kbd class="mod">ctrl</kbd> + <kbd>Z</kbd></td><td>Undo</td></tr>
+          <tr>
+            <td>
+              <kbd class="mod">ctrl</kbd> + <kbd>Y</kbd>, or
+              <kbd class="mod">ctrl</kbd> + <kbd>shift</kbd> + <kbd>Z</kbd>
+            </td>
+            <td>Redo</td>
+          </tr>
+          <tr>
+            <td><kbd>space</kbd>, or <kbd>shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></td>
+            <td>Next (or previous) epoch with a different brain state</td>
+          </tr>
+          <tr>
+            <td>
+              <kbd>U</kbd> or <kbd>shift</kbd> + <kbd>U</kbd>, or
+              <kbd class="mod">ctrl</kbd> + <kbd>←</kbd> <kbd>→</kbd>
+            </td>
+            <td>Next or previous undefined epoch</td>
+          </tr>
+          <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td>Zoom the upper plots</td></tr>
+          <tr><td>Click the upper plots</td><td>Go to an epoch</td></tr>
+          <tr><td>Scroll on any plot</td><td>Zoom</td></tr>
+          <tr>
+            <td>Drag the EEG or EMG</td>
+            <td>Move it up or down. Double-click to reset it.</td>
+          </tr>
+          <tr>
+            <td>Right-click the EEG or EMG</td>
+            <td>Show or hide the boundaries between epochs</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        The View menu has other options, like the number of epochs in the lower plots and the
+        brightness of the spectrogram.
+      </p>
+
+      <h3>Saving</h3>
+      <p>
+        In <strong>Chrome and Edge</strong>, you choose a file the first time you save. After that,
+        saving updates the same file.
+      </p>
+      <p>
+        <strong>Firefox and Safari</strong> don’t let pages change files, so each time you save, a new
+        copy is downloaded. The file you opened stays the same. Extra copies have names like
+        <code>labels (1).csv</code>, so check which is the newest. To replace the old file instead, ask
+        your browser to let you choose where downloads go:
+      </p>
+      <ul>
+        <li>
+          Firefox: in Settings, General, Downloads, choose “Always ask you where to save files”
+        </li>
+        <li>Safari: in Settings, General, set “File download location” to “Ask for each download”</li>
+      </ul>
+      <p>
+        If the page closes before you save, open the same recording in the same browser, and you can
+        restore your labels.
+      </p>
+
+      <h3>Using settings from the desktop app</h3>
+      <p>Import <code>config.json</code> in the settings. The desktop app keeps it here:</p>
+      <ul>
+        <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
+        <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
+        <li>Linux: <code>~/.config/accusleepy</code></li>
+      </ul>
+
+      <h3>Browsers</h3>
+      <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
