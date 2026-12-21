@@ -1,0 +1,79 @@
+import { loadPyodide } from 'pyodide'
+import bridgeSource from './bridge.py?raw'
+
+// Parts of the Python package to include. These only depend on numpy and scipy.
+const sources = import.meta.glob<string>(
+  '../../../accusleepy/{__init__,brain_state_set,constants,multitaper,preprocessing,validation}.py',
+  { query: '?raw', import: 'default', eager: true },
+)
+
+type Reader = (start: number, stop: number) => Float32Array
+type ProgressHandler = (fraction: number) => void
+type Floats = Float32Array<ArrayBuffer>
+
+/** Functions defined in bridge.py */
+export interface Bridge {
+  plan_recording(
+    nSamples: number,
+    samplingRate: number,
+    epochLength: number,
+    config: string,
+  ): [nResampled: number, samplingRate: number, length: number, nEpochs: number]
+  resample(
+    read: Reader,
+    nSamples: number,
+    nResampled: number,
+    onChunk: (chunk: Floats) => void,
+  ): void
+  check_labels(
+    labels: Float64Array,
+    confidence: Float64Array | undefined,
+    nSamples: number,
+    samplingRate: number,
+    epochLength: number,
+    config: string,
+  ): [labels: Int8Array<ArrayBuffer>, message: string | undefined]
+  make_spectrogram(
+    read: Reader,
+    nSamples: number,
+    samplingRate: number,
+    epochLength: number,
+    onProgress: ProgressHandler,
+  ): [spectrogram: Floats, nFrequencies: number, colorMin: number, colorMax: number]
+  make_emg_power(
+    read: Reader,
+    nSamples: number,
+    samplingRate: number,
+    epochLength: number,
+    config: string,
+    onProgress: ProgressHandler,
+  ): Floats
+}
+
+/** Start Python and import everything we need. */
+export async function loadBridge(indexURL: string): Promise<Bridge> {
+  const pyodide = await loadPyodide({ indexURL, packageBaseUrl: indexURL })
+  await pyodide.loadPackage(['numpy', 'scipy'], { messageCallback: () => {} })
+
+  pyodide.FS.mkdirTree('/app/accusleepy')
+  for (const [path, source] of Object.entries(sources)) {
+    pyodide.FS.writeFile(`/app/accusleepy/${path.split('/').pop()}`, source)
+  }
+  pyodide.FS.writeFile('/app/bridge.py', bridgeSource)
+  // scipy.signal is imported lazily, but it's slow, so do it ahead of time
+  pyodide.runPython('import sys; sys.path.insert(0, "/app"); import scipy.signal')
+  return pyodide.pyimport('bridge') as Bridge
+}
+
+/** Convert an exception to a message to show the user. */
+export function describeError(error: unknown): string {
+  if (error instanceof RangeError && /alloc|memory|length/i.test(error.message)) {
+    return 'There is not enough memory to open this recording'
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  if (!(error instanceof Error) || error.name !== 'PythonError') return message
+  if (message.includes('MemoryError')) return 'There is not enough memory to open this recording'
+  // keep only the last line of the traceback, without the exception's type
+  const lastLine = message.trimEnd().split('\n').pop() ?? message
+  return lastLine.replace(/^ValueError: /, '')
+}

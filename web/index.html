@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AccuSleePy</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <form id="open">
+      <h1>AccuSleePy</h1>
+      <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
+      <fieldset>
+        <label class="file">
+          <span>Recording <small>CSV or Parquet, with “eeg” and “emg” columns</small></span>
+          <input id="recording" type="file" accept=".csv,.parquet" required />
+        </label>
+        <label class="file">
+          <span>Labels <small>optional CSV, to continue from existing labels</small></span>
+          <input id="labels" type="file" accept=".csv" />
+        </label>
+        <div class="row">
+          <label>
+            <span>Sampling rate (Hz)</span>
+            <input id="sampling-rate" type="number" min="1" step="any" required />
+          </label>
+          <label>
+            <span>Epoch length (sec)</span>
+            <input id="epoch-length" type="number" min="0.1" step="any" required />
+          </label>
+        </div>
+        <button type="submit" class="primary">Open</button>
+      </fieldset>
+      <div id="progress" role="status" hidden>
+        <span></span>
+        <progress max="1" value="0"></progress>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </form>
+
+    <main id="scoring" hidden>
+      <header>
+        <strong id="recording-name"></strong>
+        <span id="position"></span>
+        <span id="legend"></span>
+        <span id="save-status" role="status"></span>
+        <button id="save" type="button" class="primary">Save labels</button>
+      </header>
+      <p id="warnings" role="status" hidden></p>
+      <div id="overview-container">
+        <canvas id="overview" role="img" aria-label="Brain states, EEG spectrogram, and EMG power"></canvas>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+      </div>
+      <canvas id="detail" role="img" aria-label="EEG and EMG near the current epoch"></canvas>
+      <footer>
+        <span><kbd>←</kbd> <kbd>→</kbd> move between epochs</span>
+        <span>Click the upper plots to jump, scroll to zoom</span>
+        <span id="performance" hidden></span>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

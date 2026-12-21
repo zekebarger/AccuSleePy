@@ -1,0 +1,125 @@
+"""Functions that the web worker uses to call the accusleepy package
+
+Signals stay in JavaScript, since they might not fit in Python's memory. The
+"read" arguments here are JavaScript functions that take a range of samples and
+return a Float32Array.
+"""
+
+import json
+from types import SimpleNamespace
+
+import numpy as np
+from pyodide.ffi import to_js
+
+from accusleepy.brain_state_set import BrainState, BrainStateSet
+from accusleepy.constants import UNDEFINED_LABEL
+from accusleepy.preprocessing import (
+    clip_emg_power,
+    emg_power_chunks,
+    get_resampled_size,
+    get_standardized_length,
+    resample_chunks,
+    spectrogram_chunks,
+)
+from accusleepy.validation import LABEL_LENGTH_ERROR, validate_and_correct_labels
+
+# highest frequency to display, in Hz
+SPECTROGRAM_DISPLAY_FREQ = 30
+# percentiles of the spectrogram that map to the ends of the colormap
+SPECTROGRAM_COLOR_PERCENTILES = (2, 98)
+
+
+def make_reader(read):
+    """Convert a JavaScript function to one that returns a numpy array"""
+    return lambda start, stop: np.asarray(read(start, stop).to_py())
+
+
+def plan_recording(n_samples, sampling_rate, epoch_length, config_json):
+    """Check the settings, and find the size the signals should have"""
+    config = json.loads(config_json)
+    n_resampled, new_sampling_rate = get_resampled_size(
+        n_samples, sampling_rate, epoch_length
+    )
+    max_emg_freq = config["emg_filter"]["bp_upper"]
+    if new_sampling_rate <= 2 * max_emg_freq:
+        raise ValueError(
+            f"The sampling rate must be higher than {2 * max_emg_freq:g} Hz, because "
+            f"the EMG filter includes frequencies up to {max_emg_freq:g} Hz."
+        )
+    samples_per_epoch = round(new_sampling_rate * epoch_length)
+    length = get_standardized_length(n_resampled, samples_per_epoch)
+    n_epochs = length // samples_per_epoch
+    if n_epochs < config["epochs_to_show"]:
+        raise ValueError(
+            f"The recording is too short. It must contain at least "
+            f"{config['epochs_to_show']} epochs."
+        )
+    return to_js([n_resampled, new_sampling_rate, length, n_epochs])
+
+
+def resample(read, n_samples, n_resampled, on_chunk):
+    """Resample one signal"""
+    for chunk in resample_chunks(make_reader(read), n_samples, n_resampled):
+        on_chunk(to_js(chunk.astype(np.float32)))
+
+
+def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length, config):
+    """Validate labels, and correct their length if possible"""
+    labels = np.asarray(labels.to_py())
+    if confidence is not None:
+        confidence = np.asarray(confidence.to_py())
+    corrected, _, message = validate_and_correct_labels(
+        labels=labels,
+        confidence_scores=confidence,
+        samples_in_recording=n_samples,
+        sampling_rate=sampling_rate,
+        epoch_length=epoch_length,
+        brain_state_set=BrainStateSet(
+            [BrainState(**state) for state in json.loads(config)["brain_states"]],
+            UNDEFINED_LABEL,
+        ),
+    )
+    if corrected is None:
+        if message == LABEL_LENGTH_ERROR:
+            n_epochs = n_samples // round(sampling_rate * epoch_length)
+            raise ValueError(
+                f"The label file has {labels.size:,} epochs, but the recording has "
+                f"{n_epochs:,}. Check the sampling rate and epoch length."
+            )
+        raise ValueError(f"There is a problem with the labels: {message}.")
+    return to_js([to_js(corrected.astype(np.int8)), message])
+
+
+def make_spectrogram(read, n_samples, sampling_rate, epoch_length, on_progress):
+    """Create the spectrogram, with one row per epoch"""
+    n_epochs = n_samples // round(sampling_rate * epoch_length)
+    output = None
+    first_epoch = 0
+    for spec, f in spectrogram_chunks(
+        make_reader(read), n_samples, sampling_rate, epoch_length
+    ):
+        n_freqs = np.count_nonzero(f <= SPECTROGRAM_DISPLAY_FREQ)
+        if output is None:
+            output = np.empty((n_epochs, n_freqs), dtype=np.float32)
+        output[first_epoch : first_epoch + spec.shape[1]] = spec[:n_freqs].T
+        first_epoch += spec.shape[1]
+        on_progress(first_epoch / n_epochs)
+
+    color_min, color_max = np.percentile(output, SPECTROGRAM_COLOR_PERCENTILES)
+    return to_js([to_js(output.ravel()), output.shape[1], color_min, color_max])
+
+
+def make_emg_power(read, n_samples, sampling_rate, epoch_length, config, on_progress):
+    """Calculate the EMG power in each epoch"""
+    n_epochs = n_samples // round(sampling_rate * epoch_length)
+    chunks = []
+    for chunk in emg_power_chunks(
+        make_reader(read),
+        n_samples,
+        sampling_rate,
+        epoch_length,
+        SimpleNamespace(**json.loads(config)["emg_filter"]),
+    ):
+        chunks.append(chunk)
+        on_progress(sum(map(len, chunks)) / n_epochs)
+    return to_js(clip_emg_power(np.concatenate(chunks)).astype(np.float32))
