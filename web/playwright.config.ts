@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const CI = Boolean(process.env.CI)
 const PORT = 4187
 // GitHub Pages hosts the app in a subdirectory, so test it in one
 const BASE = '/AccuSleePy/'
@@ -7,10 +8,11 @@ const BASE = '/AccuSleePy/'
 export default defineConfig({
   testDir: 'tests/e2e',
   fullyParallel: true,
-  // each test loads its own copy of Python, which takes several seconds
-  workers: 4,
-  timeout: 60_000,
-  expect: { timeout: 30_000 },
+  // Each test loads its own copy of Python, which takes several seconds. GitHub's
+  // computers are slower, especially with WebKit, so do less at once and wait longer.
+  workers: CI ? 2 : 4,
+  timeout: CI ? 120_000 : 60_000,
+  expect: { timeout: CI ? 60_000 : 30_000 },
   use: { baseURL: `http://localhost:${PORT}${BASE}` },
   projects: [
     { name: 'chromium', use: devices['Desktop Chrome'] },

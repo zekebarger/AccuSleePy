@@ -7,15 +7,15 @@ Status: phase 1 is complete, and phase 2 is built but not deployed (see
 
 All of the planned phase 2 features work, and the automated tests pass. Saving has
 been tried by hand in Safari, Firefox, and Chrome. The work is on the `web-app-plan`
-branch. Merging it to `main` will deploy it to GitHub Pages
-(`.github/workflows/web.yml`), but the workflow hasn't run on GitHub yet.
+branch, which has a draft pull request. Merging it to `main` will deploy it to GitHub
+Pages (`.github/workflows/web.yml`).
 
 Next steps:
 
 1. Zeke: do more testing by hand (`npm run dev` in `web/`). Score a real recording for
    about 10 minutes, and note anything that's slower or more awkward than the desktop
    app. Then polish based on what we find.
-2. Open a pull request, which runs the tests on GitHub without deploying.
+2. Check that the tests pass on GitHub. Pull requests run them without deploying.
 3. Zeke: when testing is finished, and before merging, turn on GitHub Pages. In the
    repository's settings, under Pages, set the source to "GitHub Actions". This is
    waiting on purpose. Until it's done, the deployment job will fail on `main`.
