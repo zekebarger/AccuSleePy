@@ -1,6 +1,6 @@
 import './style.css'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
-import { getElement, openDialog } from './dom'
+import { clearFocusWhenDialogsClose, getElement, openDialog } from './dom'
 import { RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
@@ -272,6 +272,7 @@ getElement('open-settings').addEventListener('click', () => settings.open())
 for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {
   button.addEventListener('click', openGuide)
 }
+clearFocusWhenDialogsClose()
 getElement('close-guide').addEventListener('click', () => guide.close())
 closeOnOutsideClick(guide)
 for (const button of document.querySelectorAll('[data-dismiss]')) {

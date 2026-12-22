@@ -14,3 +14,23 @@ export function openDialog(dialog: HTMLDialogElement, event: MouseEvent): void {
   if (event.detail > 0) (event.currentTarget as HTMLElement).blur()
   dialog.showModal()
 }
+
+/**
+ * Clear the focus after any dialog closes, if it's still inside.
+ *
+ * WebKit can leave the focus on the hidden button that closed the dialog. Then, the
+ * space bar would click it again instead of moving between epochs.
+ */
+export function clearFocusWhenDialogsClose(): void {
+  // This event doesn't bubble, so it has to be captured
+  document.addEventListener(
+    'close',
+    (event) => {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && (event.target as Element).contains(focused)) {
+        focused.blur()
+      }
+    },
+    true,
+  )
+}

@@ -743,6 +743,13 @@ test('restore labels after closing the page without saving', async ({ page }) =>
   await expect.poll(async () => (await getState(page)).labels).toEqual([2, -1, -1, -1, -1])
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
 
+  // the space bar shouldn't restore the labels again
+  await page.keyboard.press('3')
+  await expect.poll(async () => (await getState(page)).labels[0]).toBe(3)
+  await page.keyboard.press('Space')
+  await expect.poll(async () => (await getState(page)).epoch).toBe(1)
+  expect((await getState(page)).labels).toEqual([3, -1, -1, -1, -1])
+
   // there's nothing to warn about after exporting, but the download might have been canceled
   const buffer = Buffer.from(await readDownload(await save(page)))
   await expect(page.locator('#save-status')).toHaveText(/Exported/)
