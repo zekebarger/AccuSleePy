@@ -131,7 +131,10 @@ export class ScoringState {
   /** Multiply the number of epochs shown in the overview by this factor. */
   zoom(factor: number): void {
     this.#overviewCount = clamp(this.#overviewCount * factor, this.epochsShown, this.nEpochs)
-    this.overview = centerRange(this.epoch, Math.round(this.#overviewCount), this.nEpochs)
+    // Use an odd number, so that the current epoch is exactly in the middle.
+    // Otherwise, it would move back and forth as the number changes.
+    const count = Math.min(2 * Math.round((this.#overviewCount - 1) / 2) + 1, this.nEpochs)
+    this.overview = centerRange(this.epoch, count, this.nEpochs)
   }
 
   /** Show the whole recording in the overview. */

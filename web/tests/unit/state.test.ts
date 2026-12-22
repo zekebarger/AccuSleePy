@@ -40,7 +40,7 @@ describe('ScoringState', () => {
     const state = makeState()
     state.jump(50)
     state.zoom(0.2)
-    expect(state.overview).toEqual({ left: 40, right: 59 })
+    expect(state.overview).toEqual({ left: 40, right: 60 })
     state.zoom(0.01)
     expect(state.overview).toEqual({ left: 48, right: 52 })
     state.zoom(1000)
@@ -50,23 +50,53 @@ describe('ScoringState', () => {
   it('accumulates small zoom events, like those from a trackpad', () => {
     const state = makeState()
     for (let i = 0; i < 100; i++) state.zoom(0.999)
-    expect(state.overview.right - state.overview.left + 1).toBe(90)
+    expect(state.overview.right - state.overview.left + 1).toBe(91)
+  })
+
+  /**
+   * Zoom slowly, tracking how far across the overview an epoch is. This leaves out
+   * when the whole recording is visible, since the epoch can't be centered then.
+   */
+  function getPositionsWhileZooming(epoch: number, nEpochs: number, factors: number[]): number[] {
+    const state = new ScoringState(new Int8Array(nEpochs), 5)
+    state.jump(epoch)
+    return factors.flatMap((factor) => {
+      state.zoom(factor)
+      const { left, right } = state.overview
+      const count = right - left + 1
+      return count < nEpochs ? [(epoch + 0.5 - left) / count] : []
+    })
+  }
+  const zoomIn = Array<number>(500).fill(0.99)
+  const zoomOut = Array<number>(500).fill(1 / 0.99)
+
+  it.each([100, 101])('keeps the current epoch still while zooming (%i epochs)', (nEpochs) => {
+    const positions = getPositionsWhileZooming(50, nEpochs, [...zoomIn, ...zoomOut])
+    expect(positions.length).toBeGreaterThan(700)
+    expect(new Set(positions)).toEqual(new Set([0.5]))
+  })
+
+  it.each([10, 90])('moves epoch %i in one direction while zooming in', (epoch) => {
+    const positions = getPositionsWhileZooming(epoch, 100, zoomIn)
+    const distances = positions.map((position) => Math.abs(position - 0.5))
+    expect(distances).toEqual(distances.toSorted((a, b) => b - a))
+    expect(distances.at(-1)).toBe(0)
   })
 
   it('scrolls the overview without changing its width', () => {
     const state = makeState()
     state.zoom(0.2)
-    expect(state.overview).toEqual({ left: 0, right: 19 })
+    expect(state.overview).toEqual({ left: 0, right: 20 })
     for (let i = 0; i < 99; i++) {
       state.step(1)
       const { overview, detail } = state
-      expect(overview.right - overview.left).toBe(19)
+      expect(overview.right - overview.left).toBe(20)
       expect(overview.left).toBeLessThanOrEqual(detail.left)
       expect(overview.right).toBeGreaterThanOrEqual(detail.right)
     }
     expect(state.overview.right).toBe(99)
     for (let i = 0; i < 99; i++) state.step(-1)
-    expect(state.overview).toEqual({ left: 0, right: 19 })
+    expect(state.overview).toEqual({ left: 0, right: 20 })
   })
 
   it('keeps the zoom level when jumping', () => {
@@ -74,7 +104,7 @@ describe('ScoringState', () => {
     state.zoom(0.2)
     for (const epoch of [50, 51, 3, 98, 40]) {
       state.jump(epoch)
-      expect(state.overview.right - state.overview.left).toBe(19)
+      expect(state.overview.right - state.overview.left).toBe(20)
     }
   })
 
@@ -257,6 +287,6 @@ describe('display options', () => {
     state.resetZoom()
     expect(state.overview).toEqual({ left: 0, right: 99 })
     state.zoom(0.5)
-    expect(state.overview.right - state.overview.left + 1).toBe(50)
+    expect(state.overview.right - state.overview.left + 1).toBe(51)
   })
 })
