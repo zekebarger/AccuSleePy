@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { countDecimals, formatTime, truncate } from '../../src/plots/canvas'
+import { getStateColor, palette, setPalette } from '../../src/plots/colors'
 import { createLevels } from '../../src/plots/spectrogram'
 import { decimateForDisplay } from '../../src/plots/trace'
 
@@ -33,6 +34,24 @@ describe('createLevels', () => {
     expect([...levels[1].data.slice(0, 4)]).toEqual([1, 2, 5, 6])
     // the last column has nothing to be averaged with
     expect([...levels[1].data.slice(-2)]).toEqual([1024, 1025])
+  })
+})
+
+describe('getStateColor', () => {
+  /** Get the difference between the largest and smallest channel, which is low for grays. */
+  const getColorfulness = (color: string) => {
+    const channels = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16))
+    return Math.max(...channels) - Math.min(...channels)
+  }
+
+  it('only uses gray for undefined epochs', () => {
+    const colors = Array.from({ length: 10 }, (_, digit) => getStateColor(digit))
+    expect(new Set(colors).size).toBe(10)
+    expect(Math.min(...colors.map(getColorfulness))).toBeGreaterThan(50)
+    for (const isDark of [true, false]) {
+      setPalette(isDark)
+      expect(getColorfulness(palette.undefined)).toBeLessThan(20)
+    }
   })
 })
 

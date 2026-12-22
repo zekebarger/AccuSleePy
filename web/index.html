@@ -32,7 +32,7 @@
           If you just want the source code,
           <a href="https://github.com/zekebarger/AccuSleePy">click here</a>.
         </p>
-        <button type="button" id="dismiss-welcome" aria-label="Dismiss" title="Dismiss">×</button>
+        <button type="button" id="dismiss-welcome" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
       </section>
       <form id="open" autocomplete="off">
         <h1>AccuSleePy</h1>
@@ -200,15 +200,24 @@
         </div>
       </div>
       <p id="announcement" class="visually-hidden" aria-live="polite"></p>
-      <footer>
+      <footer id="hints" hidden>
         <span><kbd>←</kbd> <kbd>→</kbd> move between epochs</span>
         <span><kbd>number</kbd> label</span>
         <span><kbd>⌫</kbd> undefined</span>
         <span><kbd>space</kbd> next change</span>
         <span><kbd>U</kbd> next undefined</span>
         <span><kbd>shift</kbd> + <kbd>number</kbd> label a range</span>
-        <span id="performance" hidden></span>
+        <button
+          type="button"
+          id="dismiss-hints"
+          class="dismiss"
+          aria-label="Hide these shortcuts"
+          title="Hide these shortcuts. They’re also in the guide."
+        >
+          ×
+        </button>
       </footer>
+      <p id="performance" hidden></p>
 
       <div id="view" popover aria-label="View options">
         <h2>Upper plots</h2>

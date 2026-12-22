@@ -17,7 +17,8 @@ const VIRIDIS =
   'addc30b0dd2fb2dd2db5de2bb8de29bade28bddf26c0df25c2df23c5e021c8e020cae11fcde11dd0e11cd2e21bd5e21a' +
   'd8e219dae319dde318dfe318e2e418e5e419e7e419eae51aece51befe51cf1e51df4e61ef6e620f8e621fbe723fde725'
 
-// matplotlib's tab10 colors, in the order used by the desktop app: 1234567890
+// matplotlib's tab10 colors, in the order used by the desktop app: 1234567890.
+// The gray that is normally used for 8 was replaced, since undefined epochs are gray.
 const STATE_COLORS = [
   '#1f77b4',
   '#ff7f0e',
@@ -26,7 +27,7 @@ const STATE_COLORS = [
   '#9467bd',
   '#8c564b',
   '#e377c2',
-  '#7f7f7f',
+  '#4040ff',
   '#bcbd22',
   '#17becf',
 ]
@@ -44,7 +45,7 @@ interface Palette {
   marker: string
   currentEpoch: string
   hover: string
-  /** epochs without a label. White text has to be readable on top of this. */
+  /** epochs without a label: the only gray one. White text has to be readable on top of this. */
   undefined: string
   lowConfidence: RGB
 }
@@ -56,7 +57,7 @@ const LIGHT: Palette = {
   frame: '#c9cdd4',
   trace: '#22262d',
   marker: '#d6204e',
-  currentEpoch: 'rgb(214 32 78 / 2.8%)',
+  currentEpoch: 'rgb(214 32 78 / 2.24%)',
   hover: 'rgb(107 114 128 / 60%)',
   undefined: '#3b3f46',
   lowConfidence: [255, 0, 0],
@@ -70,7 +71,7 @@ const DARK: Palette = {
   frame: '#3a404b',
   trace: '#dde1e7',
   marker: '#ff5c85',
-  currentEpoch: 'rgb(255 92 133 / 8%)',
+  currentEpoch: 'rgb(255 92 133 / 6.4%)',
   hover: 'rgb(200 205 215 / 60%)',
   undefined: '#565c67',
   lowConfidence: [230, 40, 50],

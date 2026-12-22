@@ -378,7 +378,7 @@ test('only redraw the lower plots when they change', async ({ page }) => {
   await openRecording(page)
   await expect(page.locator('#scoring')).toBeVisible()
   await page.evaluate(async () => {
-    // The performance statistics appear after a delay. This can make the footer taller,
+    // The performance statistics appear after a delay. This takes up space,
     // which resizes the plots, so they'd have to be redrawn.
     document.getElementById('performance')!.style.display = 'none'
     for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
@@ -478,7 +478,7 @@ test('jump between labels', async ({ page }) => {
 test('adjust the plots', async ({ page }) => {
   await openRecording(page)
   await expect(page.locator('#scoring')).toBeVisible()
-  // measurements in the footer could change the size of the plots
+  // measurements below the plots could change the size of the plots
   await page.addStyleTag({ content: '#performance { display: none }' })
   /** Remember what a canvas looks like. */
   const remember = (id: string) =>
@@ -621,6 +621,25 @@ test('dismiss the welcome message', async ({ page }) => {
   await page.reload()
   await expect(page.locator('#epoch-length')).toHaveValue('2.5') // set after the page loads
   await expect(welcome).toBeHidden()
+})
+
+test('hide the shortcuts below the plots', async ({ page }) => {
+  await openRecording(page, recording, makeLabels(N_EPOCHS))
+  const hints = page.locator('#hints')
+  await expect(hints).toBeVisible()
+  const getHeight = async () => (await page.locator('#detail').boundingBox())!.height
+  const height = await getHeight()
+  await hints.getByRole('button', { name: 'Hide these shortcuts' }).click()
+  await expect(hints).toBeHidden()
+  // the plots should use the space
+  expect(await getHeight()).toBeGreaterThan(height)
+  // the space bar shouldn't press the button again
+  await page.keyboard.press('Space')
+  await expect.poll(async () => (await getState(page)).epoch).toBe(10)
+
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await expect(hints).toBeHidden()
 })
 
 test('close the guide by clicking outside of it', async ({ page }) => {

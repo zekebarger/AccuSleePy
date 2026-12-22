@@ -43,8 +43,9 @@ const progressText = progress.querySelector('span')!
 const errorText = getElement('error')
 const guide = getElement<HTMLDialogElement>('guide')
 
-/** Key in local storage that's set after the user dismisses the welcome message */
+/** Keys in local storage that are set after the user dismisses these messages */
 const WELCOME_KEY = 'accusleepy.welcome-dismissed'
+const HINTS_KEY = 'accusleepy.hints-dismissed'
 
 /** Show measurements of how fast the app is, for testing. */
 const showPerformance = new URLSearchParams(location.search).has('performance')
@@ -236,22 +237,24 @@ function closeOnOutsideClick(dialog: HTMLDialogElement): void {
   })
 }
 
-/** Show the welcome message, unless the user dismissed it before. */
-function connectWelcomeMessage(): void {
-  const welcome = getElement('welcome')
-  getElement('dismiss-welcome').addEventListener('click', () => {
-    welcome.hidden = true
+/** Show a message, unless the user dismissed it before. */
+function connectDismissibleMessage(message: HTMLElement, key: string): void {
+  const button = message.querySelector<HTMLElement>('.dismiss')!
+  button.addEventListener('click', () => {
+    // otherwise, WebKit can keep the focus on the hidden button
+    button.blur()
+    message.hidden = true
     try {
-      localStorage.setItem(WELCOME_KEY, 'true')
+      localStorage.setItem(key, 'true')
     } catch (error) {
       console.warn("Couldn't remember that the message was dismissed:", error)
     }
   })
   try {
-    welcome.hidden = localStorage.getItem(WELCOME_KEY) !== null
+    message.hidden = localStorage.getItem(key) !== null
   } catch {
     // storage can be disabled
-    welcome.hidden = false
+    message.hidden = false
   }
 }
 
@@ -282,7 +285,8 @@ for (const button of document.querySelectorAll('[data-dismiss]')) {
   })
 }
 getElement('copies-only').hidden = canOverwriteFiles()
-connectWelcomeMessage()
+connectDismissibleMessage(getElement('welcome'), WELCOME_KEY)
+connectDismissibleMessage(getElement('hints'), HINTS_KEY)
 connectTheme()
 
 if (/mac/i.test(navigator.platform)) {

@@ -153,18 +153,14 @@ export class Detail {
     const epochWidth = width / epochsShown
     const epochX = x + (epoch - detail.left) * epochWidth
 
-    // current epoch
-    context.fillStyle = palette.currentEpoch
-    context.fillRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
-
-    this.#signals.forEach((_, i) => {
-      this.#drawSignal(context, i, {
-        x,
-        y: TOP_MARGIN + i * traceHeight,
-        width,
-        height: traceHeight,
-      })
-    })
+    // everything else in these plots goes behind the signals
+    const rects: Rect[] = this.#signals.map((_, i) => ({
+      x,
+      y: TOP_MARGIN + i * traceHeight,
+      width,
+      height: traceHeight,
+    }))
+    for (const rect of rects) drawFrame(context, rect)
 
     if (this.#showBoundaries) {
       context.fillStyle = palette.muted
@@ -173,9 +169,16 @@ export class Detail {
       }
     }
 
+    // current epoch
+    context.fillStyle = palette.currentEpoch
+    context.fillRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
     context.strokeStyle = palette.marker
     context.lineWidth = 1.5
     context.strokeRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
+
+    rects.forEach((rect, i) => {
+      this.#drawSignal(context, i, rect)
+    })
 
     const axisY = TOP_MARGIN + traceHeight * 2
     const labelY = axisY + TIME_AXIS_HEIGHT
@@ -222,7 +225,6 @@ export class Detail {
     const middle = rect.y + rect.height / 2
     const yOffset = middle + display.center * yScale - (view.offset * rect.height) / 2
     drawTrace(context, samples, rect, this.#canvas.pixelRatio, yScale, yOffset)
-    drawFrame(context, rect)
     drawAxisLabel(context, name, middle)
   }
 }
