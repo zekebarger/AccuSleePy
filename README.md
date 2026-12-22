@@ -30,6 +30,8 @@ Please contact zekebarger (at) gmail (dot) com with any questions or comments ab
 
 ## Installation
 
+If you just want to try the manual scoring interface, try the web version at [accusleep.info](https://accusleep.info). Otherwise, follow the instructions below.
+
 - make sure you have python 3.11, 3.12, 3.12, or 3.14 (but not 3.14.1)
 - (recommended) create a new virtual environment (using
 [venv](https://docs.python.org/3/library/venv.html),
