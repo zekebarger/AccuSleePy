@@ -402,19 +402,46 @@ button.dismiss {
 #overview-container,
 #detail-container {
   position: relative;
-  min-height: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--plot);
   overflow: hidden;
 }
 
+/* the handle between the plots can't make them smaller than these heights */
 #overview-container {
   flex: 13;
+  min-height: 180px;
 }
 
 #detail-container {
   flex: 12;
+  min-height: 140px;
+}
+
+/* this fills the gap between the plots, instead of adding to it */
+#splitter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 8px;
+  margin: -8px 0;
+  border-radius: 4px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+#splitter::before {
+  content: "";
+  width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--control-border);
+}
+
+#splitter:hover::before,
+#splitter:active::before {
+  background: var(--accent);
 }
 
 #overview-container canvas,

@@ -5,6 +5,7 @@ import { RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
+import { connectSplitter } from './splitter'
 import { connectTheme } from './theme'
 import type {
   OpenRequest,
@@ -287,6 +288,7 @@ for (const button of document.querySelectorAll('[data-dismiss]')) {
 getElement('copies-only').hidden = canOverwriteFiles()
 connectDismissibleMessage(getElement('welcome'), WELCOME_KEY)
 connectDismissibleMessage(getElement('hints'), HINTS_KEY)
+connectSplitter()
 connectTheme()
 
 if (/mac/i.test(navigator.platform)) {

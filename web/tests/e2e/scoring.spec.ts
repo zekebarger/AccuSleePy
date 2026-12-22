@@ -642,6 +642,51 @@ test('hide the shortcuts below the plots', async ({ page }) => {
   await expect(hints).toBeHidden()
 })
 
+test('change the heights of the plots', async ({ page }) => {
+  await openRecording(page)
+  const handle = page.locator('#splitter')
+  await expect(handle).toBeVisible()
+  // measurements below the plots could change their size
+  await page.addStyleTag({ content: '#performance { display: none }' })
+  const getHeights = () =>
+    page.evaluate(() =>
+      ['overview', 'detail'].map((id) => document.getElementById(id)!.clientHeight),
+    )
+  const dragHandle = async (distance: number) => {
+    const { x, y, width, height } = (await handle.boundingBox())!
+    const start = { x: x + width / 2, y: y + height / 2 }
+    await drag(page, start, { x: start.x, y: start.y + distance })
+  }
+  /** Check the change in height, which is rounded to the nearest pixel. */
+  const expectChange = async (before: number[], change: number) => {
+    const after = await getHeights()
+    expect(Math.abs(after[0] - before[0] - change)).toBeLessThanOrEqual(2)
+    expect(Math.abs(after[1] - before[1] + change)).toBeLessThanOrEqual(2)
+  }
+
+  const original = await getHeights()
+  await dragHandle(-60)
+  await expectChange(original, -60)
+  // the plots should be redrawn at their new size
+  await expect
+    .poll(() =>
+      page.locator('#detail').evaluate((canvas: HTMLCanvasElement) => {
+        return canvas.height === Math.round(canvas.clientHeight * devicePixelRatio)
+      }),
+    )
+    .toBe(true)
+
+  // both of them should stay visible
+  await dragHandle(-1000)
+  expect((await getHeights())[0]).toBeGreaterThan(150)
+  await dragHandle(1000)
+  expect((await getHeights())[1]).toBeGreaterThan(110)
+
+  // shortcuts still work
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(async () => (await getState(page)).epoch).toBe(1)
+})
+
 test('close the guide by clicking outside of it', async ({ page }) => {
   await page.goto('./')
   const guide = page.locator('#guide')
