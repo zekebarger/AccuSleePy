@@ -511,7 +511,7 @@ test('adjust the plots', async ({ page }) => {
   await expect.poll(() => hasChanged('#detail')).toBe(false)
 
   // the buttons should be on top of the signal that they change
-  const middle = y + height * 0.42
+  const middle = y + height * 0.3
   for (const [name, isAbove] of [
     ['EEG', true],
     ['EMG', false],

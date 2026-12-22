@@ -410,11 +410,11 @@ button.dismiss {
 }
 
 #overview-container {
-  flex: 11;
+  flex: 13;
 }
 
 #detail-container {
-  flex: 9;
+  flex: 12;
 }
 
 #overview-container canvas,

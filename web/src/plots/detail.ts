@@ -12,36 +12,24 @@ import {
   LEFT_MARGIN,
   type Rect,
   RIGHT_MARGIN,
-  truncate,
 } from './canvas'
-import { getStateColor, palette } from './colors'
+import { palette } from './colors'
+import { drawLabels, MIN_ROW_HEIGHT } from './labels'
 import { drawTrace } from './trace'
 
 /** Space above the EEG, in pixels */
 const TOP_MARGIN = 2
 const TIME_AXIS_HEIGHT = 22
-const LABEL_HEIGHT = 30
+/** Space below the labels, in pixels */
+const BOTTOM_MARGIN = 2
 /** Minimum space for each time on the axis, in pixels */
 const MIN_TICK_SPACING = 80
-/** Minimum width of an epoch for showing the full name of its brain state */
-const MIN_NAME_WIDTH = 44
-const MIN_DIGIT_WIDTH = 12
 
 /** Adjustments the user made to how a signal is displayed */
 interface View {
   zoom: number
   /** distance to move the signal up, as a fraction of half the plot's height */
   offset: number
-}
-
-/** Choose black or white text, whichever is easier to read on this color. */
-function getTextColor(background: string): string {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const value = Number.parseInt(background.slice(i, i + 2), 16) / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  })
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-  return luminance > 0.179 ? '#000000' : '#ffffff'
 }
 
 /** The lower plots: EEG, EMG, and labels for the epochs around the current one */
@@ -53,7 +41,7 @@ export class Detail {
   readonly #controls: readonly HTMLElement[]
   readonly #samplesPerEpoch: number
   readonly #epochLength: number
-  readonly #styles: Map<number, { name: string; color: string; textColor: string }>
+  readonly #brainStates: readonly BrainState[]
 
   #showBoundaries = false
   /** what's on the canvas, or null if it needs to be redrawn for another reason */
@@ -80,12 +68,7 @@ export class Detail {
     }))
     this.#samplesPerEpoch = recording.samplesPerEpoch
     this.#epochLength = recording.epochLength
-    this.#styles = new Map(
-      brainStates.map(({ name, digit }) => {
-        const color = getStateColor(digit)
-        return [digit, { name, color, textColor: getTextColor(color) }]
-      }),
-    )
+    this.#brainStates = brainStates
   }
 
   /** whether to draw lines between epochs */
@@ -102,18 +85,23 @@ export class Detail {
     this.#canvas.resize()
     this.#drawn = null
     this.#controls.forEach((element, i) => {
-      element.style.top = `${TOP_MARGIN + i * this.#traceHeight + CONTROLS_MARGIN}px`
+      element.style.top = `${TOP_MARGIN + i * this.#heights.trace + CONTROLS_MARGIN}px`
     })
   }
 
-  get #traceHeight(): number {
-    return Math.floor((this.#canvas.height - TIME_AXIS_HEIGHT - LABEL_HEIGHT - 4) / 2)
+  /** Height of the EEG and EMG, which are the same, and of the labels */
+  get #heights() {
+    const available = this.#canvas.height - TOP_MARGIN - TIME_AXIS_HEIGHT - BOTTOM_MARGIN
+    // brain states need enough space for their names, up to a third of what's available
+    const minLabelHeight = Math.min(this.#brainStates.length * MIN_ROW_HEIGHT, available / 3)
+    const trace = Math.floor((available - Math.max(available * 0.205, minLabelHeight)) / 2)
+    return { trace, labels: available - 2 * trace }
   }
 
   /** Find which signal is at a position on the canvas: 0 for EEG, 1 for EMG. */
   getSignalAt(x: number, y: number): number | null {
     if (x < LEFT_MARGIN || x > this.#canvas.width - RIGHT_MARGIN) return null
-    const index = Math.floor((y - TOP_MARGIN) / this.#traceHeight)
+    const index = Math.floor((y - TOP_MARGIN) / this.#heights.trace)
     return index === 0 || index === 1 ? index : null
   }
 
@@ -124,7 +112,7 @@ export class Detail {
 
   /** Move a signal up by some number of pixels. */
   panSignal(index: number, pixels: number): void {
-    this.#signals[index].view.offset += pixels / (this.#traceHeight / 2)
+    this.#signals[index].view.offset += pixels / (this.#heights.trace / 2)
     this.#drawn = null
   }
 
@@ -149,7 +137,7 @@ export class Detail {
     const { width: canvasWidth } = this.#canvas
     const x = LEFT_MARGIN
     const width = Math.max(canvasWidth - LEFT_MARGIN - RIGHT_MARGIN, 1)
-    const traceHeight = this.#traceHeight
+    const { trace: traceHeight, labels: labelHeight } = this.#heights
     const epochWidth = width / epochsShown
     const epochX = x + (epoch - detail.left) * epochWidth
 
@@ -181,7 +169,6 @@ export class Detail {
     })
 
     const axisY = TOP_MARGIN + traceHeight * 2
-    const labelY = axisY + TIME_AXIS_HEIGHT
     const nDecimals = countDecimals(this.#epochLength)
     const epochsPerTick = Math.ceil(MIN_TICK_SPACING / epochWidth)
     for (let i = 0; i < epochsShown; i++) {
@@ -193,25 +180,15 @@ export class Detail {
         context.fillStyle = palette.muted
         context.fillText(formatTime(current * this.#epochLength, nDecimals), left, axisY + 12)
       }
-      // label
-      const styles = this.#styles.get(labels[current])
-      const { name, color, textColor } = styles ?? {
-        name: 'Undefined',
-        color: palette.undefined,
-        textColor: '#ffffff',
-      }
-      context.fillStyle = color
-      const gap = Math.min(1, epochWidth / 10)
-      context.fillRect(left + gap, labelY, epochWidth - 2 * gap, LABEL_HEIGHT)
-      context.fillStyle = textColor
-      const text = epochWidth >= MIN_NAME_WIDTH ? name : styles ? String(labels[current]) : '–'
-      if (epochWidth >= MIN_DIGIT_WIDTH) {
-        const textWidth = Math.max(epochWidth - 8, MIN_DIGIT_WIDTH)
-        const label = truncate(text, textWidth, (part) => context.measureText(part).width)
-        context.fillText(label, left + epochWidth / 2, labelY + LABEL_HEIGHT / 2)
-      }
     }
-    drawAxisLabel(context, 'State', labelY + LABEL_HEIGHT / 2)
+    drawLabels(
+      context,
+      { x, y: axisY + TIME_AXIS_HEIGHT, width, height: labelHeight },
+      detail,
+      labels,
+      this.#brainStates,
+      this.#canvas.pixelRatio,
+    )
   }
 
   #drawSignal(context: CanvasRenderingContext2D, index: number, rect: Rect): void {

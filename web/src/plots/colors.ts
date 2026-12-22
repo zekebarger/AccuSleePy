@@ -45,7 +45,7 @@ interface Palette {
   marker: string
   currentEpoch: string
   hover: string
-  /** epochs without a label: the only gray one. White text has to be readable on top of this. */
+  /** epochs without a label. This should be the only gray one. */
   undefined: string
   lowConfidence: RGB
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { countDecimals, formatTime, truncate } from '../../src/plots/canvas'
 import { getStateColor, palette, setPalette } from '../../src/plots/colors'
+import { drawLabels } from '../../src/plots/labels'
 import { createLevels } from '../../src/plots/spectrogram'
 import { decimateForDisplay } from '../../src/plots/trace'
 
@@ -52,6 +53,50 @@ describe('getStateColor', () => {
       setPalette(isDark)
       expect(getColorfulness(palette.undefined)).toBeLessThan(20)
     }
+  })
+})
+
+describe('drawLabels', () => {
+  /** Get the shapes that are drawn, as [color, x, y, width, height], after the background. */
+  const draw = (labels: number[], width: number) => {
+    const shapes: unknown[] = []
+    const context = {
+      fillStyle: '',
+      fillRect: (...rect: number[]) => shapes.push([context.fillStyle, ...rect]),
+      strokeRect: () => {},
+      fillText: () => {},
+      measureText: () => ({ width: 0 }),
+    }
+    const states = [1, 2].map((digit) => ({
+      name: `State ${digit}`,
+      digit,
+      is_scored: true,
+      frequency: 0.5,
+    }))
+    drawLabels(
+      context as unknown as CanvasRenderingContext2D,
+      { x: 0, y: 0, width, height: 40 },
+      { left: 1, right: labels.length - 1 }, // skip the first one
+      Int8Array.from(labels),
+      states,
+      1,
+    )
+    return shapes.slice(1)
+  }
+
+  it('uses a row for each brain state, with the first one at the bottom', () => {
+    expect(draw([2, 1, 1, 2, -1], 40)).toEqual([
+      [palette.undefined, 30, 0, 10, 40],
+      [getStateColor(1), 0, 20, 20, 20],
+      [getStateColor(2), 20, 0, 10, 20],
+    ])
+  })
+
+  it('shows every brain state in a column with multiple epochs', () => {
+    expect(draw([1, 1, 2, 1, 1], 2)).toEqual([
+      [getStateColor(1), 0, 20, 2, 20],
+      [getStateColor(2), 0, 0, 1, 20],
+    ])
   })
 })
 
