@@ -368,6 +368,22 @@ test('label a range of epochs', async ({ page }) => {
   expect((await getState(page)).labels.every((label) => label === -1)).toBe(true)
 })
 
+test('label a range of epochs, starting from the zoom buttons', async ({ page }) => {
+  await openRecording(page)
+  const zoomIn = page.getByRole('button', { name: 'Zoom in' })
+  await expect(zoomIn).toBeVisible()
+  const { x, y, width, height } = (await zoomIn.boundingBox())!
+  const end = await getOverviewPosition(page, 4.5 / 60)
+  await page.keyboard.press('Shift+Digit2')
+  await drag(page, { x: x + width / 2, y: y + height / 2 }, end)
+  await expect(page.locator('#message')).toBeHidden()
+  const { labels } = await getState(page)
+  expect(labels.map((label, i) => (label === 2 ? i : -1)).filter((i) => i >= 0)).toEqual([
+    0, 1, 2, 3, 4,
+  ])
+  await expect(zoomIn).toBeVisible()
+})
+
 test('move the plots while labeling a range', async ({ page }) => {
   await openRecording(page)
   await expect(page.locator('#scoring')).toBeVisible()
@@ -624,6 +640,18 @@ test('change the number of epochs in the lower plots', async ({ page }) => {
   await page.keyboard.press('2')
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(2)
   await expectCount(7)
+
+  // the down arrow shouldn't keep the focus, even if the number is already as low as possible
+  await input.fill('3')
+  await input.press('Enter')
+  await expectCount(3)
+  await input.hover()
+  await input.click({ position: { x: width - 11, y: height / 2 + 5 } })
+  await expect(input).not.toBeFocused()
+  await expectCount(3)
+  await page.keyboard.press('3')
+  await expect.poll(async () => (await getState(page)).labels[0]).toBe(3)
+  await expectCount(3)
 })
 
 test('keep confidence scores', async ({ page }) => {

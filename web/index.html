@@ -113,10 +113,12 @@
         <span id="save-status" role="status"></span>
         <label id="epochs-control" title="Epochs in the lower plots">
           Epochs
+          <!-- The real minimum is 3. If it were used here, clicking the down arrow at 3 wouldn't
+          cause a change event, so the field would keep the focus. -->
           <input
             id="epochs-shown"
             type="number"
-            min="3"
+            min="1"
             step="2"
             aria-label="Epochs in the lower plots"
           />
