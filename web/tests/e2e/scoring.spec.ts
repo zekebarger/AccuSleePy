@@ -485,6 +485,17 @@ test('only show buttons on the plot that the mouse is over', async ({ page }) =>
   await expectVisible('emg')
 })
 
+test('dismiss the welcome message', async ({ page }) => {
+  await page.goto('./')
+  const welcome = page.locator('#welcome')
+  await expect(welcome).toBeVisible()
+  await welcome.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(welcome).toBeHidden()
+  await page.reload()
+  await expect(page.locator('#epoch-length')).toHaveValue('2.5') // set after the page loads
+  await expect(welcome).toBeHidden()
+})
+
 test('close the guide by clicking outside of it', async ({ page }) => {
   await page.goto('./')
   const guide = page.locator('#guide')

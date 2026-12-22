@@ -42,6 +42,9 @@ const progressText = progress.querySelector('span')!
 const errorText = getElement('error')
 const guide = getElement<HTMLDialogElement>('guide')
 
+/** Key in local storage that's set after the user dismisses the welcome message */
+const WELCOME_KEY = 'accusleepy.welcome-dismissed'
+
 /** Show measurements of how fast the app is, for testing. */
 const showPerformance = new URLSearchParams(location.search).has('performance')
 let loadTime = 0
@@ -232,6 +235,25 @@ function closeOnOutsideClick(dialog: HTMLDialogElement): void {
   })
 }
 
+/** Show the welcome message, unless the user dismissed it before. */
+function connectWelcomeMessage(): void {
+  const welcome = getElement('welcome')
+  getElement('dismiss-welcome').addEventListener('click', () => {
+    welcome.hidden = true
+    try {
+      localStorage.setItem(WELCOME_KEY, 'true')
+    } catch (error) {
+      console.warn("Couldn't remember that the message was dismissed:", error)
+    }
+  })
+  try {
+    welcome.hidden = localStorage.getItem(WELCOME_KEY) !== null
+  } catch {
+    // storage can be disabled
+    welcome.hidden = false
+  }
+}
+
 function openGuide(): void {
   guide.showModal()
   guide.scrollTop = 0
@@ -256,6 +278,7 @@ for (const button of document.querySelectorAll('[data-dismiss]')) {
   })
 }
 getElement('copies-only').hidden = canOverwriteFiles()
+connectWelcomeMessage()
 
 if (/mac/i.test(navigator.platform)) {
   for (const element of document.querySelectorAll('.mod')) element.textContent = '⌘'

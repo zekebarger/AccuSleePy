@@ -145,6 +145,52 @@ kbd {
   margin: 16px 32px;
 }
 
+#start nav > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#start svg.icon {
+  width: 16px;
+  height: 16px;
+}
+
+#welcome {
+  position: relative;
+  margin-bottom: 16px;
+  padding: 16px 48px 16px 20px;
+  border: 1px solid #b9cdf3;
+  border-radius: 12px;
+  background: #eaf1fe;
+}
+
+#welcome h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+#welcome p {
+  margin: 6px 0 0;
+}
+
+#dismiss-welcome {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  font-size: 20px;
+  line-height: 1;
+  background: none;
+}
+
+#dismiss-welcome:hover {
+  background: #d3e1fb;
+}
+
 #open {
   padding: 28px 32px;
   border: 1px solid var(--border);
