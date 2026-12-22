@@ -164,18 +164,18 @@ function showScoringScreen(recording: PreparedRecording): void {
   const digits = openedConfig.brain_states.map(({ digit }) => digit)
   const recovery = new RecoveryStore(file, epochLength, digits)
   const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
-  connectCloseButton(screen)
+  connectBackButton(screen)
   offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
 }
 
 /**
- * Close the recording, but ask first if there are unsaved changes.
+ * Go back to the start, but ask first if there are unsaved changes.
  *
  * Browsers also show a warning when the page closes, but it asks about reloading or
  * leaving the site, which is confusing after pressing this button.
  */
-function connectCloseButton(screen: ScoringScreen): void {
+function connectBackButton(screen: ScoringScreen): void {
   const dialog = getElement<HTMLDialogElement>('confirm-close')
   getElement('close-recording').addEventListener('click', () => {
     if (screen.state.hasUnsavedChanges) dialog.showModal()
@@ -215,6 +215,23 @@ function offerRecovery(screen: ScoringScreen, recovery: RecoveryStore): void {
   dialog.showModal()
 }
 
+/** Close a dialog if the user clicks outside of it. Not every browser can do this yet. */
+function closeOnOutsideClick(dialog: HTMLDialogElement): void {
+  const isOutside = ({ clientX: x, clientY: y }: MouseEvent) => {
+    const { left, right, top, bottom } = dialog.getBoundingClientRect()
+    return x < left || x > right || y < top || y > bottom
+  }
+  // ignore drags that start inside, since the user might be selecting text
+  let startedOutside = false
+  dialog.addEventListener('pointerdown', (event) => {
+    startedOutside = isOutside(event)
+  })
+  dialog.addEventListener('click', (event) => {
+    if (startedOutside && isOutside(event)) dialog.close()
+    startedOutside = false
+  })
+}
+
 function openGuide(): void {
   guide.showModal()
   guide.scrollTop = 0
@@ -232,6 +249,7 @@ for (const button of document.querySelectorAll('[data-guide]')) {
   button.addEventListener('click', openGuide)
 }
 getElement('close-guide').addEventListener('click', () => guide.close())
+closeOnOutsideClick(guide)
 for (const button of document.querySelectorAll('[data-dismiss]')) {
   button.addEventListener('click', () => {
     button.closest<HTMLElement>('.notice')!.hidden = true

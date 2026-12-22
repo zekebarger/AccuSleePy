@@ -219,7 +219,8 @@ not the released Firefox and Safari.
 - [x] Sample recording so visitors can try it immediately
 - [x] User guide, including a statement that data stays local
 - [x] Keyboard and color accessibility pass
-  - [x] Every action except dragging a range is available from the keyboard
+  - [x] Every action is available from the keyboard, except labeling a range and moving
+        the EEG or EMG up and down
   - [x] Automated checks (axe) of each screen, in each browser
   - [x] Try it with simulated color blindness
   - [x] Try it with a screen reader (briefly, with VoiceOver)

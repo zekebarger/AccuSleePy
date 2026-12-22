@@ -15,7 +15,6 @@ const WHEEL_STEP = 100
 /** Pixels per unit of WheelEvent.deltaY, for each WheelEvent.deltaMode */
 const WHEEL_UNITS = [1, 33, 400]
 /** Changes made by each click on a button */
-const SIGNAL_PAN_STEP = 10
 const BRIGHTNESS_FACTOR = 1.07
 /** Movements shorter than this are clicks, not drags, in pixels */
 const MIN_DRAG = 3
@@ -78,7 +77,8 @@ export class ScoringScreen {
     this.#recovery = recovery
     const overview = getElement<HTMLCanvasElement>('overview')
     this.#overview = new Overview(this.state, recording, brainStates, overview, this.#overlay)
-    this.#detail = new Detail(this.state, recording, brainStates, this.#detailCanvas)
+    const controls = [...document.querySelectorAll<HTMLElement>('.signal-controls')]
+    this.#detail = new Detail(this.state, recording, brainStates, this.#detailCanvas, controls)
 
     this.#connectControls()
     this.#connectOverview()
@@ -137,8 +137,6 @@ export class ScoringScreen {
     ] as const) {
       actions[`${name}-larger`] = () => this.#detail.zoomSignal(signal, ZOOM_FACTOR)
       actions[`${name}-smaller`] = () => this.#detail.zoomSignal(signal, 1 / ZOOM_FACTOR)
-      actions[`${name}-up`] = () => this.#detail.panSignal(signal, SIGNAL_PAN_STEP)
-      actions[`${name}-down`] = () => this.#detail.panSignal(signal, -SIGNAL_PAN_STEP)
       actions[`${name}-reset`] = () => this.#detail.resetSignal(signal)
     }
     const screen = getElement('scoring')

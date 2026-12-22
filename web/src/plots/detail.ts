@@ -18,6 +18,10 @@ import {
 import { getStateColor, UNDEFINED_COLOR } from './colors'
 import { drawTrace } from './trace'
 
+/** Space above the EEG, in pixels */
+const TOP_MARGIN = 2
+/** Space above the buttons in each signal's plot */
+const CONTROLS_MARGIN = 6
 const TIME_AXIS_HEIGHT = 22
 const LABEL_HEIGHT = 30
 /** Minimum space for each time on the axis, in pixels */
@@ -48,6 +52,8 @@ export class Detail {
   readonly #state: ScoringState
   readonly #canvas: Canvas
   readonly #signals: { name: string; signal: ChunkedSignal; display: DisplayScale; view: View }[]
+  /** buttons displayed on top of each signal */
+  readonly #controls: readonly HTMLElement[]
   readonly #samplesPerEpoch: number
   readonly #epochLength: number
   readonly #styles: Map<number, { name: string; color: string; textColor: string }>
@@ -60,8 +66,10 @@ export class Detail {
     recording: PreparedRecording,
     brainStates: readonly BrainState[],
     canvas: HTMLCanvasElement,
+    controls: readonly HTMLElement[],
   ) {
     this.#state = state
+    this.#controls = controls
     this.#canvas = new Canvas(canvas)
     this.#signals = [
       { name: 'EEG', ...recording.eeg },
@@ -84,6 +92,9 @@ export class Detail {
 
   resize(): void {
     this.#canvas.resize()
+    this.#controls.forEach((element, i) => {
+      element.style.top = `${TOP_MARGIN + i * this.#traceHeight + CONTROLS_MARGIN}px`
+    })
   }
 
   get #traceHeight(): number {
@@ -93,7 +104,7 @@ export class Detail {
   /** Find which signal is at a position on the canvas: 0 for EEG, 1 for EMG. */
   getSignalAt(x: number, y: number): number | null {
     if (x < LEFT_MARGIN || x > this.#canvas.width - RIGHT_MARGIN) return null
-    const index = Math.floor((y - 2) / this.#traceHeight)
+    const index = Math.floor((y - TOP_MARGIN) / this.#traceHeight)
     return index === 0 || index === 1 ? index : null
   }
 
@@ -122,24 +133,29 @@ export class Detail {
 
     // current epoch
     context.fillStyle = 'rgb(214 32 78 / 2.8%)'
-    context.fillRect(epochX, 2, epochWidth, traceHeight * 2)
+    context.fillRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
 
     this.#signals.forEach((_, i) => {
-      this.#drawSignal(context, i, { x, y: 2 + i * traceHeight, width, height: traceHeight })
+      this.#drawSignal(context, i, {
+        x,
+        y: TOP_MARGIN + i * traceHeight,
+        width,
+        height: traceHeight,
+      })
     })
 
     if (this.showBoundaries) {
       context.fillStyle = MUTED_COLOR
       for (let i = 1; i < epochsShown; i++) {
-        context.fillRect(x + i * epochWidth - 0.5, 2, 1, traceHeight * 2)
+        context.fillRect(x + i * epochWidth - 0.5, TOP_MARGIN, 1, traceHeight * 2)
       }
     }
 
     context.strokeStyle = MARKER_COLOR
     context.lineWidth = 1.5
-    context.strokeRect(epochX, 2, epochWidth, traceHeight * 2)
+    context.strokeRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
 
-    const axisY = 2 + traceHeight * 2
+    const axisY = TOP_MARGIN + traceHeight * 2
     const labelY = axisY + TIME_AXIS_HEIGHT
     const nDecimals = countDecimals(this.#epochLength)
     const epochsPerTick = Math.ceil(MIN_TICK_SPACING / epochWidth)

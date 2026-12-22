@@ -268,20 +268,25 @@ kbd {
 }
 
 #overview-container,
-#detail {
+#detail-container {
+  position: relative;
   min-height: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #fff;
-}
-
-#overview-container {
-  position: relative;
-  flex: 11;
   overflow: hidden;
 }
 
-#overview-container canvas {
+#overview-container {
+  flex: 11;
+}
+
+#detail-container {
+  flex: 9;
+}
+
+#overview-container canvas,
+#detail {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -312,9 +317,35 @@ kbd {
 }
 
 #detail {
-  flex: 9;
-  width: 100%;
   touch-action: none;
+}
+
+/* These are placed at the top of each signal by Detail.resize() */
+.signal-controls {
+  position: absolute;
+  right: 26px;
+  display: flex;
+  gap: 4px;
+}
+
+.signal-controls button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-color: var(--border);
+  line-height: 1;
+}
+
+.signal-controls svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 #view {

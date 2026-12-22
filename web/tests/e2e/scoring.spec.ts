@@ -383,6 +383,25 @@ test('adjust the plots', async ({ page }) => {
   await page.mouse.dblclick(eeg.x, eeg.y)
   await expect.poll(() => hasChanged('#detail')).toBe(false)
 
+  // the buttons should be on top of the signal that they change
+  const middle = y + height * 0.42
+  for (const [name, isAbove] of [
+    ['EEG', true],
+    ['EMG', false],
+  ] as const) {
+    const larger = page.getByRole('button', { name: `Larger ${name}` })
+    expect((await larger.boundingBox())!.y < middle).toBe(isAbove)
+    for (let i = 0; i < 3; i++) await larger.click()
+    await expect.poll(() => hasChanged('#detail')).toBe(true)
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: `Smaller ${name}` }).click()
+    await expect.poll(() => hasChanged('#detail')).toBe(false)
+    await larger.click()
+    await larger.click()
+    await expect.poll(() => hasChanged('#detail')).toBe(true)
+    await page.getByRole('button', { name: `Reset ${name}` }).click()
+    await expect.poll(() => hasChanged('#detail')).toBe(false)
+  }
+
   await page.mouse.click(eeg.x, eeg.y, { button: 'right' })
   await expect.poll(() => hasChanged('#detail')).toBe(true)
   await expect(page.locator('#boundaries')).toBeChecked()
@@ -421,6 +440,22 @@ test('keep confidence scores', async ({ page }) => {
   expect(await readDownload(await save(page))).toBe(format())
 })
 
+test('close the guide by clicking outside of it', async ({ page }) => {
+  await page.goto('./')
+  const guide = page.locator('#guide')
+  await page.getByRole('button', { name: 'Guide' }).click()
+  await expect(guide).toBeVisible()
+  const { x, y, height } = (await guide.boundingBox())!
+  const inside = { x: x + 10, y: y + height / 2 }
+  const outside = { x: x - 40, y: y + height / 2 }
+
+  await page.mouse.click(inside.x, inside.y)
+  await drag(page, inside, outside) // like selecting text
+  await expect(guide).toBeVisible()
+  await page.mouse.click(outside.x, outside.y)
+  await expect(guide).toBeHidden()
+})
+
 test('change, import, and export settings', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: 'Settings' }).click()
@@ -444,13 +479,13 @@ test('change, import, and export settings', async ({ page }) => {
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
 
   // this shouldn't also show the browser's warning, which Playwright would cancel
-  await page.getByRole('button', { name: 'Close' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Close without saving?' })
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Go back without saving?' })
   await dialog.getByRole('button', { name: 'Keep scoring' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.locator('#scoring')).toBeVisible()
-  await page.getByRole('button', { name: 'Close' }).click()
-  await dialog.getByRole('button', { name: 'Close without saving' }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Go back without saving' }).click()
   await expect(page.locator('#open')).toBeVisible()
 
   await page.getByRole('button', { name: 'Settings' }).click()
@@ -507,7 +542,7 @@ test('restore labels after closing the page without saving', async ({ page }) =>
   // there's nothing to restore, or to warn about, after saving
   await save(page)
   await expect(page.locator('#save-status')).toHaveText(/Downloaded/)
-  await page.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page.locator('#open')).toBeVisible()
   await openFixture(page)
   await expect(dialog).toBeHidden()
@@ -542,7 +577,7 @@ test('has no detectable accessibility problems', async ({ page }) => {
   await page.keyboard.press('1')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('2')
-  await page.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page.locator('#confirm-close')).toBeVisible()
   await check()
   await page.keyboard.press('Escape')

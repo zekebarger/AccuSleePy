@@ -59,6 +59,7 @@
 
     <main id="scoring" hidden>
       <header>
+        <button type="button" id="close-recording"><span aria-hidden="true">←</span> Back</button>
         <h1 id="recording-name"></h1>
         <span id="save-status" role="status"></span>
         <span class="buttons">
@@ -66,7 +67,6 @@
           <button type="button" id="redo" data-action="redo">Redo</button>
           <button type="button" popovertarget="view">View</button>
           <button type="button" data-guide>Guide</button>
-          <button type="button" id="close-recording">Close</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
         </span>
       </header>
@@ -91,7 +91,35 @@
         <canvas id="overlay" aria-hidden="true"></canvas>
         <p id="message" role="status" hidden></p>
       </div>
-      <canvas id="detail" role="img" aria-label="EEG and EMG near the current epoch"></canvas>
+      <div id="detail-container">
+        <canvas id="detail" role="img" aria-label="EEG and EMG near the current epoch"></canvas>
+        <div class="signal-controls" role="group" aria-label="EEG size">
+          <button type="button" data-action="eeg-larger" aria-label="Larger EEG" title="Larger">
+            +
+          </button>
+          <button type="button" data-action="eeg-smaller" aria-label="Smaller EEG" title="Smaller">
+            −
+          </button>
+          <button type="button" data-action="eeg-reset" aria-label="Reset EEG" title="Reset">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.4 5.2A5.4 5.4 0 1 1 2.6 8.5M3.2 1.9v3.5h3.5" />
+            </svg>
+          </button>
+        </div>
+        <div class="signal-controls" role="group" aria-label="EMG size">
+          <button type="button" data-action="emg-larger" aria-label="Larger EMG" title="Larger">
+            +
+          </button>
+          <button type="button" data-action="emg-smaller" aria-label="Smaller EMG" title="Smaller">
+            −
+          </button>
+          <button type="button" data-action="emg-reset" aria-label="Reset EMG" title="Reset">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.4 5.2A5.4 5.4 0 1 1 2.6 8.5M3.2 1.9v3.5h3.5" />
+            </svg>
+          </button>
+        </div>
+      </div>
       <p id="announcement" class="visually-hidden" aria-live="polite"></p>
       <footer>
         <span><kbd>←</kbd> <kbd>→</kbd> move between epochs</span>
@@ -125,22 +153,6 @@
           <button type="button" data-action="fewer-epochs" aria-label="Fewer epochs">−</button>
           <button type="button" data-action="more-epochs" aria-label="More epochs">+</button>
         </div>
-        <div class="control">
-          <span>EEG</span>
-          <button type="button" data-action="eeg-smaller" aria-label="Smaller EEG">−</button>
-          <button type="button" data-action="eeg-larger" aria-label="Larger EEG">+</button>
-          <button type="button" data-action="eeg-up" aria-label="Move EEG up">↑</button>
-          <button type="button" data-action="eeg-down" aria-label="Move EEG down">↓</button>
-          <button type="button" data-action="eeg-reset" aria-label="Reset EEG">Reset</button>
-        </div>
-        <div class="control">
-          <span>EMG</span>
-          <button type="button" data-action="emg-smaller" aria-label="Smaller EMG">−</button>
-          <button type="button" data-action="emg-larger" aria-label="Larger EMG">+</button>
-          <button type="button" data-action="emg-up" aria-label="Move EMG up">↑</button>
-          <button type="button" data-action="emg-down" aria-label="Move EMG down">↓</button>
-          <button type="button" data-action="emg-reset" aria-label="Reset EMG">Reset</button>
-        </div>
         <label><input id="boundaries" type="checkbox" /> Show boundaries between epochs</label>
         <h2>Labeling</h2>
         <label>
@@ -162,14 +174,14 @@
     </dialog>
 
     <dialog id="confirm-close" aria-labelledby="confirm-close-title">
-      <h2 id="confirm-close-title">Close without saving?</h2>
+      <h2 id="confirm-close-title">Go back without saving?</h2>
       <p>
         Some of your labels haven’t been saved. If you change your mind later, open the same
         recording in this browser, and you can restore them.
       </p>
       <div class="buttons">
         <button type="button" id="keep-scoring" class="primary">Keep scoring</button>
-        <button type="button" id="close-anyway">Close without saving</button>
+        <button type="button" id="close-anyway">Go back without saving</button>
       </div>
     </dialog>
 
