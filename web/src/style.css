@@ -243,10 +243,7 @@ button.theme {
   margin: 6px 0 0;
 }
 
-#dismiss-welcome {
-  position: absolute;
-  top: 10px;
-  right: 10px;
+button.dismiss {
   width: 28px;
   height: 28px;
   padding: 0;
@@ -254,6 +251,12 @@ button.theme {
   font-size: 20px;
   line-height: 1;
   background: none;
+}
+
+#dismiss-welcome {
+  position: absolute;
+  top: 10px;
+  right: 10px;
 }
 
 #dismiss-welcome:hover {
@@ -356,26 +359,48 @@ button.theme {
 }
 
 #scoring header,
-#scoring footer {
+#hints {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 20px;
 }
 
-#scoring footer {
+#hints,
+#performance {
+  margin: 0;
   font-size: 12px;
   color: var(--muted);
 }
 
-#recording-name {
-  flex: 0 1 auto;
+#dismiss-hints {
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+}
+
+#dismiss-hints:hover {
+  background: var(--control-hover);
+}
+
+/* two lines, which are as tall as the buttons */
+#filenames {
+  min-width: 0;
   max-width: 28ch;
+  line-height: 17px;
+}
+
+#recording-name,
+#label-name {
   margin: 0;
   overflow: hidden;
-  font-size: inherit;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#label-name {
+  color: var(--muted);
 }
 
 #save-status {
@@ -384,22 +409,64 @@ button.theme {
   color: var(--muted);
 }
 
+#epochs-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#epochs-shown {
+  width: 58px;
+  padding: 6px 4px 6px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--field);
+}
+
 #overview-container,
 #detail-container {
   position: relative;
-  min-height: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--plot);
   overflow: hidden;
 }
 
+/* the handle between the plots can't make them smaller than these heights */
 #overview-container {
-  flex: 11;
+  flex: 13;
+  min-height: 180px;
 }
 
 #detail-container {
-  flex: 9;
+  flex: 12;
+  min-height: 140px;
+}
+
+/* this fills the gap between the plots, instead of adding to it */
+#splitter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 8px;
+  margin: -8px 0;
+  border-radius: 4px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+#splitter::before {
+  content: "";
+  width: 44px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--control-border);
+}
+
+#splitter:hover::before,
+#splitter:active::before {
+  background: var(--accent);
 }
 
 #overview-container canvas,
@@ -457,11 +524,22 @@ button.theme {
 }
 
 /* don't get in the way when dragging across the plots */
-#overlay.labeling ~ .plot-controls {
+#overlay.labeling ~ .plot-controls,
+#overlay.labeling ~ #zoom-controls {
   visibility: hidden;
 }
 
-.plot-controls button {
+/* these are next to the spectrogram, so they don't have to be hidden until the mouse is over it */
+#zoom-controls {
+  position: absolute;
+  left: 10px;
+  display: grid;
+  gap: 4px;
+  transform: translateY(-50%);
+}
+
+.plot-controls button,
+#zoom-controls button {
   display: grid;
   place-items: center;
   width: 24px;
@@ -471,7 +549,8 @@ button.theme {
   line-height: 1;
 }
 
-.plot-controls svg {
+.plot-controls svg,
+#zoom-controls svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -481,12 +560,12 @@ button.theme {
   stroke-linejoin: round;
 }
 
-#view {
+#options {
   position: fixed;
   margin: 0;
   inset: 56px 14px auto auto;
   max-height: calc(100vh - 70px);
-  padding: 4px 18px 18px;
+  padding: 14px 18px;
   border: 1px solid var(--border);
   border-radius: 10px;
   color: inherit;
@@ -494,26 +573,16 @@ button.theme {
   box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
 }
 
-#view h2 {
-  margin: 14px 0 6px;
-  font-size: 13px;
+#options label {
+  display: block;
 }
 
-#view .control {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 4px 0;
+#options label + label {
+  margin-top: 8px;
 }
 
-#view .control > span {
-  flex: 1;
-  min-width: 170px;
-}
-
-#view .control button {
-  min-width: 32px;
-  padding: 3px 9px;
+#options .theme {
+  margin-top: 12px;
 }
 
 dialog {

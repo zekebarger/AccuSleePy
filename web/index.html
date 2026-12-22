@@ -18,7 +18,7 @@
         // storage can be disabled
       }
     </script>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
     <main id="start">
@@ -32,7 +32,7 @@
           If you just want the source code,
           <a href="https://github.com/zekebarger/AccuSleePy">click here</a>.
         </p>
-        <button type="button" id="dismiss-welcome" aria-label="Dismiss" title="Dismiss">×</button>
+        <button type="button" id="dismiss-welcome" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
       </section>
       <form id="open" autocomplete="off">
         <h1>AccuSleePy</h1>
@@ -106,12 +106,27 @@
     <main id="scoring" hidden>
       <header>
         <button type="button" id="close-recording"><span aria-hidden="true">←</span> Back</button>
-        <h1 id="recording-name"></h1>
+        <div id="filenames">
+          <h1 id="recording-name"></h1>
+          <p id="label-name"></p>
+        </div>
         <span id="save-status" role="status"></span>
+        <label id="epochs-control" title="Epochs in the lower plots">
+          Epochs
+          <!-- The real minimum is 3. If it were used here, clicking the down arrow at 3 wouldn't
+          cause a change event, so the field would keep the focus. -->
+          <input
+            id="epochs-shown"
+            type="number"
+            min="1"
+            step="2"
+            aria-label="Epochs in the lower plots"
+          />
+        </label>
         <span class="buttons">
           <button type="button" id="undo" data-action="undo">Undo</button>
           <button type="button" id="redo" data-action="redo">Redo</button>
-          <button type="button" popovertarget="view">View</button>
+          <button type="button" popovertarget="options">Options</button>
           <button type="button" data-guide>Guide</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
         </span>
@@ -135,6 +150,17 @@
           aria-label="Brain states, EEG spectrogram, and EMG power"
         ></canvas>
         <canvas id="overlay" aria-hidden="true"></canvas>
+        <div id="zoom-controls" role="group" aria-label="Zoom">
+          <button type="button" data-action="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+          <button type="button" data-action="zoom-out" aria-label="Zoom out" title="Zoom out">
+            −
+          </button>
+          <button type="button" data-action="zoom-reset" aria-label="Reset zoom" title="Reset">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.4 5.2A5.4 5.4 0 1 1 2.6 8.5M3.2 1.9v3.5h3.5" />
+            </svg>
+          </button>
+        </div>
         <div
           id="spectrogram-controls"
           class="plot-controls"
@@ -170,6 +196,7 @@
         </div>
         <p id="message" role="status" hidden></p>
       </div>
+      <div id="splitter" title="Drag to resize the plots"></div>
       <div id="detail-container">
         <canvas id="detail" role="img" aria-label="EEG and EMG near the current epoch"></canvas>
         <div id="eeg-controls" class="plot-controls" role="group" aria-label="EEG size">
@@ -200,36 +227,30 @@
         </div>
       </div>
       <p id="announcement" class="visually-hidden" aria-live="polite"></p>
-      <footer>
+      <footer id="hints" hidden>
         <span><kbd>←</kbd> <kbd>→</kbd> move between epochs</span>
         <span><kbd>number</kbd> label</span>
         <span><kbd>⌫</kbd> undefined</span>
         <span><kbd>space</kbd> next change</span>
         <span><kbd>U</kbd> next undefined</span>
         <span><kbd>shift</kbd> + <kbd>number</kbd> label a range</span>
-        <span id="performance" hidden></span>
+        <button
+          type="button"
+          id="dismiss-hints"
+          class="dismiss"
+          aria-label="Hide these shortcuts"
+          title="Hide these shortcuts. They’re also in the guide."
+        >
+          ×
+        </button>
       </footer>
+      <p id="performance" hidden></p>
 
-      <div id="view" popover aria-label="View options">
-        <h2>Upper plots</h2>
-        <div class="control">
-          <span>Zoom</span>
-          <button type="button" data-action="zoom-out" aria-label="Zoom out">−</button>
-          <button type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
-          <button type="button" data-action="zoom-reset" aria-label="Show everything">Reset</button>
-        </div>
-        <h2>Lower plots</h2>
-        <div class="control">
-          <span>Epochs shown: <output id="epochs-shown"></output></span>
-          <button type="button" data-action="fewer-epochs" aria-label="Fewer epochs">−</button>
-          <button type="button" data-action="more-epochs" aria-label="More epochs">+</button>
-        </div>
+      <div id="options" popover aria-label="Options">
         <label><input id="boundaries" type="checkbox" /> Show boundaries between epochs</label>
-        <h2>Labeling</h2>
         <label>
           <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
         </label>
-        <h2>Theme</h2>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
             <circle cx="13" cy="13" r="3.2" />
@@ -367,8 +388,8 @@
       <p>
         The upper plots show the whole recording: brain states, the EEG spectrogram, and EMG power.
         The red diamond is the current epoch. The red line next to it is the part shown in the lower
-        plots, which have the EEG and EMG signals. The digits on the right side of the brain state plot
-        are the keys used to label each one.
+        plots, which have the EEG and EMG signals. The digits on the right side of the brain state
+        plots are the keys used to label each one.
       </p>
       <p>
         If the labels came from automatic scoring, their confidence scores are at the top, and the
@@ -422,11 +443,16 @@
             <td>Right-click the EEG or EMG</td>
             <td>Show or hide the boundaries between epochs</td>
           </tr>
+          <tr>
+            <td>Drag the handle between the upper and lower plots</td>
+            <td>Change their heights</td>
+          </tr>
         </tbody>
       </table>
       <p>
-        Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The View menu has other
-        options, like dark mode and the number of epochs in the lower plots.
+        Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The number above the
+        plots is how many epochs the lower plots show. The Options menu has other settings, like dark
+        mode.
       </p>
 
       <h3>Saving</h3>

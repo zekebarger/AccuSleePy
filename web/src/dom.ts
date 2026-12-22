@@ -34,3 +34,10 @@ export function clearFocusWhenDialogsClose(): void {
     true,
   )
 }
+
+/** Display the name of a file. Long names are cut off, so the full name is in a tooltip. */
+export function showFilename(id: string, name: string): void {
+  const element = getElement(id)
+  element.textContent = name
+  element.title = name
+}

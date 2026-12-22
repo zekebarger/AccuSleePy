@@ -12,14 +12,13 @@ import {
   type Rect,
   RIGHT_MARGIN,
 } from './canvas'
-import { formatRGB, getConfidenceColor, getStateColor, palette } from './colors'
+import { getConfidenceColor, getStateColor, palette } from './colors'
+import { drawLabels, MIN_ROW_HEIGHT } from './labels'
 import { SpectrogramImage } from './spectrogram'
 import { drawTrace } from './trace'
 
 const MARKER_HEIGHT = 16
 const CONFIDENCE_HEIGHT = 24
-/** Height of text in the brain state plot, in pixels */
-const MIN_ROW_HEIGHT = 13
 /** Minimum space between frequencies on the spectrogram's axis, in pixels */
 const MIN_FREQUENCY_SPACING = 14
 const TIME_AXIS_HEIGHT = 22
@@ -45,6 +44,8 @@ export class Overview {
   readonly #overlay: Canvas
   /** buttons displayed on top of the spectrogram */
   readonly #controls: HTMLElement
+  /** buttons displayed to the left of the spectrogram */
+  readonly #zoomControls: HTMLElement
   readonly #spectrogram: SpectrogramImage
   /** highest frequency in the spectrogram, in Hz */
   readonly #maxFrequency: number
@@ -66,11 +67,13 @@ export class Overview {
     canvas: HTMLCanvasElement,
     overlay: HTMLCanvasElement,
     controls: HTMLElement,
+    zoomControls: HTMLElement,
   ) {
     this.#state = state
     this.#canvas = new Canvas(canvas)
     this.#overlay = new Canvas(overlay)
     this.#controls = controls
+    this.#zoomControls = zoomControls
     this.#spectrogram = new SpectrogramImage(
       recording.spectrogram,
       recording.nFrequencies,
@@ -97,8 +100,8 @@ export class Overview {
     const available = this.#canvas.height - MARKER_HEIGHT - TIME_AXIS_HEIGHT - top - 2
     // brain states need enough space for their names, up to half of what's available
     const minLabelHeight = Math.min(this.#brainStates.length * MIN_ROW_HEIGHT, available / 2)
-    const labelHeight = Math.round(Math.max(available * 0.26, minLabelHeight))
-    const spectrogramHeight = Math.round((available - labelHeight) * 0.57)
+    const labelHeight = Math.round(Math.max(available * 0.248, minLabelHeight))
+    const spectrogramHeight = Math.round((available - labelHeight) * 0.596)
     const confidence: Rect = { x, y: 2, width, height: confidenceHeight }
     const labels: Rect = { x, y: top, width, height: labelHeight }
     const spectrogram: Rect = {
@@ -119,7 +122,9 @@ export class Overview {
   resize(): void {
     this.#canvas.resize()
     this.#overlay.resize()
-    this.#controls.style.top = `${this.#layout.spectrogram.y + CONTROLS_MARGIN}px`
+    const { spectrogram } = this.#layout
+    this.#controls.style.top = `${spectrogram.y + CONTROLS_MARGIN}px`
+    this.#zoomControls.style.top = `${spectrogram.y + spectrogram.height / 2}px`
     this.#drawn = null
   }
 
@@ -181,7 +186,14 @@ export class Overview {
     const context = this.#canvas.clear()
     const { labels, spectrogram, emg } = this.#layout
     this.#drawConfidence(context, range)
-    this.#drawLabels(context, labels, range)
+    drawLabels(
+      context,
+      labels,
+      range,
+      this.#state.labels,
+      this.#brainStates,
+      this.#canvas.pixelRatio,
+    )
 
     const pixelWidth = spectrogram.width * this.#canvas.pixelRatio
     this.#spectrogram.draw(context, spectrogram, range, pixelWidth)
@@ -229,51 +241,6 @@ export class Overview {
     }
     drawFrame(context, rect)
     drawAxisLabel(context, 'Confid.', rect.y + rect.height / 2)
-  }
-
-  #drawLabels(context: CanvasRenderingContext2D, rect: Rect, { left, right }: EpochRange): void {
-    const nEpochs = right - left + 1
-    const rowHeight = rect.height / this.#brainStates.length
-    const rowByDigit = new Map(this.#brainStates.map(({ digit }, row) => [digit, row]))
-
-    // When there are multiple epochs per pixel, show every brain state that
-    // occurs there. Otherwise, short bouts could be hidden.
-    const nColumns = Math.min(nEpochs, Math.ceil(rect.width * this.#canvas.pixelRatio))
-    const undefinedRow = this.#brainStates.length
-    const statesInColumn = new Uint16Array(nColumns)
-    for (let epoch = left; epoch <= right; epoch++) {
-      const label = this.#state.labels[epoch]
-      const row = label === UNDEFINED_LABEL ? undefinedRow : rowByDigit.get(label)!
-      statesInColumn[Math.floor(((epoch - left) * nColumns) / nEpochs)] |= 1 << row
-    }
-
-    context.fillStyle = formatRGB(palette.background)
-    context.fillRect(rect.x, rect.y, rect.width, rect.height)
-    const columnWidth = rect.width / nColumns
-    const drawRow = (row: number, y: number, height: number, color: string) => {
-      context.fillStyle = color
-      const bit = 1 << row
-      for (let column = 0; column < nColumns; column++) {
-        if (!(statesInColumn[column] & bit)) continue
-        const start = column
-        while (column + 1 < nColumns && statesInColumn[column + 1] & bit) column++
-        const width = (column + 1 - start) * columnWidth
-        context.fillRect(rect.x + start * columnWidth, y, width, height)
-      }
-    }
-    const rowsPerName = Math.ceil((MIN_ROW_HEIGHT - 2) / rowHeight)
-    drawRow(undefinedRow, rect.y, rect.height, palette.undefined)
-    this.#brainStates.forEach(({ name, digit }, row) => {
-      // the first brain state is at the bottom
-      const y = rect.y + rect.height - (row + 1) * rowHeight
-      drawRow(row, y, rowHeight, getStateColor(digit))
-      // if there still isn't enough space, only show some of the names
-      if (row % rowsPerName !== 0) return
-      drawAxisLabel(context, name, y + rowHeight / 2)
-      context.textAlign = 'left'
-      context.fillText(String(digit), rect.x + rect.width + 6, y + rowHeight / 2)
-    })
-    drawFrame(context, rect)
   }
 
   #drawTimeAxis(context: CanvasRenderingContext2D, rect: Rect, { left, right }: EpochRange): void {

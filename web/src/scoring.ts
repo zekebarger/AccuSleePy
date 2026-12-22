@@ -1,5 +1,5 @@
 import { type Config, UNDEFINED_LABEL } from './config'
-import { getElement } from './dom'
+import { getElement, showFilename } from './dom'
 import { UpdateTimer } from './performance'
 import { Detail } from './plots/detail'
 import { Overview } from './plots/overview'
@@ -47,6 +47,7 @@ export class ScoringScreen {
   readonly #status = getElement('save-status')
   readonly #message = getElement('message')
   readonly #announcement = getElement('announcement')
+  readonly #epochsShown = getElement<HTMLInputElement>('epochs-shown')
   readonly #overlay = getElement<HTMLCanvasElement>('overlay')
   readonly #detailCanvas = getElement<HTMLCanvasElement>('detail')
   #saving = false
@@ -84,6 +85,7 @@ export class ScoringScreen {
       overview,
       this.#overlay,
       brightnessControls,
+      getElement('zoom-controls'),
     )
     const signalControls = [getElement('eeg-controls'), getElement('emg-controls')]
     this.#detail = new Detail(
@@ -151,8 +153,6 @@ export class ScoringScreen {
       brighter: () => this.#overview.adjustBrightness(1 / BRIGHTNESS_FACTOR),
       dimmer: () => this.#overview.adjustBrightness(BRIGHTNESS_FACTOR),
       'brightness-reset': () => this.#overview.resetBrightness(),
-      'fewer-epochs': () => state.setEpochsShown(state.epochsShown - 2),
-      'more-epochs': () => state.setEpochsShown(state.epochsShown + 2),
     }
     for (const [name, signal] of [
       ['eeg', EEG],
@@ -164,7 +164,9 @@ export class ScoringScreen {
     }
     const screen = getElement('scoring')
     screen.addEventListener('click', (event) => {
-      const control = (event.target as Element).closest<HTMLElement>('button, input')
+      const control = (event.target as Element).closest<HTMLElement>(
+        'button, input[type="checkbox"]',
+      )
       if (!control) return
       const action = actions[control.dataset.action ?? '']
       if (action) {
@@ -176,6 +178,7 @@ export class ScoringScreen {
       if (event.detail > 0) control.blur()
     })
 
+    this.#connectEpochsShown()
     const autoscroll = getElement<HTMLInputElement>('autoscroll')
     autoscroll.checked = state.autoscroll
     autoscroll.addEventListener('change', () => {
@@ -189,6 +192,36 @@ export class ScoringScreen {
       this.#requestUpdate(event)
     })
     if (!canOverwriteFiles()) getElement('save').textContent = 'Export labels'
+  }
+
+  /** Let the user type the number of epochs in the lower plots, or use the field's arrows. */
+  #connectEpochsShown(): void {
+    const { state } = this
+    const input = this.#epochsShown
+    let usingKeyboard = false
+    const showValue = () => {
+      input.value = String(state.epochsShown)
+    }
+    showValue()
+    input.addEventListener('pointerdown', () => {
+      usingKeyboard = false
+    })
+    input.addEventListener('keydown', (event) => {
+      usingKeyboard = true
+      if (event.key === 'Escape') showValue()
+      // go back to using the keyboard for scoring
+      if (event.key === 'Escape' || event.key === 'Enter') input.blur()
+    })
+    input.addEventListener('change', (event) => {
+      const count = input.valueAsNumber
+      // use an odd number, so that the current epoch can be in the middle
+      if (!Number.isNaN(count)) state.setEpochsShown(2 * Math.floor(count / 2) + 1)
+      // it might have been invalid, or outside of the limits
+      showValue()
+      this.#requestUpdate(event)
+      // after the arrows are clicked, number keys should label epochs again
+      if (!usingKeyboard) input.blur()
+    })
   }
 
   /**
@@ -346,6 +379,8 @@ export class ScoringScreen {
 
     const command = getCommand(event)
     if (!command) return
+    // most shortcuts are also used to edit numbers
+    if (event.target === this.#epochsShown && command.type !== 'save') return
     if ('label' in command && !this.#names.has(command.label)) return
     // otherwise, let the browser close the menu
     if (command.type === 'cancel' && this.#rangeLabel === null) return
@@ -405,7 +440,7 @@ export class ScoringScreen {
     this.#rangeLabel = label
     this.#overlay.classList.add('labeling')
     // the menu would cover part of the plots
-    getElement('view').hidePopover()
+    getElement('options').hidePopover()
     const name = this.#names.get(label)
     this.#showMessage(`Drag across the plots to label epochs as ${name}. Press Escape to cancel.`, {
       persistent: true,
@@ -459,7 +494,6 @@ export class ScoringScreen {
     // these can still be focused, so the keyboard doesn't lose its place
     getElement('undo').setAttribute('aria-disabled', String(!state.canUndo))
     getElement('redo').setAttribute('aria-disabled', String(!state.canRedo))
-    getElement('epochs-shown').textContent = String(state.epochsShown)
 
     this.#handleLabelChanges()
   }
@@ -515,6 +549,8 @@ export class ScoringScreen {
         this.#updateRecovery()
         this.#recovery.flush()
         this.#setStatus(message)
+        const { filename } = this.#saver
+        if (filename !== null) showFilename('label-name', filename)
         if (this.#exported) getElement('export-notice').hidden = false
       }
     } catch (error) {

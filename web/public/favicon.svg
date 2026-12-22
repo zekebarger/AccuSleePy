@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- three epochs in the brain state plot: NREM, REM, and wake -->
+  <rect width="16" height="16" fill="#fff" />
+  <rect x="2" y="2" width="4" height="4" fill="#2ca02c" />
+  <rect x="6" y="10" width="4" height="4" fill="#1f77b4" />
+  <rect x="10" y="6" width="4" height="4" fill="#ff7f0e" />
+</svg>

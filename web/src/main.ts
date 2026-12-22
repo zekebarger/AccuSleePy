@@ -1,10 +1,11 @@
 import './style.css'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
-import { clearFocusWhenDialogsClose, getElement, openDialog } from './dom'
+import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
 import { RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
+import { connectSplitter } from './splitter'
 import { connectTheme } from './theme'
 import type {
   OpenRequest,
@@ -43,8 +44,9 @@ const progressText = progress.querySelector('span')!
 const errorText = getElement('error')
 const guide = getElement<HTMLDialogElement>('guide')
 
-/** Key in local storage that's set after the user dismisses the welcome message */
+/** Keys in local storage that are set after the user dismisses these messages */
 const WELCOME_KEY = 'accusleepy.welcome-dismissed'
+const HINTS_KEY = 'accusleepy.hints-dismissed'
 
 /** Show measurements of how fast the app is, for testing. */
 const showPerformance = new URLSearchParams(location.search).has('performance')
@@ -156,9 +158,9 @@ function showScoringScreen(recording: PreparedRecording): void {
   if (!request) return
   const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
   const labelName = labelFile?.name ?? `${file.name.replace(/\.[^.]*$/, '')}_labels.csv`
-  const recordingName = getElement('recording-name')
-  recordingName.textContent = file.name
-  recordingName.title = file.name
+  // browsers don't tell us which folders these are in
+  showFilename('recording-name', file.name)
+  showFilename('label-name', labelFile?.name ?? 'New labels')
   const warnings = getElement('warnings')
   warnings.querySelector('span')!.textContent = recording.warnings.join(' ')
   warnings.hidden = recording.warnings.length === 0
@@ -236,22 +238,24 @@ function closeOnOutsideClick(dialog: HTMLDialogElement): void {
   })
 }
 
-/** Show the welcome message, unless the user dismissed it before. */
-function connectWelcomeMessage(): void {
-  const welcome = getElement('welcome')
-  getElement('dismiss-welcome').addEventListener('click', () => {
-    welcome.hidden = true
+/** Show a message, unless the user dismissed it before. */
+function connectDismissibleMessage(message: HTMLElement, key: string): void {
+  const button = message.querySelector<HTMLElement>('.dismiss')!
+  button.addEventListener('click', () => {
+    // otherwise, WebKit can keep the focus on the hidden button
+    button.blur()
+    message.hidden = true
     try {
-      localStorage.setItem(WELCOME_KEY, 'true')
+      localStorage.setItem(key, 'true')
     } catch (error) {
       console.warn("Couldn't remember that the message was dismissed:", error)
     }
   })
   try {
-    welcome.hidden = localStorage.getItem(WELCOME_KEY) !== null
+    message.hidden = localStorage.getItem(key) !== null
   } catch {
     // storage can be disabled
-    welcome.hidden = false
+    message.hidden = false
   }
 }
 
@@ -282,7 +286,9 @@ for (const button of document.querySelectorAll('[data-dismiss]')) {
   })
 }
 getElement('copies-only').hidden = canOverwriteFiles()
-connectWelcomeMessage()
+connectDismissibleMessage(getElement('welcome'), WELCOME_KEY)
+connectDismissibleMessage(getElement('hints'), HINTS_KEY)
+connectSplitter()
 connectTheme()
 
 if (/mac/i.test(navigator.platform)) {
