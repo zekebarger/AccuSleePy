@@ -5,6 +5,7 @@ import { RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
+import { connectTheme } from './theme'
 import type {
   OpenRequest,
   PreparedRecording,
@@ -282,6 +283,7 @@ for (const button of document.querySelectorAll('[data-dismiss]')) {
 }
 getElement('copies-only').hidden = canOverwriteFiles()
 connectWelcomeMessage()
+connectTheme()
 
 if (/mac/i.test(navigator.platform)) {
   for (const element of document.querySelectorAll('.mod')) element.textContent = '⌘'

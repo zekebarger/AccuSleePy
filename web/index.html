@@ -7,7 +7,17 @@
       name="description"
       content="Label brain states in EEG and EMG recordings, without installing anything. Your files stay on your computer."
     />
+    <meta name="color-scheme" content="light dark" />
     <title>AccuSleePy</title>
+    <script>
+      // Set the theme before anything is displayed. The rest of this is in theme.ts.
+      try {
+        const theme = localStorage.getItem('accusleepy.theme')
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+      } catch {
+        // storage can be disabled
+      }
+    </script>
     <link rel="icon" href="data:," />
   </head>
   <body>
@@ -80,6 +90,12 @@
           <a href="https://github.com/zekebarger/AccuSleePy">Desktop app and source code</a>
         </span>
       </nav>
+      <div class="theme" role="group" aria-labelledby="theme-label">
+        <span id="theme-label">Theme</span>
+        <button type="button" data-set-theme="system">System</button>
+        <button type="button" data-set-theme="light">Light</button>
+        <button type="button" data-set-theme="dark">Dark</button>
+      </div>
     </main>
 
     <main id="scoring" hidden>
@@ -208,6 +224,12 @@
         <label>
           <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
         </label>
+        <h2>Theme</h2>
+        <div class="theme" role="group" aria-label="Theme">
+          <button type="button" data-set-theme="system">System</button>
+          <button type="button" data-set-theme="light">Light</button>
+          <button type="button" data-set-theme="dark">Dark</button>
+        </div>
       </div>
     </main>
 
@@ -393,7 +415,7 @@
       </table>
       <p>
         Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The View menu has other
-        options, like the number of epochs in the lower plots.
+        options, like dark mode and the number of epochs in the lower plots.
       </p>
 
       <h3>Saving</h3>

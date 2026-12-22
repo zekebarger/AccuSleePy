@@ -1,13 +1,48 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   font:
     14px / 1.45 system-ui,
     sans-serif;
-  color: #22262d;
-  background: #f4f5f7;
-  --muted: #5d6470;
-  --border: #d4d8de;
-  --accent: #2156c4;
+  color: var(--text);
+  background: var(--page);
+
+  --page: light-dark(#f4f5f7, #0f1115);
+  --surface: light-dark(#fff, #1a1d23);
+  /* the dark color is also in plots/colors.ts */
+  --plot: light-dark(#fff, #14171c);
+  --text: light-dark(#22262d, #e4e7ec);
+  --muted: light-dark(#5d6470, #a0a7b4);
+  --border: light-dark(#d4d8de, #343943);
+  --divider: light-dark(#eceef2, #2a2e37);
+
+  --control: light-dark(#fff, #24282f);
+  --control-hover: light-dark(#eceef2, #30353f);
+  --control-border: light-dark(#aab1bd, #515866);
+  --control-disabled: light-dark(#6b7280, #8d95a3);
+  --field: light-dark(#fff, #14171c);
+  --field-disabled: light-dark(#f4f5f7, #1f2228);
+  --file: light-dark(#fafbfc, #14171c);
+
+  --accent: light-dark(#2156c4, #8ab0ff);
+  --primary: light-dark(#2156c4, #2d62d0);
+  --primary-hover: light-dark(#1a479f, #2453b5);
+
+  --notice-text: light-dark(#6b4500, #f5cf85);
+  --notice: light-dark(#fff3d6, #382b10);
+  --error-text: light-dark(#8c1233, #ffafc0);
+  --error: light-dark(#fdecef, #41151f);
+  --welcome: light-dark(#eaf1fe, #17233a);
+  --welcome-border: light-dark(#b9cdf3, #2f4775);
+  --welcome-hover: light-dark(#d3e1fb, #263a60);
+}
+
+/* the user can choose a theme, instead of using the one from their system */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -30,32 +65,32 @@ input {
 button,
 .button {
   padding: 6px 12px;
-  border: 1px solid #aab1bd;
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   color: inherit;
-  background: #fff;
+  background: var(--control);
   cursor: pointer;
 }
 
 button:hover,
 .button:hover {
-  background: #eceef2;
+  background: var(--control-hover);
 }
 
 button[aria-disabled="true"] {
-  color: #6b7280;
+  color: var(--control-disabled);
   background: transparent;
   cursor: default;
 }
 
 button.primary {
-  border-color: var(--accent);
+  border-color: var(--primary);
   color: #fff;
-  background: var(--accent);
+  background: var(--primary);
 }
 
 button.primary:hover {
-  background: #1a479f;
+  background: var(--primary-hover);
 }
 
 button:disabled {
@@ -90,7 +125,7 @@ kbd {
   border-radius: 4px;
   font: inherit;
   text-align: center;
-  background: #fff;
+  background: var(--control);
 }
 
 .buttons {
@@ -98,6 +133,41 @@ kbd {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.theme {
+  display: flex;
+}
+
+.theme button {
+  padding: 3px 12px;
+  border-radius: 0;
+}
+
+.theme > span {
+  margin-right: 8px;
+}
+
+.theme button:first-of-type {
+  border-radius: 6px 0 0 6px;
+}
+
+.theme button:last-of-type {
+  border-radius: 0 6px 6px 0;
+}
+
+.theme button + button {
+  margin-left: -1px;
+}
+
+.theme button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.theme button:is([aria-pressed="true"], :focus-visible) {
+  /* don't let the next button cover the edge */
+  position: relative;
 }
 
 .spacer {
@@ -122,15 +192,15 @@ kbd {
   margin: 0;
   padding: 8px 12px;
   border-radius: 6px;
-  color: #6b4500;
-  background: #fff3d6;
+  color: var(--notice-text);
+  background: var(--notice);
 }
 
 .error {
   padding: 10px 12px;
   border-radius: 6px;
-  color: #8c1233;
-  background: #fdecef;
+  color: var(--error-text);
+  background: var(--error);
 }
 
 #start {
@@ -151,7 +221,13 @@ kbd {
   gap: 6px;
 }
 
+#start .theme {
+  align-items: center;
+  margin: 0 32px;
+}
+
 #start svg.icon {
+  fill: currentcolor;
   width: 16px;
   height: 16px;
 }
@@ -160,9 +236,9 @@ kbd {
   position: relative;
   margin-bottom: 16px;
   padding: 16px 48px 16px 20px;
-  border: 1px solid #b9cdf3;
+  border: 1px solid var(--welcome-border);
   border-radius: 12px;
-  background: #eaf1fe;
+  background: var(--welcome);
 }
 
 #welcome h2 {
@@ -188,14 +264,14 @@ kbd {
 }
 
 #dismiss-welcome:hover {
-  background: #d3e1fb;
+  background: var(--welcome-hover);
 }
 
 #open {
   padding: 28px 32px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface);
 }
 
 #open h1 {
@@ -233,9 +309,9 @@ kbd {
 
 #open .file input {
   padding: 10px;
-  border: 1px dashed #aab1bd;
+  border: 1px dashed var(--control-border);
   border-radius: 6px;
-  background: #fafbfc;
+  background: var(--file);
 }
 
 #open .row {
@@ -247,8 +323,10 @@ kbd {
 #open input[type="number"] {
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid #aab1bd;
+  border: 1px solid var(--control-border);
   border-radius: 6px;
+  color: inherit;
+  background: var(--field);
 }
 
 #progress {
@@ -267,8 +345,8 @@ kbd {
 #open #error {
   padding: 10px 12px;
   border-radius: 6px;
-  color: #8c1233;
-  background: #fdecef;
+  color: var(--error-text);
+  background: var(--error);
 }
 
 #open #copies-only {
@@ -319,7 +397,7 @@ kbd {
   min-height: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--plot);
   overflow: hidden;
 }
 
@@ -356,8 +434,8 @@ kbd {
   margin: 0;
   padding: 6px 14px;
   border-radius: 6px;
-  color: #fff;
-  background: #22262d;
+  color: var(--page);
+  background: var(--text);
   transform: translateX(-50%);
   pointer-events: none;
 }
@@ -418,6 +496,8 @@ kbd {
   padding: 4px 18px 18px;
   border: 1px solid var(--border);
   border-radius: 10px;
+  color: inherit;
+  background: var(--surface);
   box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
 }
 
@@ -450,10 +530,21 @@ dialog {
   border: 1px solid var(--border);
   border-radius: 12px;
   color: inherit;
+  background: var(--surface);
 }
 
 dialog::backdrop {
   background: rgb(20 24 32 / 40%);
+}
+
+:root[data-theme="dark"] dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) dialog::backdrop {
+    background: rgb(0 0 0 / 60%);
+  }
 }
 
 dialog h2 {
@@ -491,7 +582,7 @@ dialog small {
   margin: -24px -28px 0;
   padding: 16px 28px;
   border-bottom: 1px solid var(--border);
-  background: #fff;
+  background: var(--surface);
 }
 
 #guide table {
@@ -500,7 +591,7 @@ dialog small {
 
 #guide td {
   padding: 5px 16px 5px 0;
-  border-bottom: 1px solid #eceef2;
+  border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 
@@ -517,13 +608,15 @@ dialog small {
 
 #settings input:is([type="text"], [type="number"]) {
   padding: 4px 8px;
-  border: 1px solid #aab1bd;
+  border: 1px solid var(--control-border);
   border-radius: 6px;
+  color: inherit;
+  background: var(--field);
 }
 
 #settings input:disabled {
   border-color: var(--border);
-  background: #f4f5f7;
+  background: var(--field-disabled);
 }
 
 #settings input[type="number"] {
