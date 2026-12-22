@@ -32,6 +32,11 @@ export class LabelSaver {
     this.#suggestedName = suggestedName
   }
 
+  /** Name of the file that's updated by saving, or null if there isn't one */
+  get filename(): string | null {
+    return this.#handle?.name ?? null
+  }
+
   /** @returns a description of what happened, or null if the user canceled */
   async save(labels: Int8Array, confidence: Float64Array | null): Promise<string | null> {
     const contents = formatLabels(labels, confidence)

@@ -1,6 +1,6 @@
 import './style.css'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
-import { clearFocusWhenDialogsClose, getElement, openDialog } from './dom'
+import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
 import { RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
@@ -158,9 +158,9 @@ function showScoringScreen(recording: PreparedRecording): void {
   if (!request) return
   const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
   const labelName = labelFile?.name ?? `${file.name.replace(/\.[^.]*$/, '')}_labels.csv`
-  const recordingName = getElement('recording-name')
-  recordingName.textContent = file.name
-  recordingName.title = file.name
+  // browsers don't tell us which folders these are in
+  showFilename('recording-name', file.name)
+  showFilename('label-name', labelFile?.name ?? 'New labels')
   const warnings = getElement('warnings')
   warnings.querySelector('span')!.textContent = recording.warnings.join(' ')
   warnings.hidden = recording.warnings.length === 0

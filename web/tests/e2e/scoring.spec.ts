@@ -143,6 +143,15 @@ test('navigate with the mouse', async ({ page }) => {
   await expect.poll(async () => (await getState(page)).overview).toEqual({ left: 12, right: 48 })
   await page.mouse.wheel(0, 5000)
   await expect.poll(async () => (await getState(page)).overview).toEqual({ left: 0, right: 59 })
+
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(async () => (await getState(page)).overview).toEqual({ left: 3, right: 57 })
+  await page.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(async () => (await getState(page)).overview).toEqual({ left: 0, right: 59 })
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(async () => (await getState(page)).overview.left).toBeGreaterThan(3)
+  await page.getByRole('button', { name: 'Reset zoom' }).click()
+  await expect.poll(async () => (await getState(page)).overview).toEqual({ left: 0, right: 59 })
 })
 
 test('open a parquet file', async ({ page }) => {
@@ -254,8 +263,11 @@ test('choose another file if saving fails', async ({ page }) => {
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(2)
   await page.waitForTimeout(200)
   await expect(status).toHaveText("Couldn't save: The file is gone")
+  await expect(page.locator('#recording-name')).toHaveText('snappy.parquet')
+  await expect(page.locator('#label-name')).toHaveText('New labels')
   await page.keyboard.press('ControlOrMeta+s')
   await expect(status).toHaveText('Saved to 2.csv')
+  await expect(page.locator('#label-name')).toHaveText('2.csv')
   // the second file works, so keep using it
   await page.keyboard.press('3')
   await expect(status).toHaveText('Unsaved changes')
@@ -284,6 +296,7 @@ test('explain that labels are exported if files cannot be changed', async ({ pag
   await expect(page.locator('#scoring')).toBeVisible()
   await expect(page.locator('#export-notice')).toBeHidden()
   await expect(page.locator('#save')).toHaveText('Export labels')
+  await expect(page.locator('#label-name')).toHaveText('existing.csv')
   await save(page)
   await expect(page.locator('#export-notice')).toContainText('is still the same')
   await page.locator('#export-notice').getByRole('button', { name: 'OK' }).click()
@@ -406,7 +419,11 @@ test('only redraw the lower plots when they change', async ({ page }) => {
     () => page.keyboard.press('2'),
     () => larger.dispatchEvent('click'),
     () => page.locator('#boundaries').dispatchEvent('change'),
-    () => page.locator('[data-action=more-epochs]').dispatchEvent('click'),
+    () =>
+      page.locator('#epochs-shown').evaluate((input: HTMLInputElement) => {
+        input.value = '7'
+        input.dispatchEvent(new Event('change'))
+      }),
   ]) {
     const { detail } = await getCounts()
     await change()
@@ -436,7 +453,7 @@ test('use the space bar after closing a dialog', async ({ page }) => {
 
 test('show whether boundaries are visible after going back', async ({ page }) => {
   await openFixture(page)
-  await page.getByRole('button', { name: 'View' }).click()
+  await page.getByRole('button', { name: 'Options' }).click()
   await page.locator('#boundaries').check()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -542,15 +559,71 @@ test('adjust the plots', async ({ page }) => {
   await page.getByRole('button', { name: 'Reset brightness' }).click()
   await expect.poll(() => hasChanged('#overview')).toBe(false)
 
-  await page.getByRole('button', { name: 'View' }).click()
-  await page.getByRole('button', { name: 'More epochs' }).click()
-  await expect(page.locator('#epochs-shown')).toHaveText('7')
-  expect((await getState(page)).detail).toEqual({ left: 0, right: 6 })
+  await page.getByRole('button', { name: 'Options' }).click()
   await page.locator('#autoscroll').check()
   await page.keyboard.press('Escape')
-  await expect(page.locator('#view')).toBeHidden()
+  await expect(page.locator('#options')).toBeHidden()
   await page.keyboard.press('1')
   await expect.poll(async () => (await getState(page)).epoch).toBe(1)
+})
+
+test('change the number of epochs in the lower plots', async ({ page }) => {
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  const input = page.getByRole('spinbutton', { name: 'Epochs in the lower plots' })
+  const getCount = async () => {
+    const { left, right } = (await getState(page)).detail
+    return right - left + 1
+  }
+  const expectCount = async (count: number) => {
+    await expect(input).toHaveValue(String(count))
+    await expect.poll(getCount).toBe(count)
+  }
+  await expectCount(5)
+
+  // typing shouldn't label anything, or change the plots before it's finished
+  await input.click()
+  await input.selectText()
+  await page.keyboard.type('15')
+  expect(await getCount()).toBe(5)
+  await page.keyboard.press('Enter')
+  await expectCount(15)
+  await expect(input).not.toBeFocused()
+  expect((await getState(page)).labels).toEqual(Array(N_EPOCHS).fill(-1))
+
+  // the arrow keys can be used repeatedly
+  await input.focus()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expectCount(19)
+  await expect(input).toBeFocused()
+
+  // even numbers, then ones that are too small, too large, or missing
+  for (const [text, count] of [
+    ['8', 9],
+    ['1', 3],
+    ['500', N_EPOCHS],
+    ['', N_EPOCHS],
+  ] as const) {
+    await input.fill(text)
+    await input.press('Enter')
+    await expectCount(count)
+  }
+  await input.fill('7')
+  await input.press('Escape')
+  await expectCount(N_EPOCHS)
+
+  // the arrows in the field, which are on its right side
+  await input.fill('5')
+  await input.press('Enter')
+  const { width, height } = (await input.boundingBox())!
+  await input.hover()
+  await input.click({ position: { x: width - 11, y: height / 2 - 5 } })
+  await expectCount(7)
+  await expect(input).not.toBeFocused()
+  await page.keyboard.press('2')
+  await expect.poll(async () => (await getState(page)).labels[0]).toBe(2)
+  await expectCount(7)
 })
 
 test('keep confidence scores', async ({ page }) => {
@@ -865,7 +938,7 @@ test('choose a theme', async ({ page }) => {
 
   await expect(container).toHaveCSS('background-color', light)
   const lightPlots = await getPlots()
-  await page.getByRole('button', { name: 'View' }).click()
+  await page.getByRole('button', { name: 'Options' }).click()
   const toggle = page.getByRole('switch', { name: 'Dark mode' })
   await expect(toggle).not.toBeChecked()
   await toggle.click()
@@ -905,7 +978,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Try a sample recording' }).click()
     await expect(page.locator('#scoring')).toBeVisible()
     await check()
-    await page.getByRole('button', { name: 'View' }).click()
+    await page.getByRole('button', { name: 'Options' }).click()
     await check()
     await page.keyboard.press('Escape')
     await page.keyboard.press('1')

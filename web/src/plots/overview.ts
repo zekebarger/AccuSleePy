@@ -44,6 +44,8 @@ export class Overview {
   readonly #overlay: Canvas
   /** buttons displayed on top of the spectrogram */
   readonly #controls: HTMLElement
+  /** buttons displayed to the left of the spectrogram */
+  readonly #zoomControls: HTMLElement
   readonly #spectrogram: SpectrogramImage
   /** highest frequency in the spectrogram, in Hz */
   readonly #maxFrequency: number
@@ -65,11 +67,13 @@ export class Overview {
     canvas: HTMLCanvasElement,
     overlay: HTMLCanvasElement,
     controls: HTMLElement,
+    zoomControls: HTMLElement,
   ) {
     this.#state = state
     this.#canvas = new Canvas(canvas)
     this.#overlay = new Canvas(overlay)
     this.#controls = controls
+    this.#zoomControls = zoomControls
     this.#spectrogram = new SpectrogramImage(
       recording.spectrogram,
       recording.nFrequencies,
@@ -118,7 +122,9 @@ export class Overview {
   resize(): void {
     this.#canvas.resize()
     this.#overlay.resize()
-    this.#controls.style.top = `${this.#layout.spectrogram.y + CONTROLS_MARGIN}px`
+    const { spectrogram } = this.#layout
+    this.#controls.style.top = `${spectrogram.y + CONTROLS_MARGIN}px`
+    this.#zoomControls.style.top = `${spectrogram.y + spectrogram.height / 2}px`
     this.#drawn = null
   }
 

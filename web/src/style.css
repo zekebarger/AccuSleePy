@@ -383,20 +383,45 @@ button.dismiss {
   background: var(--control-hover);
 }
 
-#recording-name {
-  flex: 0 1 auto;
+/* two lines, which are as tall as the buttons */
+#filenames {
+  min-width: 0;
   max-width: 28ch;
+  line-height: 17px;
+}
+
+#recording-name,
+#label-name {
   margin: 0;
   overflow: hidden;
-  font-size: inherit;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#label-name {
+  color: var(--muted);
 }
 
 #save-status {
   flex: 1;
   text-align: right;
   color: var(--muted);
+}
+
+#epochs-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#epochs-shown {
+  width: 58px;
+  padding: 6px 4px 6px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--field);
 }
 
 #overview-container,
@@ -503,7 +528,17 @@ button.dismiss {
   visibility: hidden;
 }
 
-.plot-controls button {
+/* these are next to the spectrogram, so they're always visible */
+#zoom-controls {
+  position: absolute;
+  left: 10px;
+  display: grid;
+  gap: 4px;
+  transform: translateY(-50%);
+}
+
+.plot-controls button,
+#zoom-controls button {
   display: grid;
   place-items: center;
   width: 24px;
@@ -513,7 +548,8 @@ button.dismiss {
   line-height: 1;
 }
 
-.plot-controls svg {
+.plot-controls svg,
+#zoom-controls svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -523,12 +559,12 @@ button.dismiss {
   stroke-linejoin: round;
 }
 
-#view {
+#options {
   position: fixed;
   margin: 0;
   inset: 56px 14px auto auto;
   max-height: calc(100vh - 70px);
-  padding: 4px 18px 18px;
+  padding: 14px 18px;
   border: 1px solid var(--border);
   border-radius: 10px;
   color: inherit;
@@ -536,26 +572,16 @@ button.dismiss {
   box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
 }
 
-#view h2 {
-  margin: 14px 0 6px;
-  font-size: 13px;
+#options label {
+  display: block;
 }
 
-#view .control {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 4px 0;
+#options label + label {
+  margin-top: 8px;
 }
 
-#view .control > span {
-  flex: 1;
-  min-width: 170px;
-}
-
-#view .control button {
-  min-width: 32px;
-  padding: 3px 9px;
+#options .theme {
+  margin-top: 12px;
 }
 
 dialog {

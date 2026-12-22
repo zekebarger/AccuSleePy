@@ -106,12 +106,25 @@
     <main id="scoring" hidden>
       <header>
         <button type="button" id="close-recording"><span aria-hidden="true">←</span> Back</button>
-        <h1 id="recording-name"></h1>
+        <div id="filenames">
+          <h1 id="recording-name"></h1>
+          <p id="label-name"></p>
+        </div>
         <span id="save-status" role="status"></span>
+        <label id="epochs-control" title="Epochs in the lower plots">
+          Epochs
+          <input
+            id="epochs-shown"
+            type="number"
+            min="3"
+            step="2"
+            aria-label="Epochs in the lower plots"
+          />
+        </label>
         <span class="buttons">
           <button type="button" id="undo" data-action="undo">Undo</button>
           <button type="button" id="redo" data-action="redo">Redo</button>
-          <button type="button" popovertarget="view">View</button>
+          <button type="button" popovertarget="options">Options</button>
           <button type="button" data-guide>Guide</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
         </span>
@@ -135,6 +148,17 @@
           aria-label="Brain states, EEG spectrogram, and EMG power"
         ></canvas>
         <canvas id="overlay" aria-hidden="true"></canvas>
+        <div id="zoom-controls" role="group" aria-label="Zoom">
+          <button type="button" data-action="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+          <button type="button" data-action="zoom-out" aria-label="Zoom out" title="Zoom out">
+            −
+          </button>
+          <button type="button" data-action="zoom-reset" aria-label="Reset zoom" title="Reset">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.4 5.2A5.4 5.4 0 1 1 2.6 8.5M3.2 1.9v3.5h3.5" />
+            </svg>
+          </button>
+        </div>
         <div
           id="spectrogram-controls"
           class="plot-controls"
@@ -220,26 +244,11 @@
       </footer>
       <p id="performance" hidden></p>
 
-      <div id="view" popover aria-label="View options">
-        <h2>Upper plots</h2>
-        <div class="control">
-          <span>Zoom</span>
-          <button type="button" data-action="zoom-out" aria-label="Zoom out">−</button>
-          <button type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
-          <button type="button" data-action="zoom-reset" aria-label="Show everything">Reset</button>
-        </div>
-        <h2>Lower plots</h2>
-        <div class="control">
-          <span>Epochs shown: <output id="epochs-shown"></output></span>
-          <button type="button" data-action="fewer-epochs" aria-label="Fewer epochs">−</button>
-          <button type="button" data-action="more-epochs" aria-label="More epochs">+</button>
-        </div>
+      <div id="options" popover aria-label="Options">
         <label><input id="boundaries" type="checkbox" /> Show boundaries between epochs</label>
-        <h2>Labeling</h2>
         <label>
           <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
         </label>
-        <h2>Theme</h2>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
             <circle cx="13" cy="13" r="3.2" />
@@ -439,8 +448,9 @@
         </tbody>
       </table>
       <p>
-        Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The View menu has other
-        options, like dark mode and the number of epochs in the lower plots.
+        Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The number above the
+        plots is how many epochs the lower plots show. The Options menu has other settings, like dark
+        mode.
       </p>
 
       <h3>Saving</h3>
