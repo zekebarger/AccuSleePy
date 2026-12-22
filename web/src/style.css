@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   font:
     14px / 1.45 system-ui,
     sans-serif;
@@ -34,11 +34,6 @@
   --welcome: light-dark(#eaf1fe, #17233a);
   --welcome-border: light-dark(#b9cdf3, #2f4775);
   --welcome-hover: light-dark(#d3e1fb, #263a60);
-}
-
-/* the user can choose a theme, instead of using the one from their system */
-:root[data-theme="light"] {
-  color-scheme: light;
 }
 
 :root[data-theme="dark"] {
@@ -135,39 +130,37 @@ kbd {
   gap: 8px;
 }
 
-.theme {
-  display: flex;
+/* a switch with a sun and a moon. The knob covers the one for the current theme. */
+button.theme {
+  display: block;
+  padding: 0;
+  border-color: var(--text);
+  border-radius: 11px;
+  color: var(--page);
+  background: var(--text);
 }
 
-.theme button {
-  padding: 3px 12px;
-  border-radius: 0;
+.theme svg {
+  display: block;
+  width: 40px;
+  height: 20px;
+  fill: currentcolor;
 }
 
-.theme > span {
-  margin-right: 8px;
+.theme .rays {
+  stroke: currentcolor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
 }
 
-.theme button:first-of-type {
-  border-radius: 6px 0 0 6px;
+:root[data-theme="dark"] .theme .knob {
+  transform: translateX(26px);
 }
 
-.theme button:last-of-type {
-  border-radius: 0 6px 6px 0;
-}
-
-.theme button + button {
-  margin-left: -1px;
-}
-
-.theme button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.theme button:is([aria-pressed="true"], :focus-visible) {
-  /* don't let the next button cover the edge */
-  position: relative;
+@media (prefers-reduced-motion: no-preference) {
+  .theme .knob {
+    transition: transform 0.15s;
+  }
 }
 
 .spacer {
@@ -211,7 +204,8 @@ kbd {
 #start nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 24px;
+  align-items: center;
+  gap: 8px 20px;
   margin: 16px 32px;
 }
 
@@ -222,8 +216,7 @@ kbd {
 }
 
 #start .theme {
-  align-items: center;
-  margin: 0 32px;
+  margin-left: auto;
 }
 
 #start svg.icon {
@@ -539,12 +532,6 @@ dialog::backdrop {
 
 :root[data-theme="dark"] dialog::backdrop {
   background: rgb(0 0 0 / 60%);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) dialog::backdrop {
-    background: rgb(0 0 0 / 60%);
-  }
 }
 
 dialog h2 {

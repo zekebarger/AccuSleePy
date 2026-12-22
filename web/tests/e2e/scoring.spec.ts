@@ -779,12 +779,12 @@ test('try the sample recording', async ({ page }) => {
 
 test('choose a theme', async ({ page }) => {
   await disableFilePicker(page)
-  await page.emulateMedia({ colorScheme: 'light' })
+  // light mode is the default, even if the system uses dark mode
+  await page.emulateMedia({ colorScheme: 'dark' })
   await openFixture(page)
   await page.keyboard.press('2')
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(2)
 
-  const html = page.locator('html')
   const container = page.locator('#detail-container')
   const [light, dark] = ['rgb(255, 255, 255)', 'rgb(20, 23, 28)']
   const getPlots = () =>
@@ -799,19 +799,15 @@ test('choose a theme', async ({ page }) => {
     await expect.poll(async () => (await getPlots())[1]).not.toBe(previous[1])
   }
 
-  // follow the system by default
   await expect(container).toHaveCSS('background-color', light)
   const lightPlots = await getPlots()
-  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.getByRole('button', { name: 'View' }).click()
+  const toggle = page.getByRole('switch', { name: 'Dark mode' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
   await expect(container).toHaveCSS('background-color', dark)
   await expectNewPlots(lightPlots)
-
-  // the user's choice is more important
-  const darkPlots = await getPlots()
-  await page.getByRole('button', { name: 'View' }).click()
-  await page.locator('#view').getByRole('button', { name: 'Light' }).click()
-  await expect(container).toHaveCSS('background-color', light)
-  await expectNewPlots(darkPlots)
   expect((await getState(page)).labels).toEqual([2, -1, -1, -1, -1])
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
   await page.keyboard.press('Escape')
@@ -820,22 +816,24 @@ test('choose a theme', async ({ page }) => {
 
   // remember it
   await page.reload()
-  await expect(html).toHaveAttribute('data-theme', 'light')
-  const start = page.locator('#start')
-  await expect(start.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true')
-  await start.getByRole('button', { name: 'System' }).click()
-  await expect(html).not.toHaveAttribute('data-theme')
-  await expect(page.locator('#open')).toHaveCSS('background-color', 'rgb(26, 29, 35)')
+  const form = page.locator('#open')
+  await expect(form).toHaveCSS('background-color', 'rgb(26, 29, 35)')
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(form).toHaveCSS('background-color', light)
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+  await expect(form).toHaveCSS('background-color', light)
 })
 
-for (const colorScheme of ['light', 'dark'] as const) {
-  test(`has no detectable accessibility problems in ${colorScheme} mode`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme })
+for (const theme of ['light', 'dark']) {
+  test(`has no detectable accessibility problems in ${theme} mode`, async ({ page }) => {
     const check = async () => {
       const { violations } = await new AxeBuilder({ page }).analyze()
       expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([])
     }
     await page.goto('./')
+    if (theme === 'dark') await page.getByRole('switch', { name: 'Dark mode' }).click()
     await check()
     await page.getByRole('button', { name: 'Settings' }).click()
     await check()
