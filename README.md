@@ -59,6 +59,7 @@ please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
 
 ## Changelog
 
+- 0.13.1: Start developing a web app for manual scoring, use less memory for long recordings, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
 - 0.12.0-0.12.2: Bugfixes, more plot interactivity
 - 0.11.2: Simplify GUI editing
