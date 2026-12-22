@@ -76,9 +76,30 @@ export class ScoringScreen {
     this.#saver = new LabelSaver(labelFilename)
     this.#recovery = recovery
     const overview = getElement<HTMLCanvasElement>('overview')
-    this.#overview = new Overview(this.state, recording, brainStates, overview, this.#overlay)
-    const controls = [...document.querySelectorAll<HTMLElement>('.signal-controls')]
-    this.#detail = new Detail(this.state, recording, brainStates, this.#detailCanvas, controls)
+    const brightnessControls = getElement('spectrogram-controls')
+    this.#overview = new Overview(
+      this.state,
+      recording,
+      brainStates,
+      overview,
+      this.#overlay,
+      brightnessControls,
+    )
+    const signalControls = [getElement('eeg-controls'), getElement('emg-controls')]
+    this.#detail = new Detail(
+      this.state,
+      recording,
+      brainStates,
+      this.#detailCanvas,
+      signalControls,
+    )
+    this.#showControlsOnHover(this.#overlay, (x, y) =>
+      this.#overview.isOnSpectrogram(x, y) ? brightnessControls : null,
+    )
+    this.#showControlsOnHover(this.#detailCanvas, (x, y) => {
+      const signal = this.#detail.getSignalAt(x, y)
+      return signal === null ? null : signalControls[signal]
+    })
 
     this.#connectControls()
     this.#connectOverview()
@@ -164,6 +185,40 @@ export class ScoringScreen {
       this.#requestUpdate(event)
     })
     if (!canOverwriteFiles()) getElement('save').textContent = 'Download labels'
+  }
+
+  /**
+   * Only show the buttons on top of a plot while the mouse is over it.
+   *
+   * @param getControls finds the buttons for a position on the canvas
+   */
+  #showControlsOnHover(
+    canvas: HTMLCanvasElement,
+    getControls: (x: number, y: number) => HTMLElement | null,
+  ): void {
+    let visible: HTMLElement | null = null
+    const show = (controls: HTMLElement | null) => {
+      if (controls === visible) return
+      visible?.classList.remove('visible')
+      controls?.classList.add('visible')
+      visible = controls
+    }
+    const update = (event: PointerEvent) => {
+      const { left, top } = canvas.getBoundingClientRect()
+      show(getControls(event.clientX - left, event.clientY - top))
+    }
+    // the container is used because the buttons cover part of the canvas
+    const container = canvas.parentElement!
+    container.addEventListener('pointerdown', update)
+    container.addEventListener('pointerup', update)
+    container.addEventListener('pointermove', (event) => {
+      // a drag can continue past the plot where it started
+      if (event.buttons === 0) update(event)
+    })
+    container.addEventListener('pointerleave', (event) => {
+      // touchscreens can't hover, so keep showing the buttons after a tap
+      if (event.pointerType !== 'touch') show(null)
+    })
   }
 
   /** Listen to the mouse in the upper plots. */

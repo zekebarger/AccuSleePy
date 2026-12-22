@@ -4,6 +4,7 @@ import type { ScoringState } from '../state'
 import type { PreparedRecording } from '../worker/protocol'
 import {
   Canvas,
+  CONTROLS_MARGIN,
   countDecimals,
   drawAxisLabel,
   drawFrame,
@@ -20,8 +21,6 @@ import { drawTrace } from './trace'
 
 /** Space above the EEG, in pixels */
 const TOP_MARGIN = 2
-/** Space above the buttons in each signal's plot */
-const CONTROLS_MARGIN = 6
 const TIME_AXIS_HEIGHT = 22
 const LABEL_HEIGHT = 30
 /** Minimum space for each time on the axis, in pixels */

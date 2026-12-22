@@ -389,6 +389,7 @@ test('adjust the plots', async ({ page }) => {
     ['EEG', true],
     ['EMG', false],
   ] as const) {
+    await page.mouse.move(eeg.x, isAbove ? eeg.y : y + height * 0.6)
     const larger = page.getByRole('button', { name: `Larger ${name}` })
     expect((await larger.boundingBox())!.y < middle).toBe(isAbove)
     for (let i = 0; i < 3; i++) await larger.click()
@@ -407,12 +408,14 @@ test('adjust the plots', async ({ page }) => {
   await expect(page.locator('#boundaries')).toBeChecked()
 
   await remember('#overview')
-  await page.getByRole('button', { name: 'View' }).click()
+  const overview = (await page.locator('#overlay').boundingBox())!
+  await page.mouse.move(overview.x + overview.width / 2, overview.y + overview.height * 0.45)
   await page.getByRole('button', { name: 'Brighter' }).click()
   await expect.poll(() => hasChanged('#overview')).toBe(true)
   await page.getByRole('button', { name: 'Reset brightness' }).click()
   await expect.poll(() => hasChanged('#overview')).toBe(false)
 
+  await page.getByRole('button', { name: 'View' }).click()
   await page.getByRole('button', { name: 'More epochs' }).click()
   await expect(page.locator('#epochs-shown')).toHaveText('7')
   expect((await getState(page)).detail).toEqual({ left: 0, right: 6 })
@@ -438,6 +441,48 @@ test('keep confidence scores', async ({ page }) => {
   await page.keyboard.press('3')
   rows[0][0] = 3
   expect(await readDownload(await save(page))).toBe(format())
+})
+
+test('only show buttons on the plot that the mouse is over', async ({ page }) => {
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  const plots = ['spectrogram', 'eeg', 'emg']
+  const expectVisible = async (expected: string | null) => {
+    for (const plot of plots) {
+      const opacity = plot === expected ? '1' : '0'
+      await expect(page.locator(`#${plot}-controls`)).toHaveCSS('opacity', opacity)
+    }
+  }
+  await page.mouse.move(5, 5)
+  await expectVisible(null)
+
+  // start from the buttons, since they shouldn't disappear when the mouse is over them
+  for (const plot of plots) {
+    const box = (await page.locator(`#${plot}-controls`).boundingBox())!
+    await page.mouse.move(box.x + 5, box.y + 5)
+    await expectVisible(plot)
+    await page.mouse.move(box.x - 300, box.y + 20)
+    await expectVisible(plot)
+  }
+  // brain states, then the space to the left of the plots
+  const { x, y } = await getOverviewPosition(page, 0.5)
+  await page.mouse.move(x, y)
+  await expectVisible(null)
+  const spectrogram = (await page.locator('#spectrogram-controls').boundingBox())!
+  await page.mouse.move((await page.locator('#overlay').boundingBox())!.x + 20, spectrogram.y)
+  await expectVisible(null)
+
+  // they shouldn't be in the way when labeling a range of epochs
+  await page.mouse.move(spectrogram.x - 300, spectrogram.y + 20)
+  await page.keyboard.press('Shift+Digit2')
+  await expect(page.locator('#spectrogram-controls')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expectVisible('spectrogram')
+
+  await page.mouse.move(5, 5)
+  await expectVisible(null)
+  await page.locator('#emg-controls button').first().focus()
+  await expectVisible('emg')
 })
 
 test('close the guide by clicking outside of it', async ({ page }) => {

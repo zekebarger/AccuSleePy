@@ -320,15 +320,31 @@ kbd {
   touch-action: none;
 }
 
-/* These are placed at the top of each signal by Detail.resize() */
-.signal-controls {
+/*
+ * Buttons on top of a plot. The code that draws the plot sets their vertical position.
+ * They're only visible while the mouse is over the plot, or when using the keyboard.
+ */
+.plot-controls {
   position: absolute;
   right: 26px;
   display: flex;
   gap: 4px;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.signal-controls button {
+.plot-controls.visible,
+.plot-controls:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* don't get in the way when dragging across the plots */
+#overlay.labeling ~ .plot-controls {
+  visibility: hidden;
+}
+
+.plot-controls button {
   display: grid;
   place-items: center;
   width: 24px;
@@ -338,7 +354,7 @@ kbd {
   line-height: 1;
 }
 
-.signal-controls svg {
+.plot-controls svg {
   width: 14px;
   height: 14px;
   fill: none;

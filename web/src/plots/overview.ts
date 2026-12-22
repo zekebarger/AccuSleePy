@@ -3,6 +3,7 @@ import type { EpochRange, ScoringState } from '../state'
 import type { PreparedRecording } from '../worker/protocol'
 import {
   Canvas,
+  CONTROLS_MARGIN,
   countDecimals,
   drawAxisLabel,
   drawFrame,
@@ -45,6 +46,8 @@ export class Overview {
   readonly #canvas: Canvas
   /** Drawn on top, so that the marker can move without redrawing the plots */
   readonly #overlay: Canvas
+  /** buttons displayed on top of the spectrogram */
+  readonly #controls: HTMLElement
   readonly #spectrogram: SpectrogramImage
   readonly #brainStates: readonly BrainState[]
   readonly #confidence: Float64Array | null
@@ -63,10 +66,12 @@ export class Overview {
     brainStates: readonly BrainState[],
     canvas: HTMLCanvasElement,
     overlay: HTMLCanvasElement,
+    controls: HTMLElement,
   ) {
     this.#state = state
     this.#canvas = new Canvas(canvas)
     this.#overlay = new Canvas(overlay)
+    this.#controls = controls
     this.#spectrogram = new SpectrogramImage(
       recording.spectrogram,
       recording.nFrequencies,
@@ -114,7 +119,14 @@ export class Overview {
   resize(): void {
     this.#canvas.resize()
     this.#overlay.resize()
+    this.#controls.style.top = `${this.#layout.spectrogram.y + CONTROLS_MARGIN}px`
     this.#drawn = null
+  }
+
+  /** Check whether a position on the canvas is on the spectrogram. */
+  isOnSpectrogram(x: number, y: number): boolean {
+    const { spectrogram: rect } = this.#layout
+    return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height
   }
 
   /** Find the epoch at a position on the canvas, or null if it's not on a plot. */

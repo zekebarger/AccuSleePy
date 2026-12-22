@@ -89,11 +89,44 @@
           aria-label="Brain states, EEG spectrogram, and EMG power"
         ></canvas>
         <canvas id="overlay" aria-hidden="true"></canvas>
+        <div
+          id="spectrogram-controls"
+          class="plot-controls"
+          role="group"
+          aria-label="Spectrogram brightness"
+        >
+          <button type="button" data-action="brighter" aria-label="Brighter" title="Brighter">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" />
+              <path
+                d="M8 .8v1.8M8 13.4v1.8M.8 8h1.8M13.4 8h1.8M2.9 2.9l1.3 1.3M11.8 11.8l1.3 1.3M2.9 13.1l1.3-1.3M11.8 4.2l1.3-1.3"
+              />
+            </svg>
+          </button>
+          <button type="button" data-action="dimmer" aria-label="Dimmer" title="Dimmer">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2" />
+              <path
+                d="M8 3.4v.01M8 12.6v.01M3.4 8h.01M12.6 8h.01M4.7 4.7h.01M11.3 11.3h.01M4.7 11.3h.01M11.3 4.7h.01"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            data-action="brightness-reset"
+            aria-label="Reset brightness"
+            title="Reset"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.4 5.2A5.4 5.4 0 1 1 2.6 8.5M3.2 1.9v3.5h3.5" />
+            </svg>
+          </button>
+        </div>
         <p id="message" role="status" hidden></p>
       </div>
       <div id="detail-container">
         <canvas id="detail" role="img" aria-label="EEG and EMG near the current epoch"></canvas>
-        <div class="signal-controls" role="group" aria-label="EEG size">
+        <div id="eeg-controls" class="plot-controls" role="group" aria-label="EEG size">
           <button type="button" data-action="eeg-larger" aria-label="Larger EEG" title="Larger">
             +
           </button>
@@ -106,7 +139,7 @@
             </svg>
           </button>
         </div>
-        <div class="signal-controls" role="group" aria-label="EMG size">
+        <div id="emg-controls" class="plot-controls" role="group" aria-label="EMG size">
           <button type="button" data-action="emg-larger" aria-label="Larger EMG" title="Larger">
             +
           </button>
@@ -138,14 +171,6 @@
           <button type="button" data-action="zoom-out" aria-label="Zoom out">−</button>
           <button type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
           <button type="button" data-action="zoom-reset" aria-label="Show everything">Reset</button>
-        </div>
-        <div class="control">
-          <span>Spectrogram brightness</span>
-          <button type="button" data-action="dimmer" aria-label="Dimmer">−</button>
-          <button type="button" data-action="brighter" aria-label="Brighter">+</button>
-          <button type="button" data-action="brightness-reset" aria-label="Reset brightness">
-            Reset
-          </button>
         </div>
         <h2>Lower plots</h2>
         <div class="control">
@@ -342,8 +367,8 @@
         </tbody>
       </table>
       <p>
-        The View menu has other options, like the number of epochs in the lower plots and the
-        brightness of the spectrogram.
+        Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The View menu has other
+        options, like the number of epochs in the lower plots.
       </p>
 
       <h3>Saving</h3>

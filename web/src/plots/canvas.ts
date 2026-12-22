@@ -15,6 +15,8 @@ export const FONT = '12px system-ui, sans-serif'
 /** space for labels on either side of every plot */
 export const LEFT_MARGIN = 88
 export const RIGHT_MARGIN = 20
+/** space above the buttons on a plot */
+export const CONTROLS_MARGIN = 6
 
 /** A canvas that matches the size of its container and the screen's resolution */
 export class Canvas {
