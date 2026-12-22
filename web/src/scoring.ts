@@ -184,7 +184,7 @@ export class ScoringScreen {
       this.#detail.showBoundaries = boundaries.checked
       this.#requestUpdate(event)
     })
-    if (!canOverwriteFiles()) getElement('save').textContent = 'Download labels'
+    if (!canOverwriteFiles()) getElement('save').textContent = 'Export labels'
   }
 
   /**
@@ -492,7 +492,7 @@ export class ScoringScreen {
         this.#recovery.schedule(() => (this.state.hasUnsavedChanges ? this.state.labels : null))
         this.#recovery.flush()
         this.#setStatus(message)
-        if (!canOverwriteFiles()) getElement('download-notice').hidden = false
+        if (!canOverwriteFiles()) getElement('export-notice').hidden = false
       }
     } catch (error) {
       console.error(error)

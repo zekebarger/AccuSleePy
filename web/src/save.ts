@@ -36,7 +36,7 @@ export class LabelSaver {
     const contents = formatLabels(labels, confidence)
     if (!window.showSaveFilePicker) {
       download(contents, this.#suggestedName, 'text/csv')
-      return 'Downloaded a new copy'
+      return 'Exported a new copy'
     }
     if (!this.#handle) {
       try {

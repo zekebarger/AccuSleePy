@@ -96,7 +96,7 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test('label a recording and download the labels', async ({ page }) => {
+test('label a recording and export the labels', async ({ page }) => {
   const origins = new Set<string>()
   page.on('request', (request) => {
     if (!/^(blob|data):/.test(request.url())) origins.add(new URL(request.url()).origin)
@@ -123,7 +123,7 @@ test('label a recording and download the labels', async ({ page }) => {
   expect(download.suggestedFilename()).toBe('mouse_labels.csv')
   const expected = `brain_state\n2\n3\n${'-1\n'.repeat(N_EPOCHS - 2)}`
   expect(await readFile(await download.path(), 'utf8')).toBe(expected)
-  await expect(page.locator('#save-status')).toHaveText('Downloaded a new copy')
+  await expect(page.locator('#save-status')).toHaveText('Exported a new copy')
 
   // everything should be loaded from the server that hosts the app
   expect([...origins]).toEqual([new URL(page.url()).origin])
@@ -243,22 +243,22 @@ test('confirm a save that happens right after a change', async ({ page }) => {
   })
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(1)
   await page.waitForTimeout(200)
-  await expect(page.locator('#save-status')).toHaveText('Downloaded a new copy')
+  await expect(page.locator('#save-status')).toHaveText('Exported a new copy')
 })
 
-test('explain that files are downloaded if they cannot be changed', async ({ page }) => {
+test('explain that labels are exported if files cannot be changed', async ({ page }) => {
   await disableFilePicker(page)
   await openRecording(page, recording, makeLabels(N_EPOCHS))
   await expect(page.locator('#scoring')).toBeVisible()
-  await expect(page.locator('#download-notice')).toBeHidden()
-  await expect(page.locator('#save')).toHaveText('Download labels')
+  await expect(page.locator('#export-notice')).toBeHidden()
+  await expect(page.locator('#save')).toHaveText('Export labels')
   await save(page)
-  await expect(page.locator('#download-notice')).toContainText('is still the same')
-  await page.locator('#download-notice').getByRole('button', { name: 'OK' }).click()
-  await expect(page.locator('#download-notice')).toBeHidden()
+  await expect(page.locator('#export-notice')).toContainText('is still the same')
+  await page.locator('#export-notice').getByRole('button', { name: 'OK' }).click()
+  await expect(page.locator('#export-notice')).toBeHidden()
 })
 
-test('only mention downloads in browsers that need them', async ({ page, browserName }) => {
+test('only mention exporting in browsers that need it', async ({ page, browserName }) => {
   await page.goto('./')
   await expect(page.locator('#open h1')).toBeVisible()
   const notice = page.locator('#copies-only')
@@ -586,7 +586,7 @@ test('restore labels after closing the page without saving', async ({ page }) =>
 
   // there's nothing to restore, or to warn about, after saving
   await save(page)
-  await expect(page.locator('#save-status')).toHaveText(/Downloaded/)
+  await expect(page.locator('#save-status')).toHaveText(/Exported/)
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page.locator('#open')).toBeVisible()
   await openFixture(page)

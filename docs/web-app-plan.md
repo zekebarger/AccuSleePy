@@ -240,8 +240,9 @@ not the released Firefox and Safari.
 - Chrome, Firefox, and Safari are fully supported.
 - Firefox and Safari can't overwrite files, so saving downloads a new copy. This
   is explained before opening a recording, after saving, and in the guide. The
-  button is also labeled "Download labels" there. Both browsers have a setting
-  that asks where to put each download, which lets the user replace the old file.
+  button is also labeled "Export labels" there ("Download" sounded like the data had
+  been uploaded). Both browsers have a setting that asks where to put each download,
+  which lets the user replace the old file.
 - Confidence scores describe the model's labels, so editing a label doesn't change
   its score. The desktop scoring code also keeps scores for epochs that the user
   labeled. (The desktop manual scoring window removes all scores when saving.)
