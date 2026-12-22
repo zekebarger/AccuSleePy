@@ -1,3 +1,5 @@
+import { palette } from './colors'
+
 export interface Rect {
   x: number
   y: number
@@ -5,11 +7,6 @@ export interface Rect {
   height: number
 }
 
-export const TEXT_COLOR = '#30343b'
-export const MUTED_COLOR = '#6b7280'
-export const FRAME_COLOR = '#c9cdd4'
-export const TRACE_COLOR = '#22262d'
-export const MARKER_COLOR = '#d6204e'
 export const FONT = '12px system-ui, sans-serif'
 
 /** space for labels on either side of every plot */
@@ -53,7 +50,7 @@ export class Canvas {
 }
 
 export function drawFrame(context: CanvasRenderingContext2D, rect: Rect): void {
-  context.strokeStyle = FRAME_COLOR
+  context.strokeStyle = palette.frame
   context.lineWidth = 1
   context.strokeRect(rect.x - 0.5, rect.y - 0.5, rect.width + 1, rect.height + 1)
 }
@@ -75,7 +72,7 @@ export function drawAxisLabel(
   context: CanvasRenderingContext2D,
   text: string,
   y: number,
-  color = TEXT_COLOR,
+  color = palette.text,
 ): void {
   context.textAlign = 'right'
   context.fillStyle = color

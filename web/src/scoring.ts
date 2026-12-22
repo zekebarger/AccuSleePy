@@ -7,6 +7,7 @@ import type { RecoveryStore } from './recovery'
 import { canOverwriteFiles, LabelSaver } from './save'
 import { type Command, getCommand } from './shortcuts'
 import { type Direction, type EpochRange, ScoringState } from './state'
+import { onThemeChange } from './theme'
 import type { PreparedRecording } from './worker/protocol'
 
 /** Zoom out by this factor for each step of the scroll wheel */
@@ -118,6 +119,8 @@ export class ScoringScreen {
     observer.observe(this.#detailCanvas)
     // the resolution can change without affecting the layout
     window.addEventListener('resize', () => this.#resize())
+    // resizing also redraws everything
+    onThemeChange(() => this.#resize())
   }
 
   /**

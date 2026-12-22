@@ -777,30 +777,82 @@ test('try the sample recording', async ({ page }) => {
   expect(labels).not.toContain(-1)
 })
 
-test('has no detectable accessibility problems', async ({ page }) => {
-  const check = async () => {
-    const { violations } = await new AxeBuilder({ page }).analyze()
-    expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([])
-  }
-  await page.goto('./')
-  await check()
-  await page.getByRole('button', { name: 'Settings' }).click()
-  await check()
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'Try a sample recording' }).click()
-  await expect(page.locator('#scoring')).toBeVisible()
-  await check()
-  await page.getByRole('button', { name: 'View' }).click()
-  await check()
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('1')
-  await page.keyboard.press('ArrowRight')
+test('choose a theme', async ({ page }) => {
+  await disableFilePicker(page)
+  // light mode is the default, even if the system uses dark mode
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await openFixture(page)
   await page.keyboard.press('2')
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await expect(page.locator('#confirm-close')).toBeVisible()
-  await check()
+  await expect.poll(async () => (await getState(page)).labels[0]).toBe(2)
+
+  const container = page.locator('#detail-container')
+  const [light, dark] = ['rgb(255, 255, 255)', 'rgb(20, 23, 28)']
+  const getPlots = () =>
+    page.evaluate(() =>
+      ['overview', 'detail'].map((id) =>
+        (document.getElementById(id) as HTMLCanvasElement).toDataURL(),
+      ),
+    )
+  /** Check that both sets of plots were redrawn. */
+  const expectNewPlots = async (previous: string[]) => {
+    await expect.poll(async () => (await getPlots())[0]).not.toBe(previous[0])
+    await expect.poll(async () => (await getPlots())[1]).not.toBe(previous[1])
+  }
+
+  await expect(container).toHaveCSS('background-color', light)
+  const lightPlots = await getPlots()
+  await page.getByRole('button', { name: 'View' }).click()
+  const toggle = page.getByRole('switch', { name: 'Dark mode' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(container).toHaveCSS('background-color', dark)
+  await expectNewPlots(lightPlots)
+  expect((await getState(page)).labels).toEqual([2, -1, -1, -1, -1])
+  await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Guide' }).click()
-  await expect(page.locator('#guide')).toBeVisible()
-  await check()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await getState(page)).labels[0]).toBe(-1)
+
+  // remember it
+  await page.reload()
+  const form = page.locator('#open')
+  await expect(form).toHaveCSS('background-color', 'rgb(26, 29, 35)')
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(form).toHaveCSS('background-color', light)
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+  await expect(form).toHaveCSS('background-color', light)
 })
+
+for (const theme of ['light', 'dark']) {
+  test(`has no detectable accessibility problems in ${theme} mode`, async ({ page }) => {
+    const check = async () => {
+      const { violations } = await new AxeBuilder({ page }).analyze()
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([])
+    }
+    await page.goto('./')
+    if (theme === 'dark') await page.getByRole('switch', { name: 'Dark mode' }).click()
+    await check()
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await check()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'Try a sample recording' }).click()
+    await expect(page.locator('#scoring')).toBeVisible()
+    await check()
+    await page.getByRole('button', { name: 'View' }).click()
+    await check()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('1')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('2')
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(page.locator('#confirm-close')).toBeVisible()
+    await check()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Guide' }).click()
+    await expect(page.locator('#guide')).toBeVisible()
+    await check()
+  })
+}

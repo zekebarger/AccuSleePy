@@ -10,13 +10,11 @@ import {
   drawFrame,
   formatTime,
   LEFT_MARGIN,
-  MARKER_COLOR,
-  MUTED_COLOR,
   type Rect,
   RIGHT_MARGIN,
   truncate,
 } from './canvas'
-import { getStateColor, UNDEFINED_COLOR } from './colors'
+import { getStateColor, palette } from './colors'
 import { drawTrace } from './trace'
 
 /** Space above the EEG, in pixels */
@@ -156,7 +154,7 @@ export class Detail {
     const epochX = x + (epoch - detail.left) * epochWidth
 
     // current epoch
-    context.fillStyle = 'rgb(214 32 78 / 2.8%)'
+    context.fillStyle = palette.currentEpoch
     context.fillRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
 
     this.#signals.forEach((_, i) => {
@@ -169,13 +167,13 @@ export class Detail {
     })
 
     if (this.#showBoundaries) {
-      context.fillStyle = MUTED_COLOR
+      context.fillStyle = palette.muted
       for (let i = 1; i < epochsShown; i++) {
         context.fillRect(x + i * epochWidth - 0.5, TOP_MARGIN, 1, traceHeight * 2)
       }
     }
 
-    context.strokeStyle = MARKER_COLOR
+    context.strokeStyle = palette.marker
     context.lineWidth = 1.5
     context.strokeRect(epochX, TOP_MARGIN, epochWidth, traceHeight * 2)
 
@@ -189,14 +187,14 @@ export class Detail {
       context.textAlign = 'center'
       if (current % epochsPerTick === 0) {
         // start time
-        context.fillStyle = MUTED_COLOR
+        context.fillStyle = palette.muted
         context.fillText(formatTime(current * this.#epochLength, nDecimals), left, axisY + 12)
       }
       // label
       const styles = this.#styles.get(labels[current])
       const { name, color, textColor } = styles ?? {
         name: 'Undefined',
-        color: UNDEFINED_COLOR,
+        color: palette.undefined,
         textColor: '#ffffff',
       }
       context.fillStyle = color

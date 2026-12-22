@@ -1,5 +1,5 @@
 import type { Rect } from './canvas'
-import { TRACE_COLOR } from './canvas'
+import { palette } from './colors'
 
 /** Don't bother decimating if there are fewer samples than this per column */
 const MIN_SAMPLES_PER_COLUMN = 4
@@ -74,7 +74,7 @@ export function drawTrace(
   if (columns) {
     const { min, max } = columns
     const width = rect.width / nColumns
-    context.fillStyle = TRACE_COLOR
+    context.fillStyle = palette.trace
     for (let i = 0; i < nColumns; i++) {
       // reach the previous column, so there are no gaps in steep lines
       const low = i > 0 ? Math.min(min[i], max[i - 1]) : min[i]
@@ -85,7 +85,7 @@ export function drawTrace(
     }
   } else {
     const xScale = rect.width / values.length
-    context.strokeStyle = TRACE_COLOR
+    context.strokeStyle = palette.trace
     context.lineWidth = LINE_WIDTH
     context.lineJoin = 'round'
     context.lineCap = 'round'

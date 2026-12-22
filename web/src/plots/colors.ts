@@ -30,7 +30,69 @@ const STATE_COLORS = [
   '#bcbd22',
   '#17becf',
 ]
-export const UNDEFINED_COLOR = '#3b3f46'
+
+type RGB = readonly [number, number, number]
+
+/** Colors in the plots that depend on the theme */
+interface Palette {
+  background: RGB
+  text: string
+  muted: string
+  frame: string
+  trace: string
+  /** the current epoch, and the range shown in the lower plots */
+  marker: string
+  currentEpoch: string
+  hover: string
+  /** epochs without a label. White text has to be readable on top of this. */
+  undefined: string
+  lowConfidence: RGB
+}
+
+const LIGHT: Palette = {
+  background: [255, 255, 255],
+  text: '#30343b',
+  muted: '#6b7280',
+  frame: '#c9cdd4',
+  trace: '#22262d',
+  marker: '#d6204e',
+  currentEpoch: 'rgb(214 32 78 / 2.8%)',
+  hover: 'rgb(107 114 128 / 60%)',
+  undefined: '#3b3f46',
+  lowConfidence: [255, 0, 0],
+}
+
+const DARK: Palette = {
+  // this matches --plot in style.css
+  background: [20, 23, 28],
+  text: '#d5d9e0',
+  muted: '#98a0ad',
+  frame: '#3a404b',
+  trace: '#dde1e7',
+  marker: '#ff5c85',
+  currentEpoch: 'rgb(255 92 133 / 8%)',
+  hover: 'rgb(200 205 215 / 60%)',
+  undefined: '#565c67',
+  lowConfidence: [230, 40, 50],
+}
+
+export let palette = LIGHT
+
+export function setPalette(isDark: boolean): void {
+  palette = isDark ? DARK : LIGHT
+}
+
+export function formatRGB([r, g, b]: RGB): string {
+  return `rgb(${r} ${g} ${b})`
+}
+
+/** Get the background color for a confidence score, between 0 and 1. */
+export function getConfidenceColor(score: number): string {
+  const { background, lowConfidence } = palette
+  const mix = (channel: 0 | 1 | 2) =>
+    Math.round(lowConfidence[channel] + (background[channel] - lowConfidence[channel]) * score)
+  return formatRGB([mix(0), mix(1), mix(2)])
+}
 
 /** Get the color used to represent a brain state. */
 export function getStateColor(digit: number): string {

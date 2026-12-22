@@ -1,7 +1,7 @@
 # AccuSleePy web app
 
 A browser-based interface for labeling recordings, hosted at
-https://zekebarger.github.io/AccuSleePy/. The page is entirely static, and
+https://accusleep.info. The page is entirely static, and
 recordings never leave the user's computer.
 
 Current versions of Chrome, Firefox, and Safari are supported. Only Chrome (and

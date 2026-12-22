@@ -9,13 +9,10 @@ import {
   drawFrame,
   formatTime,
   LEFT_MARGIN,
-  MARKER_COLOR,
-  MUTED_COLOR,
   type Rect,
   RIGHT_MARGIN,
-  TEXT_COLOR,
 } from './canvas'
-import { getStateColor, UNDEFINED_COLOR } from './colors'
+import { formatRGB, getConfidenceColor, getStateColor, palette } from './colors'
 import { SpectrogramImage } from './spectrogram'
 import { drawTrace } from './trace'
 
@@ -198,7 +195,7 @@ export class Overview {
       // keep the first and last labels within the plot
       const offset = frequency === 0 ? -5 : frequency === maxFrequency ? 6 : 0
       const text = frequency === maxFrequency ? `${frequency} Hz` : String(frequency)
-      drawAxisLabel(context, text, y + offset, MUTED_COLOR)
+      drawAxisLabel(context, text, y + offset, palette.muted)
     }
     this.#drawTimeAxis(context, spectrogram, range)
     this.#drawEmgPower(context, emg, range)
@@ -220,14 +217,13 @@ export class Overview {
     const toY = (score: number) => rect.y + (1 - score) * (rect.height - 1)
     for (let column = 0; column < nColumns; column++) {
       const score = lowest[column]
-      const channel = Math.round(255 * score)
       const x = rect.x + column * width
-      context.fillStyle = `rgb(255 ${channel} ${channel})`
+      context.fillStyle = getConfidenceColor(score)
       context.fillRect(x, rect.y, width, rect.height)
       // a line that reaches the previous column
       const y = toY(score)
       const previousY = column > 0 ? toY(lowest[column - 1]) : y
-      context.fillStyle = TEXT_COLOR
+      context.fillStyle = palette.text
       context.fillRect(x, y, width, 1)
       context.fillRect(x, Math.min(y, previousY), Math.min(width, 1), Math.abs(y - previousY) + 1)
     }
@@ -251,7 +247,7 @@ export class Overview {
       statesInColumn[Math.floor(((epoch - left) * nColumns) / nEpochs)] |= 1 << row
     }
 
-    context.fillStyle = '#ffffff'
+    context.fillStyle = formatRGB(palette.background)
     context.fillRect(rect.x, rect.y, rect.width, rect.height)
     const columnWidth = rect.width / nColumns
     const drawRow = (row: number, y: number, height: number, color: string) => {
@@ -266,7 +262,7 @@ export class Overview {
       }
     }
     const rowsPerName = Math.ceil((MIN_ROW_HEIGHT - 2) / rowHeight)
-    drawRow(undefinedRow, rect.y, rect.height, UNDEFINED_COLOR)
+    drawRow(undefinedRow, rect.y, rect.height, palette.undefined)
     this.#brainStates.forEach(({ name, digit }, row) => {
       // the first brain state is at the bottom
       const y = rect.y + rect.height - (row + 1) * rowHeight
@@ -287,8 +283,8 @@ export class Overview {
     const interval =
       TICK_INTERVALS.find((i) => i >= minInterval) ?? TICK_INTERVALS[TICK_INTERVALS.length - 1]
     const y = rect.y + rect.height
-    context.fillStyle = MUTED_COLOR
-    context.strokeStyle = MUTED_COLOR
+    context.fillStyle = palette.muted
+    context.strokeStyle = palette.muted
     context.textAlign = 'center'
     context.beginPath()
     for (
@@ -330,7 +326,7 @@ export class Overview {
     const toX = (epoch: number) => labels.x + (epoch - left) * pixelsPerEpoch
 
     if (this.#hoverX !== null) {
-      context.fillStyle = 'rgb(107 114 128 / 60%)'
+      context.fillStyle = palette.hover
       for (const { y, height } of [labels, spectrogram, emg]) {
         context.fillRect(this.#hoverX - 0.5, y, 1, height)
       }
@@ -341,7 +337,7 @@ export class Overview {
       // the keyboard can move the plots during a drag, so part of this might be hidden
       const start = toX(Math.max(range.left, left))
       const width = Math.max(toX(Math.min(range.right, right) + 1) - start, 0)
-      const color = label === UNDEFINED_LABEL ? UNDEFINED_COLOR : getStateColor(label)
+      const color = label === UNDEFINED_LABEL ? palette.undefined : getStateColor(label)
       context.fillStyle = color
       context.globalAlpha = 0.45
       context.fillRect(start, labels.y, width, labels.height)
@@ -356,7 +352,7 @@ export class Overview {
     // range shown in the lower plots, and the current epoch
     const { detail, epoch } = this.#state
     const y = labels.y + labels.height + MARKER_HEIGHT / 2
-    context.fillStyle = MARKER_COLOR
+    context.fillStyle = palette.marker
     context.fillRect(toX(detail.left), y - 1, toX(detail.right + 1) - toX(detail.left), 2)
     const x = toX(epoch + 0.5)
     context.beginPath()
