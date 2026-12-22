@@ -231,6 +231,38 @@ test('save to the same file repeatedly', async ({ page, browserName }) => {
   expect(await readSaved()).toBe(labels.buffer.toString().replace('\n1\n', '\n3\n'))
 })
 
+test('choose another file if saving fails', async ({ page }) => {
+  await page.addInitScript(() => {
+    let count = 0
+    window.showSaveFilePicker = async () => {
+      const name = `${++count}.csv`
+      const createWritable = async () => {
+        if (count === 1) throw new DOMException('The file is gone', 'NotFoundError')
+        return { write: async () => {}, close: async () => {} }
+      }
+      return { name, createWritable } as unknown as FileSystemFileHandle
+    }
+  })
+  await openFixture(page)
+  const status = page.locator('#save-status')
+  // press both keys before the next frame is drawn, which shouldn't hide the error
+  await page.evaluate(() => {
+    for (const init of [{ key: '2' }, { key: 's', ctrlKey: true }]) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true }))
+    }
+  })
+  await expect.poll(async () => (await getState(page)).labels[0]).toBe(2)
+  await page.waitForTimeout(200)
+  await expect(status).toHaveText("Couldn't save: The file is gone")
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(status).toHaveText('Saved to 2.csv')
+  // the second file works, so keep using it
+  await page.keyboard.press('3')
+  await expect(status).toHaveText('Unsaved changes')
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(status).toHaveText('Saved to 2.csv')
+})
+
 test('confirm a save that happens right after a change', async ({ page }) => {
   await disableFilePicker(page)
   await openRecording(page)
@@ -321,6 +353,96 @@ test('label a range of epochs', async ({ page }) => {
   await page.keyboard.press('Shift+Backspace')
   await drag(page, start, { x: page.viewportSize()!.width - 2, y: end.y })
   expect((await getState(page)).labels.every((label) => label === -1)).toBe(true)
+})
+
+test('move the plots while labeling a range', async ({ page }) => {
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  const start = await getOverviewPosition(page, 10.5 / 60)
+  await page.keyboard.press('Shift+Digit2')
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  for (let i = 0; i < 3; i++) await page.keyboard.press('+')
+  const { left, right } = (await getState(page)).overview
+  expect([left, right]).toEqual([0, 44])
+  const end = await getOverviewPosition(page, 20.5 / 45)
+  await page.mouse.move(end.x, end.y)
+  await page.mouse.up()
+  const { labels } = await getState(page)
+  expect(labels.map((label, i) => (label === 2 ? i : -1)).filter((i) => i >= 0)).toEqual(
+    Array.from({ length: 11 }, (_, i) => 10 + i),
+  )
+})
+
+test('only redraw the lower plots when they change', async ({ page }) => {
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await page.evaluate(() => {
+    const counts: Record<string, number> = { detail: 0, overlay: 0 }
+    const { clearRect } = CanvasRenderingContext2D.prototype
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      counts[this.canvas.id]++
+      clearRect.apply(this, args)
+    }
+    Object.assign(window, { counts })
+  })
+  const getCounts = () =>
+    page.evaluate(() => (window as unknown as { counts: Record<string, number> }).counts)
+  const start = await getOverviewPosition(page, 0.2)
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.move(start.x + 50, start.y)
+  await expect.poll(async () => (await getCounts()).overlay).toBeGreaterThan(0)
+  expect((await getCounts()).detail).toBe(0)
+
+  // each of these affects how they look
+  const larger = page.locator('[data-action=eeg-larger]')
+  for (const change of [
+    () => page.keyboard.press('ArrowRight'),
+    () => page.keyboard.press('2'),
+    () => larger.dispatchEvent('click'),
+    () => page.locator('#boundaries').dispatchEvent('change'),
+    () => page.locator('[data-action=more-epochs]').dispatchEvent('click'),
+  ]) {
+    const { detail } = await getCounts()
+    await change()
+    await expect.poll(async () => (await getCounts()).detail).toBeGreaterThan(detail)
+  }
+})
+
+test('use the space bar after closing a dialog', async ({ page }) => {
+  await disableFilePicker(page)
+  await openRecording(page, recording, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  const getEpoch = async () => (await getState(page)).epoch
+
+  await page.locator('#scoring').getByRole('button', { name: 'Guide' }).click()
+  await page.locator('#close-guide').click()
+  await page.keyboard.press('Space')
+  await expect.poll(getEpoch).toBe(10)
+  await expect(page.locator('#guide')).toBeHidden()
+
+  await page.keyboard.press('1')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Keep scoring' }).click()
+  await page.keyboard.press('Space')
+  await expect.poll(getEpoch).toBe(11)
+  await expect(page.locator('#confirm-close')).toBeHidden()
+})
+
+test('show whether boundaries are visible after going back', async ({ page }) => {
+  await openFixture(page)
+  await page.getByRole('button', { name: 'View' }).click()
+  await page.locator('#boundaries').check()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page.locator('#open')).toBeVisible()
+  // Don't use openFixture(), since loading the page again would hide the problem
+  await page.locator('#recording').setInputFiles(fixture)
+  await page.locator('#sampling-rate').fill('200')
+  await page.locator('#epoch-length').fill('1')
+  await page.locator('#open').getByRole('button', { name: 'Open' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
+  await expect(page.locator('#boundaries')).not.toBeChecked()
 })
 
 test('jump between labels', async ({ page }) => {
@@ -512,6 +634,27 @@ test('close the guide by clicking outside of it', async ({ page }) => {
   await expect(guide).toBeHidden()
 })
 
+test('keep the epoch length when other settings change', async ({ page }) => {
+  await page.goto('./')
+  const epochLength = page.locator('#epoch-length')
+  await epochLength.fill('4')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.locator('#default-epochs-shown').fill('7')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.locator('#settings')).toBeHidden()
+  await expect(epochLength).toHaveValue('4')
+})
+
+test('try to load Python again if it fails', async ({ page }) => {
+  let fail = true
+  await page.route('**/pyodide/*.whl', (route) => (fail ? route.abort() : route.continue()))
+  await openRecording(page, fixture, undefined, 200, 1)
+  await expect(page.locator('#error')).toContainText("Python couldn't be loaded")
+  fail = false
+  await page.locator('#open').getByRole('button', { name: 'Open' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
+})
+
 test('change, import, and export settings', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: 'Settings' }).click()
@@ -571,7 +714,7 @@ test('change, import, and export settings', async ({ page }) => {
 })
 
 test('restore labels after closing the page without saving', async ({ page }) => {
-  test.slow() // this loads the page three times
+  test.slow() // this loads the page several times
   await disableFilePicker(page)
   await openFixture(page)
   await page.keyboard.press('2')
@@ -595,11 +738,19 @@ test('restore labels after closing the page without saving', async ({ page }) =>
   await expect.poll(async () => (await getState(page)).labels).toEqual([2, -1, -1, -1, -1])
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
 
-  // there's nothing to restore, or to warn about, after saving
-  await save(page)
+  // there's nothing to warn about after exporting, but the download might have been canceled
+  const buffer = Buffer.from(await readDownload(await save(page)))
   await expect(page.locator('#save-status')).toHaveText(/Exported/)
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page.locator('#open')).toBeVisible()
+  await openFixture(page)
+  await expect(dialog).toBeVisible()
+
+  // opening the exported file shows that it exists, so the copy isn't needed any more
+  const exported = { name: 'exported.csv', mimeType: 'text/csv', buffer }
+  await openRecording(page, fixture, exported, 200, 1)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await expect(dialog).toBeHidden()
   await openFixture(page)
   await expect(dialog).toBeHidden()
 })

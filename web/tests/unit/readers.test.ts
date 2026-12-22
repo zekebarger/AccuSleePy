@@ -1,11 +1,15 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseNumber, readCsv } from '../../src/readers/csv'
 import { formatLabels, readLabels } from '../../src/readers/labels'
 import { readRecording } from '../../src/readers/recording'
 
 const encoder = new TextEncoder()
 const ignoreProgress = () => {}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function fixture(name: string): File {
   return new File([readFileSync(new URL(`../fixtures/${name}`, import.meta.url))], name)
@@ -78,6 +82,17 @@ describe('readCsv', () => {
     }
   })
 
+  it.each(['"time, s"', '"a ""b, c"" d"', '\uFEFF"time, s"'])(
+    'handles commas in a column name: %s',
+    async (name) => {
+      const contents = `${name},eeg,emg,other\n0,1,2,3\n"4,5",6,7,8\n`
+      expect(await read(contents, ['eeg', 'emg'])).toEqual([
+        [1, 6],
+        [2, 7],
+      ])
+    },
+  )
+
   it('explains which columns are missing', async () => {
     await expect(read(text, ['EEG'])).rejects.toThrow('no "EEG" column')
     await expect(read('', ['eeg'])).rejects.toThrow('empty')
@@ -93,6 +108,25 @@ describe('readRecording', () => {
     expect(eeg.length).toBe(1000)
     expect(eeg.read(0, 1000).every((value, i) => value === i / 8)).toBe(true)
     expect(emg.read(0, 1000).every((value, i) => value === -i / 8)).toBe(true)
+  })
+
+  it('reports errors while converting data', async () => {
+    let failed = false
+    class LimitedArray extends Float32Array {
+      constructor(length: number) {
+        // the first row group has 300 samples
+        if (length === 300 && !failed) {
+          failed = true
+          throw new RangeError('Array buffer allocation failed')
+        }
+        super(length)
+      }
+    }
+    vi.stubGlobal('Float32Array', LimitedArray)
+    await expect(readRecording(fixture('snappy.parquet'), ignoreProgress)).rejects.toThrow(
+      'allocation failed',
+    )
+    expect(failed).toBe(true)
   })
 
   it('reads integers, single precision, and other compression methods', async () => {

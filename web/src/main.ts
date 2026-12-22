@@ -1,5 +1,6 @@
 import './style.css'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
+import { getElement, openDialog } from './dom'
 import { RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
@@ -28,7 +29,6 @@ const SAMPLE = {
   epochLength: 2.5,
 }
 
-const getElement = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const start = getElement('start')
 const form = getElement<HTMLFormElement>('open')
 const recordingInput = getElement<HTMLInputElement>('recording')
@@ -165,7 +165,7 @@ function showScoringScreen(recording: PreparedRecording): void {
   start.hidden = true
   getElement('scoring').hidden = false
   const digits = openedConfig.brain_states.map(({ digit }) => digit)
-  const recovery = new RecoveryStore(file, epochLength, digits)
+  const recovery = new RecoveryStore(file, epochLength, recording.labels.length, digits)
   const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
   connectBackButton(screen)
   offerRecovery(screen, recovery)
@@ -180,8 +180,8 @@ function showScoringScreen(recording: PreparedRecording): void {
  */
 function connectBackButton(screen: ScoringScreen): void {
   const dialog = getElement<HTMLDialogElement>('confirm-close')
-  getElement('close-recording').addEventListener('click', () => {
-    if (screen.state.hasUnsavedChanges) dialog.showModal()
+  getElement('close-recording').addEventListener('click', (event) => {
+    if (screen.state.hasUnsavedChanges) openDialog(dialog, event)
     else screen.close()
   })
   getElement('keep-scoring').addEventListener('click', () => dialog.close())
@@ -190,8 +190,8 @@ function connectBackButton(screen: ScoringScreen): void {
 
 /** If the page closed before labels were saved last time, offer to restore them. */
 function offerRecovery(screen: ScoringScreen, recovery: RecoveryStore): void {
-  const { labels, nEpochs } = screen.state
-  const recovered = recovery.find(nEpochs)
+  const { labels } = screen.state
+  const recovered = recovery.find()
   if (!recovered) return
   if (recovered.labels.every((label, i) => label === labels[i])) {
     recovery.clear()
@@ -254,20 +254,22 @@ function connectWelcomeMessage(): void {
   }
 }
 
-function openGuide(): void {
-  guide.showModal()
+function openGuide(event: MouseEvent): void {
+  openDialog(guide, event)
   guide.scrollTop = 0
 }
 
-const useConfig = (newConfig: Config) => {
+epochLengthInput.value = String(config.default_epoch_length)
+const settings = new SettingsDialog(config, (newConfig) => {
+  // keep what the user entered for this recording, unless they changed the default
+  if (newConfig.default_epoch_length !== config.default_epoch_length) {
+    epochLengthInput.value = String(newConfig.default_epoch_length)
+  }
   config = newConfig
-  epochLengthInput.value = String(newConfig.default_epoch_length)
-}
-useConfig(config)
-const settings = new SettingsDialog(config, useConfig)
+})
 getElement('open-settings').addEventListener('click', () => settings.open())
 
-for (const button of document.querySelectorAll('[data-guide]')) {
+for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {
   button.addEventListener('click', openGuide)
 }
 getElement('close-guide').addEventListener('click', () => guide.close())

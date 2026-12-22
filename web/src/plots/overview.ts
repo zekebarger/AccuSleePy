@@ -26,8 +26,8 @@ const MIN_ROW_HEIGHT = 13
 /** Minimum space between frequencies on the spectrogram's axis, in pixels */
 const MIN_FREQUENCY_SPACING = 14
 const TIME_AXIS_HEIGHT = 22
-const MAX_FREQUENCY = 30
-const FREQUENCY_TICKS = [0, 10, 20, 30]
+/** Interval between frequencies on the spectrogram's axis, in Hz */
+const FREQUENCY_INTERVAL = 10
 /** Possible intervals between ticks on the time axis, in seconds */
 const TICK_INTERVALS = [
   1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
@@ -49,6 +49,8 @@ export class Overview {
   /** buttons displayed on top of the spectrogram */
   readonly #controls: HTMLElement
   readonly #spectrogram: SpectrogramImage
+  /** highest frequency in the spectrogram, in Hz */
+  readonly #maxFrequency: number
   readonly #brainStates: readonly BrainState[]
   readonly #confidence: Float64Array | null
   readonly #emgPower: Float32Array
@@ -77,6 +79,7 @@ export class Overview {
       recording.nFrequencies,
       recording.colorRange,
     )
+    this.#maxFrequency = recording.maxFrequency
     this.#colorRange = recording.colorRange
     this.#brainStates = brainStates
     this.#confidence = recording.confidence
@@ -186,14 +189,15 @@ export class Overview {
     const pixelWidth = spectrogram.width * this.#canvas.pixelRatio
     this.#spectrogram.draw(context, spectrogram, range, pixelWidth)
     drawFrame(context, spectrogram)
-    const tickSpacing = spectrogram.height / (FREQUENCY_TICKS.length - 1)
-    for (const frequency of FREQUENCY_TICKS) {
-      const isEnd = frequency === 0 || frequency === MAX_FREQUENCY
+    const maxFrequency = this.#maxFrequency
+    const tickSpacing = (spectrogram.height * FREQUENCY_INTERVAL) / maxFrequency
+    for (let frequency = 0; frequency <= maxFrequency; frequency += FREQUENCY_INTERVAL) {
+      const isEnd = frequency === 0 || frequency === maxFrequency
       if (!isEnd && tickSpacing < MIN_FREQUENCY_SPACING) continue
-      const y = spectrogram.y + spectrogram.height * (1 - frequency / MAX_FREQUENCY)
+      const y = spectrogram.y + spectrogram.height * (1 - frequency / maxFrequency)
       // keep the first and last labels within the plot
-      const offset = frequency === 0 ? -5 : frequency === MAX_FREQUENCY ? 6 : 0
-      const text = frequency === MAX_FREQUENCY ? `${frequency} Hz` : String(frequency)
+      const offset = frequency === 0 ? -5 : frequency === maxFrequency ? 6 : 0
+      const text = frequency === maxFrequency ? `${frequency} Hz` : String(frequency)
       drawAxisLabel(context, text, y + offset, MUTED_COLOR)
     }
     this.#drawTimeAxis(context, spectrogram, range)
@@ -334,8 +338,9 @@ export class Overview {
 
     if (this.#selection) {
       const { range, label } = this.#selection
-      const start = toX(range.left)
-      const width = toX(range.right + 1) - start
+      // the keyboard can move the plots during a drag, so part of this might be hidden
+      const start = toX(Math.max(range.left, left))
+      const width = Math.max(toX(Math.min(range.right, right) + 1) - start, 0)
       const color = label === UNDEFINED_LABEL ? UNDEFINED_COLOR : getStateColor(label)
       context.fillStyle = color
       context.globalAlpha = 0.45

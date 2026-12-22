@@ -1,7 +1,8 @@
 # AccuSleePy web app
 
-A browser-based interface for labeling recordings. It isn't hosted anywhere yet:
-see the [web app plan](../docs/web-app-plan.md). The page is entirely static, and
+A browser-based interface for labeling recordings, hosted at
+https://zekebarger.github.io/AccuSleePy/. See the [web app plan](../docs/web-app-plan.md)
+for what's next. The page is entirely static, and
 recordings never leave the user's computer.
 
 Current versions of Chrome, Firefox, and Safari are supported. Only Chrome (and
@@ -74,7 +75,7 @@ to the URL.
 - `src/config.ts` has the settings. They use the same format as the desktop app's
   `config.json`, and are kept in the browser's local storage.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
-  restored if the page closes. Recordings are never stored.
+  restored if the page closes or an export is canceled. Recordings are never stored.
 - The user guide is in `index.html`.
 - `src/plots/` draws everything on canvases. Moving between epochs and changing
   labels never involves Python.

@@ -38,6 +38,8 @@ export interface PreparedRecording {
   /** power in each epoch: [epoch 0 frequency 0, epoch 0 frequency 1, ...] */
   spectrogram: Float32Array<ArrayBuffer>
   nFrequencies: number
+  /** highest frequency in the spectrogram, in Hz */
+  maxFrequency: number
   colorRange: [number, number]
   emgPower: Float32Array<ArrayBuffer>
   /** milliseconds spent on each stage */

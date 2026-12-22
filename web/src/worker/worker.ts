@@ -17,16 +17,24 @@ function post(message: WorkerMessage, transfer: Transferable[] = []): void {
   self.postMessage(message, transfer)
 }
 
-let bridgePromise: Promise<Bridge>
+let pyodideURL: string
+/** null if Python hasn't started to load, or if it failed to */
+let bridgePromise: Promise<Bridge> | null = null
 
-/** Start loading Python. If this fails, the error is reported when we need it. */
-function load(pyodideURL: string): void {
+/** Get the Python functions, loading them if necessary. */
+function getBridge(): Promise<Bridge> {
+  if (bridgePromise) return bridgePromise
   const start = performance.now()
-  bridgePromise = loadBridge(pyodideURL)
-  bridgePromise.then(
+  const promise = loadBridge(pyodideURL)
+  bridgePromise = promise
+  promise.then(
     () => post({ type: 'ready', milliseconds: performance.now() - start }),
-    () => {},
+    () => {
+      // try again next time
+      bridgePromise = null
+    },
   )
+  return promise
 }
 
 async function open(request: OpenRequest): Promise<PreparedRecording> {
@@ -66,7 +74,15 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   let { eeg, emg } = await run('read', (onProgress) =>
     readRecording(request.recording, onProgress).catch(describe('Recording')),
   )
-  const bridge = await run('start', () => bridgePromise)
+  const bridge = await run('start', () =>
+    getBridge().catch((error) => {
+      throw new Error(
+        "Python couldn't be loaded. Check your internet connection and try again. " +
+          "If that doesn't help, reload the page.",
+        { cause: error },
+      )
+    }),
+  )
 
   const nSamples = eeg.length
   const [nResampled, samplingRate, length, nEpochs] = bridge.plan_recording(
@@ -118,14 +134,16 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   eeg.resize(length)
   emg.resize(length)
 
-  const [spectrogram, nFrequencies, colorMin, colorMax] = await run('spectrogram', (onProgress) =>
-    bridge.make_spectrogram(
-      (start, stop) => eeg.read(start, stop),
-      length,
-      samplingRate,
-      epochLength,
-      onProgress,
-    ),
+  const [spectrogram, nFrequencies, maxFrequency, colorMin, colorMax] = await run(
+    'spectrogram',
+    (onProgress) =>
+      bridge.make_spectrogram(
+        (start, stop) => eeg.read(start, stop),
+        length,
+        samplingRate,
+        epochLength,
+        onProgress,
+      ),
   )
   const emgPower = await run('emg', (onProgress) =>
     bridge.make_emg_power(
@@ -149,6 +167,7 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     warnings,
     spectrogram,
     nFrequencies,
+    maxFrequency,
     colorRange: [colorMin, colorMax],
     emgPower,
     timings,
@@ -157,7 +176,9 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
 
 self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
   if (data.type === 'load') {
-    load(data.pyodideURL)
+    pyodideURL = data.pyodideURL
+    // if this fails, the error is reported when we need it
+    getBridge().catch(() => {})
     return
   }
   try {

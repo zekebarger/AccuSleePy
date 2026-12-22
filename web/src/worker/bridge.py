@@ -130,7 +130,15 @@ def make_spectrogram(read, n_samples, sampling_rate, epoch_length, on_progress):
         on_progress(first_epoch / n_epochs)
 
     color_min, color_max = np.percentile(output, SPECTROGRAM_COLOR_PERCENTILES)
-    return to_js([to_js(output.ravel()), output.shape[1], color_min, color_max])
+    return to_js(
+        [
+            to_js(output.ravel()),
+            output.shape[1],
+            SPECTROGRAM_DISPLAY_FREQ,
+            color_min,
+            color_max,
+        ]
+    )
 
 
 def make_emg_power(read, n_samples, sampling_rate, epoch_length, config, on_progress):

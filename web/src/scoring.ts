@@ -1,4 +1,5 @@
 import { type Config, UNDEFINED_LABEL } from './config'
+import { getElement } from './dom'
 import { UpdateTimer } from './performance'
 import { Detail } from './plots/detail'
 import { Overview } from './plots/overview'
@@ -28,10 +29,6 @@ const UNSAVED = 'Unsaved changes'
 const EEG = 0
 const EMG = 1
 
-function getElement<T extends HTMLElement>(id: string): T {
-  return document.getElementById(id) as T
-}
-
 function getWheelSteps(event: WheelEvent): number {
   return (event.deltaY * WHEEL_UNITS[event.deltaMode]) / WHEEL_STEP
 }
@@ -52,6 +49,8 @@ export class ScoringScreen {
   readonly #overlay = getElement<HTMLCanvasElement>('overlay')
   readonly #detailCanvas = getElement<HTMLCanvasElement>('detail')
   #saving = false
+  /** whether labels were exported, which the user might have canceled */
+  #exported = false
   #closing = false
   #storedVersion = 0
   /** the label that will be given to a range of epochs, if one is being chosen */
@@ -180,6 +179,8 @@ export class ScoringScreen {
       state.autoscroll = autoscroll.checked
     })
     const boundaries = getElement<HTMLInputElement>('boundaries')
+    // Firefox remembers whether this was checked before the page was reloaded
+    boundaries.checked = this.#detail.showBoundaries
     boundaries.addEventListener('change', (event) => {
       this.#detail.showBoundaries = boundaries.checked
       this.#requestUpdate(event)
@@ -225,20 +226,21 @@ export class ScoringScreen {
   #connectOverview(): void {
     const overlay = this.#overlay
     /** where the user started to drag, when labeling a range of epochs */
-    let dragStart: number | null = null
+    let dragStart: { x: number; epoch: number } | null = null
 
     const getRange = (x: number): EpochRange | null => {
-      if (dragStart === null || Math.abs(x - dragStart) < MIN_DRAG) return null
-      return {
-        left: this.#overview.getClosestEpoch(Math.min(x, dragStart)),
-        right: this.#overview.getClosestEpoch(Math.max(x, dragStart)),
-      }
+      if (dragStart === null || Math.abs(x - dragStart.x) < MIN_DRAG) return null
+      // the keyboard can move the plots during a drag, so x might be a different epoch now
+      const { epoch } = dragStart
+      const current = this.#overview.getClosestEpoch(x)
+      return { left: Math.min(epoch, current), right: Math.max(epoch, current) }
     }
 
     overlay.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return
       if (this.#rangeLabel !== null) {
-        dragStart = event.offsetX
+        const x = event.offsetX
+        dragStart = { x, epoch: this.#overview.getClosestEpoch(x) }
         overlay.setPointerCapture(event.pointerId)
         return
       }
@@ -276,7 +278,7 @@ export class ScoringScreen {
       'wheel',
       (event) => {
         event.preventDefault()
-        // zooming would move the epochs that are being selected
+        // it's easy to scroll by accident while dragging
         if (dragStart !== null) return
         this.state.zoom(ZOOM_FACTOR ** getWheelSteps(event))
         this.#requestUpdate(event)
@@ -456,11 +458,26 @@ export class ScoringScreen {
     getElement('redo').setAttribute('aria-disabled', String(!state.canRedo))
     getElement('epochs-shown').textContent = String(state.epochsShown)
 
-    if (state.labelVersion !== this.#storedVersion) {
-      this.#storedVersion = state.labelVersion
-      this.#recovery.schedule(() => (state.hasUnsavedChanges ? state.labels : null))
-      if (!this.#saving) this.#updateUnsavedStatus()
-    }
+    this.#handleLabelChanges()
+  }
+
+  /** If any labels changed, store a copy and show whether they're saved. */
+  #handleLabelChanges(): void {
+    if (this.state.labelVersion === this.#storedVersion) return
+    this.#storedVersion = this.state.labelVersion
+    this.#updateRecovery()
+    if (!this.#saving) this.#updateUnsavedStatus()
+  }
+
+  /**
+   * Store a copy of the labels soon, or delete it if they were saved.
+   *
+   * After labels are exported, we keep the copy, because the user might have canceled the
+   * download. It's deleted when they open the recording with the exported file.
+   */
+  #updateRecovery(): void {
+    const { state } = this
+    this.#recovery.schedule(() => (state.hasUnsavedChanges || this.#exported ? state.labels : null))
   }
 
   /** Describe the current epoch to screen readers, after the user stops moving. */
@@ -483,16 +500,19 @@ export class ScoringScreen {
 
   async #save(): Promise<void> {
     if (this.#saving) return
+    // otherwise, the next update could hide a message about saving
+    this.#handleLabelChanges()
     this.#saving = true
     const labels = this.state.labels.slice()
     try {
       const message = await this.#saver.save(labels, this.#confidence)
       if (message !== null) {
         this.state.markSaved(labels)
-        this.#recovery.schedule(() => (this.state.hasUnsavedChanges ? this.state.labels : null))
+        this.#exported = !canOverwriteFiles()
+        this.#updateRecovery()
         this.#recovery.flush()
         this.#setStatus(message)
-        if (!canOverwriteFiles()) getElement('export-notice').hidden = false
+        if (this.#exported) getElement('export-notice').hidden = false
       }
     } catch (error) {
       console.error(error)

@@ -43,7 +43,13 @@ export interface Bridge {
     samplingRate: number,
     epochLength: number,
     onProgress: ProgressHandler,
-  ): [spectrogram: Floats, nFrequencies: number, colorMin: number, colorMax: number]
+  ): [
+    spectrogram: Floats,
+    nFrequencies: number,
+    maxFrequency: number,
+    colorMin: number,
+    colorMax: number,
+  ]
   make_emg_power(
     read: Reader,
     nSamples: number,

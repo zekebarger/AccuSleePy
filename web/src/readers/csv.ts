@@ -51,12 +51,32 @@ export function parseNumber(bytes: Uint8Array, start: number, end: number): numb
   return text === '' ? NaN : Number(text)
 }
 
+/** Find the comma that ends a field, or the end of the line. Commas can be inside quotes. */
+function findFieldEnd(bytes: Uint8Array, start: number, lineEnd: number): number {
+  let end = start
+  if (bytes[start] === QUOTE) {
+    // a quote inside a quoted field is written as two quotes, which has no effect here
+    let quoted = false
+    for (; end < lineEnd && (quoted || bytes[end] !== COMMA); end++) {
+      if (bytes[end] === QUOTE) quoted = !quoted
+    }
+    return end
+  }
+  while (end < lineEnd && bytes[end] !== COMMA) end++
+  return end
+}
+
 function parseHeader(line: Uint8Array): string[] {
-  return decoder
-    .decode(line)
-    .replace(/^\uFEFF/, '')
-    .split(',')
-    .map((name) => name.trim().replace(/^"(.*)"$/, '$1'))
+  const names: string[] = []
+  // skip the byte order mark, if there is one
+  let position = line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf ? 3 : 0
+  while (position <= line.length) {
+    const end = findFieldEnd(line, position, line.length)
+    const name = decoder.decode(line.subarray(position, end)).trim()
+    names.push(name.replace(/^"(.*)"$/, '$1'))
+    position = end + 1
+  }
+  return names
 }
 
 /** Find a column, or explain what's wrong with the file. */
@@ -119,13 +139,7 @@ export async function readCsv(
       // like pandas, skip blank lines
       if (lineEnd > position) {
         for (let column = 0; column < nColumns && position <= lineEnd; column++) {
-          let end = position
-          if (bytes[end] === QUOTE) {
-            // skip to the closing quote, in case there are commas inside
-            end++
-            while (end < lineEnd && bytes[end] !== QUOTE) end++
-          }
-          while (end < lineEnd && bytes[end] !== COMMA) end++
+          const end = findFieldEnd(bytes, position, lineEnd)
           const output = outputIndex[column]
           if (output !== -1) values[output][line] = parseNumber(bytes, position, end)
           position = end + 1

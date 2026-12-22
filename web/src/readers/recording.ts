@@ -45,7 +45,7 @@ async function readParquetRecording(file: File, onProgress: ProgressHandler): Pr
   for (const rowGroup of metadata.row_groups) {
     const rowEnd = rowStart + Number(rowGroup.num_rows)
     if (rowEnd === rowStart) continue
-    const chunks: { start: number; values: Float32Array }[][] = COLUMNS.map(() => [])
+    const chunks: { start: number; values: DecodedArray }[][] = COLUMNS.map(() => [])
     await parquetRead({
       file: buffer,
       metadata,
@@ -53,13 +53,17 @@ async function readParquetRecording(file: File, onProgress: ProgressHandler): Pr
       columns: COLUMNS,
       rowStart,
       rowEnd,
+      // errors here would be ignored, so wait until later to process the data
       onChunk: ({ columnName, columnData, rowStart: start }) => {
-        chunks[COLUMNS.indexOf(columnName)].push({ start, values: toFloat32(columnData) })
+        chunks[COLUMNS.indexOf(columnName)].push({ start, values: columnData })
       },
     })
     chunks.forEach((columnChunks, i) => {
       columnChunks.sort((a, b) => a.start - b.start)
-      for (const { values } of columnChunks) signals[i].append(values)
+      for (const { values } of columnChunks) signals[i].append(toFloat32(values))
+      if (signals[i].length !== rowEnd) {
+        throw new Error(`Part of the "${COLUMNS[i]}" column couldn't be read`)
+      }
     })
     rowStart = rowEnd
     onProgress(rowEnd / nRows)

@@ -1,6 +1,6 @@
 import type { BrainState } from '../config'
 import { ChunkedSignal, type DisplayScale } from '../signal'
-import type { ScoringState } from '../state'
+import type { EpochRange, ScoringState } from '../state'
 import type { PreparedRecording } from '../worker/protocol'
 import {
   Canvas,
@@ -57,8 +57,9 @@ export class Detail {
   readonly #epochLength: number
   readonly #styles: Map<number, { name: string; color: string; textColor: string }>
 
-  /** whether to draw lines between epochs */
-  showBoundaries = false
+  #showBoundaries = false
+  /** what's on the canvas, or null if it needs to be redrawn for another reason */
+  #drawn: { range: EpochRange; epoch: number; labelVersion: number } | null = null
 
   constructor(
     state: ScoringState,
@@ -89,8 +90,19 @@ export class Detail {
     )
   }
 
+  /** whether to draw lines between epochs */
+  get showBoundaries(): boolean {
+    return this.#showBoundaries
+  }
+
+  set showBoundaries(value: boolean) {
+    this.#showBoundaries = value
+    this.#drawn = null
+  }
+
   resize(): void {
     this.#canvas.resize()
+    this.#drawn = null
     this.#controls.forEach((element, i) => {
       element.style.top = `${TOP_MARGIN + i * this.#traceHeight + CONTROLS_MARGIN}px`
     })
@@ -109,21 +121,34 @@ export class Detail {
 
   zoomSignal(index: number, factor: number): void {
     this.#signals[index].view.zoom *= factor
+    this.#drawn = null
   }
 
   /** Move a signal up by some number of pixels. */
   panSignal(index: number, pixels: number): void {
     this.#signals[index].view.offset += pixels / (this.#traceHeight / 2)
+    this.#drawn = null
   }
 
   resetSignal(index: number): void {
     this.#signals[index].view = { zoom: 1, offset: 0 }
+    this.#drawn = null
   }
 
   draw(): void {
+    const { detail, epoch, labels, labelVersion, epochsShown } = this.#state
+    // objects describing ranges are replaced instead of being modified
+    if (
+      this.#drawn?.range === detail &&
+      this.#drawn.epoch === epoch &&
+      this.#drawn.labelVersion === labelVersion
+    ) {
+      return
+    }
+    this.#drawn = { range: detail, epoch, labelVersion }
+
     const context = this.#canvas.clear()
     const { width: canvasWidth } = this.#canvas
-    const { detail, epoch, labels, epochsShown } = this.#state
     const x = LEFT_MARGIN
     const width = Math.max(canvasWidth - LEFT_MARGIN - RIGHT_MARGIN, 1)
     const traceHeight = this.#traceHeight
@@ -143,7 +168,7 @@ export class Detail {
       })
     })
 
-    if (this.showBoundaries) {
+    if (this.#showBoundaries) {
       context.fillStyle = MUTED_COLOR
       for (let i = 1; i < epochsShown; i++) {
         context.fillRect(x + i * epochWidth - 0.5, TOP_MARGIN, 1, traceHeight * 2)

@@ -21,7 +21,8 @@ export function canOverwriteFiles(): boolean {
  * Saves labels to a file.
  *
  * If the browser allows it, the user chooses a file the first time, and it's
- * updated after that. Otherwise, a new copy is downloaded every time.
+ * updated after that. Otherwise, a new copy is downloaded every time, and there's
+ * no way to know whether the user canceled the download.
  */
 export class LabelSaver {
   readonly #suggestedName: string
@@ -49,10 +50,26 @@ export class LabelSaver {
         throw error
       }
     }
-    const stream = await this.#handle.createWritable()
+    try {
+      await overwrite(this.#handle, contents)
+    } catch (error) {
+      // the file might be gone, so let the user choose another one next time
+      this.#handle = null
+      throw error
+    }
+    return `Saved to ${this.#handle.name}`
+  }
+}
+
+async function overwrite(handle: FileSystemFileHandle, contents: string): Promise<void> {
+  const stream = await handle.createWritable()
+  try {
     await stream.write(contents)
     await stream.close()
-    return `Saved to ${this.#handle.name}`
+  } catch (error) {
+    // discard the temporary file. This fails if the stream already closed itself.
+    await stream.abort().catch(() => {})
+    throw error
   }
 }
 

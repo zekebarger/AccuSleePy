@@ -51,25 +51,33 @@ function removeOldEntries(storage: Storage): void {
 /** Stores unsaved labels for one recording. Recordings themselves aren't stored. */
 export class RecoveryStore {
   readonly #key: string
+  readonly #nEpochs: number
   #timer: ReturnType<typeof setTimeout> | null = null
   #getLabels: (() => Int8Array | null) | null = null
 
-  /** @param digits the brain states in use. Labels are only valid with the same ones. */
+  /**
+   * @param nEpochs number of epochs in the recording. This changes if the user enters
+   *   the wrong sampling rate, which shouldn't affect labels stored with the right one.
+   * @param digits the brain states in use. Labels are only valid with the same ones.
+   */
   constructor(
     file: Pick<File, 'name' | 'size' | 'lastModified'>,
     epochLength: number,
+    nEpochs: number,
     digits: number[],
   ) {
+    this.#nEpochs = nEpochs
     const { name, size, lastModified } = file
     const sortedDigits = [...digits].sort().join('')
-    this.#key = PREFIX + JSON.stringify([name, size, lastModified, epochLength, sortedDigits])
+    this.#key =
+      PREFIX + JSON.stringify([name, size, lastModified, epochLength, nEpochs, sortedDigits])
   }
 
   /** Find labels that weren't saved last time. */
-  find(nEpochs: number): RecoveredLabels | null {
+  find(): RecoveredLabels | null {
     try {
       const entry = parseEntry(localStorage.getItem(this.#key))
-      if (entry?.labels.length !== nEpochs) return null
+      if (entry?.labels.length !== this.#nEpochs) return null
       return { labels: decodeLabels(entry.labels), time: entry.time }
     } catch (error) {
       console.warn("Couldn't look for unsaved labels:", error)
@@ -81,7 +89,7 @@ export class RecoveryStore {
    * Store labels soon.
    *
    * @param getLabels called when it's time to store the labels. If it returns
-   *   null, there are no unsaved changes, so the stored copy is deleted.
+   *   null, the labels were definitely saved, so the stored copy is deleted.
    */
   schedule(getLabels: () => Int8Array | null): void {
     this.#getLabels = getLabels
