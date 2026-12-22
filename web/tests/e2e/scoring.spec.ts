@@ -377,7 +377,12 @@ test('move the plots while labeling a range', async ({ page }) => {
 test('only redraw the lower plots when they change', async ({ page }) => {
   await openRecording(page)
   await expect(page.locator('#scoring')).toBeVisible()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    // The performance statistics appear after a delay. This can make the footer taller,
+    // which resizes the plots, so they'd have to be redrawn.
+    document.getElementById('performance')!.style.display = 'none'
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+
     const counts: Record<string, number> = { detail: 0, overlay: 0 }
     const { clearRect } = CanvasRenderingContext2D.prototype
     CanvasRenderingContext2D.prototype.clearRect = function (...args) {
