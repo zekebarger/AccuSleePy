@@ -105,7 +105,8 @@ test('label a recording and download the labels', async ({ page }) => {
   await page.addInitScript(() => delete window.showSaveFilePicker)
 
   await openRecording(page)
-  await expect(page.locator('#position')).toHaveText('Epoch 1 of 60 · 00:00:00.0')
+  await expect(page.locator('#scoring')).toBeVisible()
+  expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
   await page.keyboard.press('2')
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('3')
@@ -113,7 +114,7 @@ test('label a recording and download the labels', async ({ page }) => {
   await page.keyboard.press('1')
   await page.keyboard.press('Backspace')
   await page.keyboard.press('9') // not a brain state
-  await expect(page.locator('#position')).toHaveText('Epoch 3 of 60 · 00:00:05.0')
+  await expect.poll(async () => (await getState(page)).epoch).toBe(2)
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
 
   const downloadPromise = page.waitForEvent('download')
@@ -147,13 +148,15 @@ test('navigate with the mouse', async ({ page }) => {
 test('open a parquet file', async ({ page }) => {
   const file = fileURLToPath(new URL('../fixtures/snappy.parquet', import.meta.url))
   await openRecording(page, file, undefined, 200, 1)
-  await expect(page.locator('#position')).toHaveText('Epoch 1 of 5 · 00:00:00')
+  await expect(page.locator('#scoring')).toBeVisible()
+  expect((await getState(page)).labels).toHaveLength(5)
 })
 
 test('resample when epochs have a fractional number of samples', async ({ page }) => {
   // 250.3 Hz * 2.5 sec = 625.75 samples
   await openRecording(page, recording, undefined, 250.3)
-  await expect(page.locator('#position')).toHaveText(/Epoch 1 of 60/)
+  await expect(page.locator('#scoring')).toBeVisible()
+  expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
 })
 
 test('correct labels that are off by one epoch', async ({ page }) => {
@@ -439,8 +442,16 @@ test('change, import, and export settings', async ({ page }) => {
   await expect(page.locator('#announcement')).toHaveText('Epoch 1, Artifact')
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(0)
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
-  page.once('dialog', (dialog) => void dialog.accept())
+
+  // this shouldn't also show the browser's warning, which Playwright would cancel
   await page.getByRole('button', { name: 'Close' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Close without saving?' })
+  await dialog.getByRole('button', { name: 'Keep scoring' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#scoring')).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  await dialog.getByRole('button', { name: 'Close without saving' }).click()
+  await expect(page.locator('#open')).toBeVisible()
 
   await page.getByRole('button', { name: 'Settings' }).click()
   const downloadPromise = page.waitForEvent('download')
@@ -477,11 +488,11 @@ test('restore labels after closing the page without saving', async ({ page }) =>
 
   // the browser should warn the user, and labels should be stored right away
   const warningPromise = page.waitForEvent('dialog')
-  const clickPromise = page.getByRole('button', { name: 'Close' }).click()
+  const reloadPromise = page.reload()
   const warning = await warningPromise
   expect(warning.type()).toBe('beforeunload')
   await warning.accept()
-  await clickPromise
+  await reloadPromise
 
   await openFixture(page)
   const dialog = page.locator('#recover')
@@ -505,9 +516,11 @@ test('restore labels after closing the page without saving', async ({ page }) =>
 test('try the sample recording', async ({ page }) => {
   await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
-  await expect(page.locator('#position')).toHaveText('Epoch 1 of 1,440 · 00:00:00.0')
+  await expect(page.locator('#scoring')).toBeVisible()
   await expect(page.locator('#warnings')).toBeHidden()
-  expect((await getState(page)).labels).not.toContain(-1)
+  const { labels } = await getState(page)
+  expect(labels).toHaveLength(1440)
+  expect(labels).not.toContain(-1)
 })
 
 test('has no detectable accessibility problems', async ({ page }) => {
@@ -524,6 +537,13 @@ test('has no detectable accessibility problems', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   await check()
   await page.getByRole('button', { name: 'View' }).click()
+  await check()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('1')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('2')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('#confirm-close')).toBeVisible()
   await check()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Guide' }).click()

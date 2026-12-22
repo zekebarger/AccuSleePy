@@ -164,8 +164,25 @@ function showScoringScreen(recording: PreparedRecording): void {
   const digits = openedConfig.brain_states.map(({ digit }) => digit)
   const recovery = new RecoveryStore(file, epochLength, digits)
   const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
+  connectCloseButton(screen)
   offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
+}
+
+/**
+ * Close the recording, but ask first if there are unsaved changes.
+ *
+ * Browsers also show a warning when the page closes, but it asks about reloading or
+ * leaving the site, which is confusing after pressing this button.
+ */
+function connectCloseButton(screen: ScoringScreen): void {
+  const dialog = getElement<HTMLDialogElement>('confirm-close')
+  getElement('close-recording').addEventListener('click', () => {
+    if (screen.state.hasUnsavedChanges) dialog.showModal()
+    else screen.close()
+  })
+  getElement('keep-scoring').addEventListener('click', () => dialog.close())
+  getElement('close-anyway').addEventListener('click', () => screen.close())
 }
 
 /** If the page closed before labels were saved last time, offer to restore them. */
@@ -220,9 +237,6 @@ for (const button of document.querySelectorAll('[data-dismiss]')) {
     button.closest<HTMLElement>('.notice')!.hidden = true
   })
 }
-// Reloading the page is the most reliable way to free the memory used by a
-// recording. The browser warns the user first if there are unsaved changes.
-getElement('close-recording').addEventListener('click', () => location.reload())
 getElement('copies-only').hidden = canOverwriteFiles()
 
 if (/mac/i.test(navigator.platform)) {

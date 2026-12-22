@@ -60,7 +60,6 @@
     <main id="scoring" hidden>
       <header>
         <h1 id="recording-name"></h1>
-        <span id="position"></span>
         <span id="save-status" role="status"></span>
         <span class="buttons">
           <button type="button" id="undo" data-action="undo">Undo</button>
@@ -143,27 +142,6 @@
           <button type="button" data-action="emg-reset" aria-label="Reset EMG">Reset</button>
         </div>
         <label><input id="boundaries" type="checkbox" /> Show boundaries between epochs</label>
-        <h2>Go to</h2>
-        <div class="control">
-          <span>Different brain state</span>
-          <button type="button" data-action="previous-different" aria-label="Previous change">
-            ←
-          </button>
-          <button type="button" data-action="next-different" aria-label="Next change">→</button>
-        </div>
-        <div class="control">
-          <span>Undefined epoch</span>
-          <button
-            type="button"
-            data-action="previous-undefined"
-            aria-label="Previous undefined epoch"
-          >
-            ←
-          </button>
-          <button type="button" data-action="next-undefined" aria-label="Next undefined epoch">
-            →
-          </button>
-        </div>
         <h2>Labeling</h2>
         <label>
           <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
@@ -180,6 +158,18 @@
       <div class="buttons">
         <button type="button" id="recover-restore" class="primary">Restore</button>
         <button type="button" id="recover-discard">Delete them</button>
+      </div>
+    </dialog>
+
+    <dialog id="confirm-close" aria-labelledby="confirm-close-title">
+      <h2 id="confirm-close-title">Close without saving?</h2>
+      <p>
+        Some of your labels haven’t been saved. If you change your mind later, open the same
+        recording in this browser, and you can restore them.
+      </p>
+      <div class="buttons">
+        <button type="button" id="keep-scoring" class="primary">Keep scoring</button>
+        <button type="button" id="close-anyway">Close without saving</button>
       </div>
     </dialog>
 

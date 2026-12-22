@@ -261,10 +261,6 @@ kbd {
   white-space: nowrap;
 }
 
-#position {
-  font-variant-numeric: tabular-nums;
-}
-
 #save-status {
   flex: 1;
   text-align: right;

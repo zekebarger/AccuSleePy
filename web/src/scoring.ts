@@ -1,6 +1,5 @@
 import { type Config, UNDEFINED_LABEL } from './config'
 import { UpdateTimer } from './performance'
-import { countDecimals, formatTime } from './plots/canvas'
 import { Detail } from './plots/detail'
 import { Overview } from './plots/overview'
 import type { RecoveryStore } from './recovery'
@@ -47,15 +46,14 @@ export class ScoringScreen {
   readonly #saver: LabelSaver
   readonly #recovery: RecoveryStore
   readonly #confidence: Float64Array | null
-  readonly #epochLength: number
   readonly #names: Map<number, string>
-  readonly #position = getElement('position')
   readonly #status = getElement('save-status')
   readonly #message = getElement('message')
   readonly #announcement = getElement('announcement')
   readonly #overlay = getElement<HTMLCanvasElement>('overlay')
   readonly #detailCanvas = getElement<HTMLCanvasElement>('detail')
   #saving = false
+  #closing = false
   #storedVersion = 0
   /** the label that will be given to a range of epochs, if one is being chosen */
   #rangeLabel: number | null = null
@@ -74,7 +72,6 @@ export class ScoringScreen {
     this.state = new ScoringState(recording.labels, config.epochs_to_show)
     this.state.autoscroll = config.autoscroll_state
     this.#confidence = recording.confidence
-    this.#epochLength = recording.epochLength
     this.#names = new Map(brainStates.map(({ name, digit }) => [digit, name]))
     this.#names.set(UNDEFINED_LABEL, 'Undefined')
     this.#saver = new LabelSaver(labelFilename)
@@ -88,7 +85,7 @@ export class ScoringScreen {
     this.#connectDetail()
     window.addEventListener('keydown', (event) => this.#onKeyDown(event))
     window.addEventListener('beforeunload', (event) => {
-      if (this.state.hasUnsavedChanges) event.preventDefault()
+      if (this.state.hasUnsavedChanges && !this.#closing) event.preventDefault()
     })
     window.addEventListener('pagehide', () => recovery.flush())
     document.addEventListener('visibilitychange', () => {
@@ -101,6 +98,16 @@ export class ScoringScreen {
     observer.observe(this.#detailCanvas)
     // the resolution can change without affecting the layout
     window.addEventListener('resize', () => this.#resize())
+  }
+
+  /**
+   * Go back to the start, even if there are unsaved changes.
+   *
+   * Reloading the page is the most reliable way to free the memory used by a recording.
+   */
+  close(): void {
+    this.#closing = true
+    location.reload()
   }
 
   /** Continue from labels that weren't saved last time. */
@@ -118,10 +125,6 @@ export class ScoringScreen {
       'zoom-in': () => this.#run({ type: 'zoom-in' }),
       'zoom-out': () => this.#run({ type: 'zoom-out' }),
       'zoom-reset': () => state.resetZoom(),
-      'previous-different': () => this.#run({ type: 'jump-different', direction: -1 }),
-      'next-different': () => this.#run({ type: 'jump-different', direction: 1 }),
-      'previous-undefined': () => this.#run({ type: 'jump-undefined', direction: -1 }),
-      'next-undefined': () => this.#run({ type: 'jump-undefined', direction: 1 }),
       brighter: () => this.#overview.adjustBrightness(1 / BRIGHTNESS_FACTOR),
       dimmer: () => this.#overview.adjustBrightness(BRIGHTNESS_FACTOR),
       'brightness-reset': () => this.#overview.resetBrightness(),
@@ -393,11 +396,7 @@ export class ScoringScreen {
     this.#detail.draw()
 
     const { state } = this
-    const { epoch, nEpochs } = state
-    const time = formatTime(epoch * this.#epochLength, countDecimals(this.#epochLength))
-    const position = `Epoch ${(epoch + 1).toLocaleString('en')} of ${nEpochs.toLocaleString('en')} · ${time}`
-    this.#position.textContent = position
-    this.#announce(`Epoch ${epoch + 1}, ${this.#names.get(state.labels[epoch])}`)
+    this.#announce(`Epoch ${state.epoch + 1}, ${this.#names.get(state.labels[state.epoch])}`)
 
     // these can still be focused, so the keyboard doesn't lose its place
     getElement('undo').setAttribute('aria-disabled', String(!state.canUndo))
