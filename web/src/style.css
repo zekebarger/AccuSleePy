@@ -1,0 +1,551 @@
+:root {
+  color-scheme: light;
+  font:
+    14px / 1.45 system-ui,
+    sans-serif;
+  color: #22262d;
+  background: #f4f5f7;
+  --muted: #5d6470;
+  --border: #d4d8de;
+  --accent: #2156c4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button,
+.button {
+  padding: 6px 12px;
+  border: 1px solid #aab1bd;
+  border-radius: 6px;
+  color: inherit;
+  background: #fff;
+  cursor: pointer;
+}
+
+button:hover,
+.button:hover {
+  background: #eceef2;
+}
+
+button[aria-disabled="true"] {
+  color: #6b7280;
+  background: transparent;
+  cursor: default;
+}
+
+button.primary {
+  border-color: var(--accent);
+  color: #fff;
+  background: var(--accent);
+}
+
+button.primary:hover {
+  background: #1a479f;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+button.link,
+a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.button:focus-within,
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  font: inherit;
+  text-align: center;
+  background: #fff;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  color: #6b4500;
+  background: #fff3d6;
+}
+
+.error {
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: #8c1233;
+  background: #fdecef;
+}
+
+#start {
+  width: min(520px, calc(100vw - 32px));
+  margin: 8vh auto 32px;
+}
+
+#start nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 16px 32px;
+}
+
+#start nav > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#start svg.icon {
+  width: 16px;
+  height: 16px;
+}
+
+#welcome {
+  position: relative;
+  margin-bottom: 16px;
+  padding: 16px 48px 16px 20px;
+  border: 1px solid #b9cdf3;
+  border-radius: 12px;
+  background: #eaf1fe;
+}
+
+#welcome h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+#welcome p {
+  margin: 6px 0 0;
+}
+
+#dismiss-welcome {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  font-size: 20px;
+  line-height: 1;
+  background: none;
+}
+
+#dismiss-welcome:hover {
+  background: #d3e1fb;
+}
+
+#open {
+  padding: 28px 32px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+#open h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+#open > h1 + p {
+  margin: 4px 0 20px;
+  color: var(--muted);
+}
+
+#open fieldset {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#open label {
+  display: grid;
+  gap: 5px;
+}
+
+#open label > span {
+  font-weight: 600;
+}
+
+#open small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+#open .file input {
+  padding: 10px;
+  border: 1px dashed #aab1bd;
+  border-radius: 6px;
+  background: #fafbfc;
+}
+
+#open .row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+#open input[type="number"] {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #aab1bd;
+  border-radius: 6px;
+}
+
+#progress {
+  margin-top: 18px;
+}
+
+#progress progress {
+  width: 100%;
+}
+
+#open #error,
+#open #copies-only {
+  margin: 18px 0 0;
+}
+
+#open #error {
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: #8c1233;
+  background: #fdecef;
+}
+
+#open #copies-only {
+  display: block;
+}
+
+#scoring {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100vh;
+  min-height: 540px;
+  padding: 10px 14px;
+}
+
+#scoring header,
+#scoring footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+}
+
+#scoring footer {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#recording-name {
+  flex: 0 1 auto;
+  max-width: 28ch;
+  margin: 0;
+  overflow: hidden;
+  font-size: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#save-status {
+  flex: 1;
+  text-align: right;
+  color: var(--muted);
+}
+
+#overview-container,
+#detail-container {
+  position: relative;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+#overview-container {
+  flex: 11;
+}
+
+#detail-container {
+  flex: 9;
+}
+
+#overview-container canvas,
+#detail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#overlay {
+  cursor: pointer;
+  touch-action: none;
+}
+
+#overlay.labeling {
+  cursor: crosshair;
+}
+
+#message {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  max-width: 90%;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 6px;
+  color: #fff;
+  background: #22262d;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+#detail {
+  touch-action: none;
+}
+
+/*
+ * Buttons on top of a plot. The code that draws the plot sets their vertical position.
+ * They're only visible while the mouse is over the plot, or when using the keyboard.
+ */
+.plot-controls {
+  position: absolute;
+  right: 26px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.plot-controls.visible,
+.plot-controls:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* don't get in the way when dragging across the plots */
+#overlay.labeling ~ .plot-controls {
+  visibility: hidden;
+}
+
+.plot-controls button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-color: var(--border);
+  line-height: 1;
+}
+
+.plot-controls svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#view {
+  position: fixed;
+  margin: 0;
+  inset: 56px 14px auto auto;
+  max-height: calc(100vh - 70px);
+  padding: 4px 18px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+}
+
+#view h2 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+#view .control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+#view .control > span {
+  flex: 1;
+  min-width: 170px;
+}
+
+#view .control button {
+  min-width: 32px;
+  padding: 3px 9px;
+}
+
+dialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 24px 28px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: rgb(20 24 32 / 40%);
+}
+
+dialog h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+dialog h3 {
+  margin: 22px 0 6px;
+  font-size: 15px;
+}
+
+dialog p {
+  margin: 6px 0 10px;
+}
+
+dialog li {
+  margin: 4px 0;
+}
+
+dialog small {
+  color: var(--muted);
+}
+
+#recover {
+  width: min(440px, calc(100vw - 32px));
+}
+
+#guide header {
+  position: sticky;
+  top: -24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: -24px -28px 0;
+  padding: 16px 28px;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+}
+
+#guide table {
+  border-collapse: collapse;
+}
+
+#guide td {
+  padding: 5px 16px 5px 0;
+  border-bottom: 1px solid #eceef2;
+  vertical-align: top;
+}
+
+#settings th {
+  padding-right: 14px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#settings td {
+  padding: 2px 14px 2px 0;
+}
+
+#settings input:is([type="text"], [type="number"]) {
+  padding: 4px 8px;
+  border: 1px solid #aab1bd;
+  border-radius: 6px;
+}
+
+#settings input:disabled {
+  border-color: var(--border);
+  background: #f4f5f7;
+}
+
+#settings input[type="number"] {
+  width: 110px;
+}
+
+#settings .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: 10px;
+}
+
+#settings .row label {
+  display: grid;
+  gap: 4px;
+}
+
+#settings .button {
+  position: relative;
+}
+
+#settings form > .buttons {
+  margin-top: 20px;
+}

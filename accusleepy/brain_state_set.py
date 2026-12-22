@@ -57,7 +57,8 @@ class BrainStateSet:
         self.n_classes = i
 
         self.mixture_weights = np.array(self.mixture_weights)
-        if np.sum(self.mixture_weights) != 1:
+        # allow for rounding error: for example, 0.7 + 0.2 + 0.1 < 1
+        if not np.isclose(np.sum(self.mixture_weights), 1):
             raise ValueError(
                 "Typical frequencies for scored brain states must sum to 1"
             )

@@ -60,7 +60,8 @@ def validate_and_correct_labels(
     """Validate labels and attempt to correct minor length mismatches.
 
     If the label array is off by exactly one epoch, it will be padded or
-    truncated and a warning will be returned.
+    truncated and a warning will be returned. The corrected labels still need
+    to be valid.
 
     :param labels: brain state labels
     :param confidence_scores: optional confidence scores
@@ -82,36 +83,43 @@ def validate_and_correct_labels(
 
     if not label_error:
         return labels, confidence_scores, None
+    if label_error != LABEL_LENGTH_ERROR:
+        return None, None, label_error
 
     # If length is off by one, try to correct it
-    if label_error == LABEL_LENGTH_ERROR:
-        samples_per_epoch = round(sampling_rate * epoch_length)
-        epochs_in_recording = round(samples_in_recording / samples_per_epoch)
+    samples_per_epoch = round(sampling_rate * epoch_length)
+    epochs_in_recording = round(samples_in_recording / samples_per_epoch)
+    if epochs_in_recording - labels.size == 1:
+        # Pad with one undefined label
+        labels = np.concatenate((labels, np.array([UNDEFINED_LABEL])))
+        if confidence_scores is not None:
+            confidence_scores = np.concatenate((confidence_scores, np.array([0])))
+        warning = (
+            "An undefined epoch was added to the label file to correct its length."
+        )
+    elif labels.size - epochs_in_recording == 1:
+        # Truncate by one label
+        labels = labels[:-1]
+        if confidence_scores is not None:
+            confidence_scores = confidence_scores[:-1]
+        warning = (
+            "The last epoch was removed from the label file to correct its length."
+        )
+    else:
+        return None, None, label_error
 
-        if epochs_in_recording - labels.size == 1:
-            # Pad with one undefined label
-            labels = np.concatenate((labels, np.array([UNDEFINED_LABEL])))
-            if confidence_scores is not None:
-                confidence_scores = np.concatenate((confidence_scores, np.array([0])))
-            return (
-                labels,
-                confidence_scores,
-                "An undefined epoch was added to the label file to correct its length.",
-            )
-
-        if labels.size - epochs_in_recording == 1:
-            # Truncate by one label
-            labels = labels[:-1]
-            if confidence_scores is not None:
-                confidence_scores = confidence_scores[:-1]
-            return (
-                labels,
-                confidence_scores,
-                "The last epoch was removed from the label file to correct its length.",
-            )
-
-    # error could not be fixed
-    return None, None, label_error
+    # the length was checked first, so there could be other problems
+    label_error = check_label_validity(
+        labels=labels,
+        confidence_scores=confidence_scores,
+        samples_in_recording=samples_in_recording,
+        sampling_rate=sampling_rate,
+        epoch_length=epoch_length,
+        brain_state_set=brain_state_set,
+    )
+    if label_error:
+        return None, None, label_error
+    return labels, confidence_scores, warning
 
 
 def check_config_consistency(

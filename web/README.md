@@ -1,0 +1,80 @@
+# AccuSleePy web app
+
+A browser-based interface for labeling recordings, hosted at
+https://zekebarger.github.io/AccuSleePy/. The page is entirely static, and
+recordings never leave the user's computer.
+
+Current versions of Chrome, Firefox, and Safari are supported. Only Chrome (and
+others based on it, like Edge) can save to the same file repeatedly. The others
+download a new copy each time, and the app explains this to the user.
+
+## Development
+
+This requires Node 20.19 or later.
+
+```shell
+cd web
+npm install
+npm run dev
+```
+
+The first run downloads numpy and scipy for [Pyodide](https://pyodide.org)
+(about 17 MB) to `public/pyodide`.
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start a development server |
+| `npm run build` | Check types and create the static site in `dist/` |
+| `npm run lint` | Check for common mistakes and formatting |
+| `npm run format` | Fix formatting |
+| `npm test` | Run the unit tests |
+| `npm run test:e2e` | Test the contents of `dist/` in Chromium, Firefox, and WebKit |
+
+The browser tests need `npm run build` first, and `npx playwright install` the
+first time.
+
+## Deployment
+
+When changes are pushed to `main`, `.github/workflows/web.yml` runs the tests. If they
+all pass, it publishes the build to GitHub Pages. This requires the source to be
+"GitHub Actions" in the Pages section of the repository's settings.
+
+GitHub Pages hosts the app in a subdirectory, so all of its URLs have to be relative.
+The browser tests check this.
+
+## Test recordings
+
+Run this from the root of the repository to generate a synthetic recording and
+its labels. Files in `web/synthetic` are ignored by git.
+
+```shell
+poetry run python web/scripts/make_recording.py web/synthetic/short.parquet
+```
+
+The script's `--help` has the command for the 48-hour stress test.
+
+The sample recording in `public/sample`, which visitors can try, is real. It's the
+first hour of Mouse01, Day1 from the 4-hour recordings in the
+[public AccuSleep dataset](https://osf.io/py5eb/), created by
+`scripts/make_sample.py`. If you change it, update `SAMPLE` in `src/main.ts`.
+
+To see how long it takes to load files and update the plots, add `?performance`
+to the URL.
+
+## How it works
+
+- `src/worker/` runs in a web worker. It reads the files, then uses Pyodide to
+  run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
+  and the modules it needs, which are copied into the page during the build).
+  Signals are stored outside of Python, and passed in one chunk at a time.
+- `src/readers/` reads CSV and Parquet files incrementally.
+- `src/state.ts` keeps track of the labels, their history, and which epochs are
+  visible.
+- `src/shortcuts.ts` decides what each key does, and `src/scoring.ts` does it.
+- `src/config.ts` has the settings. They use the same format as the desktop app's
+  `config.json`, and are kept in the browser's local storage.
+- `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
+  restored if the page closes or an export is canceled. Recordings are never stored.
+- The user guide is in `index.html`.
+- `src/plots/` draws everything on canvases. Moving between epochs and changing
+  labels never involves Python.

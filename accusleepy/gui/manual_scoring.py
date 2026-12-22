@@ -37,6 +37,7 @@ from accusleepy.constants import UNDEFINED_LABEL
 from accusleepy.fileio import EMGFilter, load_config, save_labels
 from accusleepy.gui.mplwidget import resample_x_ticks
 from accusleepy.gui.viewer_window import Ui_ViewerWindow
+from accusleepy.preprocessing import clip_emg_power
 from accusleepy.signal_processing import create_spectrogram, get_emg_power
 
 # colormap for displaying brain state labels
@@ -1239,9 +1240,7 @@ def create_upper_emg_signal(
         epoch_length,
         emg_filter,
     )
-    return np.clip(
-        emg_rms, np.percentile(emg_rms, 0.1), np.mean(emg_rms) + np.std(emg_rms) * 2.5
-    )
+    return clip_emg_power(emg_rms)
 
 
 def transform_eeg_emg(eeg: np.array, emg: np.array) -> (np.array, np.array):

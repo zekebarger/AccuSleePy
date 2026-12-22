@@ -1,5 +1,6 @@
 """Settings tab manager"""
 
+import math
 from dataclasses import dataclass
 from functools import partial
 
@@ -343,7 +344,7 @@ class SettingsWidget(QObject):
                 frequencies.append(state.frequency_widget.value())
         if len(names) != len(set(names)):
             message = "Error: names must be unique"
-        if sum(frequencies) != 1:
+        if not math.isclose(sum(frequencies), 1):
             message = "Error: sum(frequencies) != 1"
 
         # Check validity of EMG filter settings (read from UI, not saved state)

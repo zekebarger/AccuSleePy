@@ -557,12 +557,12 @@ def calc_mts_segment(
     """
 
     # If segment has all zeros, return vector of zeros
-    if all(data_segment == 0):
+    if np.all(data_segment == 0):
         ret = np.empty(sum(freq_inds))
         ret.fill(0)
         return ret
 
-    if any(np.isnan(data_segment)):
+    if np.any(np.isnan(data_segment)):
         ret = np.empty(sum(freq_inds))
         ret.fill(np.nan)
         return ret

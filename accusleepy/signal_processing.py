@@ -20,14 +20,17 @@ from accusleepy.constants import (
     FILENAME_COL,
     LABEL_COL,
     MIN_EPOCHS_PER_STATE,
-    MIN_WINDOW_LEN,
-    SPECTROGRAM_UPPER_FREQ,
     UPPER_FREQ,
 )
 from accusleepy.fileio import EMGFilter, Recording, load_labels, load_recording
-from accusleepy.multitaper import spectrogram
-
-# note: scipy is lazily imported
+from accusleepy.preprocessing import (
+    array_reader,
+    emg_power_chunks,
+    get_resampled_size,
+    get_standardized_length,
+    resample_chunks,
+    spectrogram_chunks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,28 +53,19 @@ def resample(
     :param epoch_length: epoch length, in seconds
     :return: resampled EEG & EMG and updated sampling rate
     """
-    samples_per_epoch = sampling_rate * epoch_length
-    # round to the nearest integer rather than testing for exact equality:
-    # epoch lengths that aren't exactly representable in binary (e.g., 2.2 s)
-    # can make an integer samples-per-epoch look fractional, which would
-    # otherwise trigger a needless (and sometimes large) resample
-    target_samples_per_epoch = round(samples_per_epoch)
-    if np.isclose(samples_per_epoch, target_samples_per_epoch):
+    n_samples = eeg.size
+    n_resampled, new_sampling_rate = get_resampled_size(
+        n_samples, sampling_rate, epoch_length
+    )
+    if new_sampling_rate == sampling_rate:
         return eeg, emg, sampling_rate
 
-    resampled = list()
-    for arr in [eeg, emg]:
-        x = np.arange(0, arr.size)
-        x_new = np.linspace(
-            0,
-            arr.size - 1,
-            round(arr.size * target_samples_per_epoch / samples_per_epoch),
+    eeg, emg = (
+        np.concatenate(
+            list(resample_chunks(array_reader(signal), n_samples, n_resampled))
         )
-        resampled.append(np.interp(x_new, x, arr))
-
-    eeg = resampled[0]
-    emg = resampled[1]
-    new_sampling_rate = target_samples_per_epoch / samples_per_epoch * sampling_rate
+        for signal in (eeg, emg)
+    )
     return eeg, emg, new_sampling_rate
 
 
@@ -92,21 +86,15 @@ def standardize_signal_length(
     # since resample() was called, this will be extremely close to an integer
     samples_per_epoch = round(sampling_rate * epoch_length)
 
-    # pad the signal at the end in case we need more samples
-    eeg = np.concatenate((eeg, np.ones(samples_per_epoch) * eeg[-1]))
-    emg = np.concatenate((emg, np.ones(samples_per_epoch) * emg[-1]))
-    padded_signal_length = eeg.size
+    target_length = get_standardized_length(eeg.size, samples_per_epoch)
+    if target_length <= eeg.size:
+        return eeg[:target_length], emg[:target_length]
 
-    # count samples that don't fit in any epoch
-    excess_samples = padded_signal_length % samples_per_epoch
-    # we will definitely remove those
-    last_index = padded_signal_length - excess_samples
-    # and if the last epoch of real data had more than half of
-    # its samples missing, delete it
-    if excess_samples < samples_per_epoch / 2:
-        last_index -= samples_per_epoch
-
-    return eeg[:last_index], emg[:last_index]
+    # repeat the last sample to fill the last epoch
+    n_missing = target_length - eeg.size
+    eeg = np.concatenate((eeg, np.ones(n_missing) * eeg[-1]))
+    emg = np.concatenate((emg, np.ones(n_missing) * emg[-1]))
+    return eeg, emg
 
 
 def resample_and_standardize(
@@ -152,38 +140,18 @@ def create_spectrogram(
     :param n_tapers: number of DPSS tapers to use
     :return: spectrogram and its frequency axis
     """
-    window_length_sec = max(MIN_WINDOW_LEN, epoch_length)
-    # pad the EEG signal so that the first spectrogram window is centered
-    # on the first epoch
-    # it's possible there's some jank here, if this isn't close to an integer
-    pad_length = round(sampling_rate * (window_length_sec - epoch_length) / 2)
-    padded_eeg = np.concatenate(
-        [eeg[:pad_length][::-1], eeg, eeg[(len(eeg) - pad_length) :][::-1]]
+    chunks = list(
+        spectrogram_chunks(
+            read_eeg=array_reader(eeg),
+            n_samples=len(eeg),
+            sampling_rate=sampling_rate,
+            epoch_length=epoch_length,
+            time_bandwidth=time_bandwidth,
+            n_tapers=n_tapers,
+        )
     )
-
-    spec, _, f = spectrogram(
-        padded_eeg,
-        sampling_rate,
-        frequency_range=[0, SPECTROGRAM_UPPER_FREQ],
-        time_bandwidth=time_bandwidth,
-        num_tapers=n_tapers,
-        window_params=[window_length_sec, epoch_length],
-        min_nfft=0,
-        detrend_opt="off",
-        multiprocess=True,
-        plot_on=False,
-        return_fig=False,
-        verbose=False,
-    )
-
-    # resample frequencies for consistency
-    target_frequencies = np.arange(0, SPECTROGRAM_UPPER_FREQ, 1 / MIN_WINDOW_LEN)
-    freq_idx = list()
-    for i in target_frequencies:
-        freq_idx.append(np.argmin(np.abs(f - i)))
-    f = f[freq_idx]
-    spec = spec[freq_idx, :]
-
+    spec = np.concatenate([chunk for chunk, _ in chunks], axis=1)
+    _, f = chunks[0]
     return spec, f
 
 
@@ -204,33 +172,17 @@ def get_emg_power(
     :param emg_filter: EMG filter parameters
     :return: EMG "power" for each epoch
     """
-    from scipy.signal import butter, sosfiltfilt
-
-    # use second-order sections rather than transfer-function ("ba") coefficients.
-    # high-order Butterworth filters are numerically unstable in "ba" form, which
-    # could produce all-NaN output for certain sampling rates (e.g., the rates
-    # resample() yields for 891 Hz at 2.5 s epochs)
-    sos = butter(
-        N=emg_filter.order,
-        Wn=[emg_filter.bp_lower, emg_filter.bp_upper],
-        btype="bandpass",
-        output="sos",
-        fs=sampling_rate,
+    return np.concatenate(
+        list(
+            emg_power_chunks(
+                read_emg=array_reader(emg),
+                n_samples=len(emg),
+                sampling_rate=sampling_rate,
+                epoch_length=epoch_length,
+                emg_filter=emg_filter,
+            )
+        )
     )
-    filtered = sosfiltfilt(sos, x=emg, padlen=int(np.ceil(sampling_rate)))
-
-    # since resample() was called, this will be extremely close to an integer
-    samples_per_epoch = round(sampling_rate * epoch_length)
-    reshaped = np.reshape(
-        filtered,
-        [round(len(emg) / samples_per_epoch), samples_per_epoch],
-    )
-    rms = np.sqrt(np.mean(np.power(reshaped, 2), axis=1))
-    # all-zero (e.g., absent) EMG gives rms == 0; log(0) = -inf is mapped to 0 below
-    with np.errstate(divide="ignore"):
-        log_rms = np.log(rms)
-    log_rms[np.isinf(log_rms)] = 0
-    return log_rms
 
 
 def create_eeg_emg_image(

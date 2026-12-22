@@ -252,6 +252,38 @@ class TestValidateAndCorrectLabels:
         assert result_labels is None
         assert message is not None  # Error message
 
+    @pytest.mark.parametrize("n_labels", [11, 13])
+    @pytest.mark.parametrize("invalid_label", [99, np.nan])
+    def test_invalid_label_with_wrong_length_fails(
+        self, brain_state_set_3_states, n_labels, invalid_label
+    ):
+        """Labels are still checked if their length can be corrected."""
+        labels = np.ones(n_labels)
+        labels[3] = invalid_label
+        result_labels, _result_scores, message = validate_and_correct_labels(
+            labels=labels,
+            confidence_scores=None,
+            samples_in_recording=6000,
+            sampling_rate=100,
+            epoch_length=5,
+            brain_state_set=brain_state_set_3_states,
+        )
+        assert result_labels is None
+        assert message == "label file contains invalid entries"
+
+    def test_invalid_confidence_with_wrong_length_fails(self, brain_state_set_3_states):
+        """Confidence scores are still checked if the length can be corrected."""
+        result_labels, _result_scores, message = validate_and_correct_labels(
+            labels=np.ones(11),
+            confidence_scores=np.full(11, 1.5),
+            samples_in_recording=6000,
+            sampling_rate=100,
+            epoch_length=5,
+            brain_state_set=brain_state_set_3_states,
+        )
+        assert result_labels is None
+        assert message == "label file contains invalid confidence scores"
+
     def test_confidence_scores_padded_with_labels(self, brain_state_set_3_states):
         """Confidence scores should be padded when labels are padded."""
         labels = np.array([0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1])
