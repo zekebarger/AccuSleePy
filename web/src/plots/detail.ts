@@ -121,7 +121,7 @@ export class Detail {
     const epochX = x + (epoch - detail.left) * epochWidth
 
     // current epoch
-    context.fillStyle = 'rgb(214 32 78 / 7%)'
+    context.fillStyle = 'rgb(214 32 78 / 2.8%)'
     context.fillRect(epochX, 2, epochWidth, traceHeight * 2)
 
     this.#signals.forEach((_, i) => {

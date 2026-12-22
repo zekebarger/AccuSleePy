@@ -26,7 +26,6 @@ const SAMPLE = {
   labels: 'sample_labels.csv',
   samplingRate: 256,
   epochLength: 2.5,
-  notice: 'The last 15 minutes of this sample are undefined, so you can try labeling them.',
 }
 
 const getElement = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -157,16 +156,14 @@ function showScoringScreen(recording: PreparedRecording): void {
   recordingName.textContent = file.name
   recordingName.title = file.name
   const warnings = getElement('warnings')
-  const messages = [...recording.warnings]
-  if (file.name === SAMPLE.recording) messages.unshift(SAMPLE.notice)
-  warnings.querySelector('span')!.textContent = messages.join(' ')
-  warnings.hidden = messages.length === 0
+  warnings.querySelector('span')!.textContent = recording.warnings.join(' ')
+  warnings.hidden = recording.warnings.length === 0
 
   start.hidden = true
   getElement('scoring').hidden = false
   const digits = openedConfig.brain_states.map(({ digit }) => digit)
   const recovery = new RecoveryStore(file, epochLength, digits)
-  const screen = new ScoringScreen(recording, openedConfig, labelName, recovery, openGuide)
+  const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
   offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
 }

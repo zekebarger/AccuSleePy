@@ -5,7 +5,7 @@ import type { Direction } from './state'
 export type Command =
   | { type: 'step' | 'jump-different' | 'jump-undefined'; direction: Direction }
   | { type: 'label' | 'label-range'; label: number }
-  | { type: 'undo' | 'redo' | 'save' | 'zoom-in' | 'zoom-out' | 'cancel' | 'guide' }
+  | { type: 'undo' | 'redo' | 'save' | 'zoom-in' | 'zoom-out' | 'cancel' }
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>
 
@@ -62,8 +62,6 @@ export function getCommand(event: Key): Command | null {
       return { type: 'zoom-out' }
     case 'Escape':
       return { type: 'cancel' }
-    case '?':
-      return { type: 'guide' }
   }
   return null
 }

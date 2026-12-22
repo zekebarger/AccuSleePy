@@ -506,8 +506,8 @@ test('try the sample recording', async ({ page }) => {
   await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
   await expect(page.locator('#position')).toHaveText('Epoch 1 of 1,440 · 00:00:00.0')
-  await page.keyboard.press('u')
-  await expect.poll(async () => (await getState(page)).epoch).toBe(1080)
+  await expect(page.locator('#warnings')).toBeHidden()
+  expect((await getState(page)).labels).not.toContain(-1)
 })
 
 test('has no detectable accessibility problems', async ({ page }) => {
@@ -526,7 +526,7 @@ test('has no detectable accessibility problems', async ({ page }) => {
   await page.getByRole('button', { name: 'View' }).click()
   await check()
   await page.keyboard.press('Escape')
-  await page.keyboard.press('?')
+  await page.getByRole('button', { name: 'Guide' }).click()
   await expect(page.locator('#guide')).toBeVisible()
   await check()
 })

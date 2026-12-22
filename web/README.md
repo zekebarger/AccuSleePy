@@ -56,7 +56,7 @@ The script's `--help` has the command for the 48-hour stress test.
 The sample recording in `public/sample`, which visitors can try, is real. It's the
 first hour of Mouse01, Day1 from the 4-hour recordings in the
 [public AccuSleep dataset](https://osf.io/py5eb/), created by
-`scripts/make_sample.py`. If you change it, update its description in `src/main.ts`.
+`scripts/make_sample.py`. If you change it, update `SAMPLE` in `src/main.ts`.
 
 To see how long it takes to load files and update the plots, add `?performance`
 to the URL.

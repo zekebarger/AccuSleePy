@@ -37,7 +37,6 @@ describe('getCommand', () => {
     ['=', 'Digit0', { shiftKey: true }, { type: 'label-range', label: 0 }], // German keyboard
     ['-', 'NumpadSubtract', {}, { type: 'zoom-out' }],
     ['Escape', 'Escape', {}, { type: 'cancel' }],
-    ['?', 'Slash', { shiftKey: true }, { type: 'guide' }],
   ])('interprets %s (%s) with %o', (key, code, modifiers, expected) => {
     expect(getCommand({ key, code, ...MODIFIERS, ...modifiers })).toEqual(expected)
   })
@@ -47,6 +46,7 @@ describe('getCommand', () => {
     ['1', 'Digit1', { metaKey: true }], // switches tabs
     ['ArrowLeft', '', { altKey: true }],
     ['a', 'KeyA', {}],
+    ['?', 'Slash', { shiftKey: true }],
     ['Tab', 'Tab', {}],
   ])('leaves %s (%s) with %o to the browser', (key, code, modifiers) => {
     expect(getCommand({ key, code, ...MODIFIERS, ...modifiers })).toBeNull()

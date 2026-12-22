@@ -6,8 +6,7 @@ Usage, from the root of the repository:
 
 The input is a recording at 512 Hz, with labels for 2.5-second epochs. The output
 is the beginning of the recording, at 256 Hz. Values are rounded to whole numbers,
-which makes the file about five times smaller. Epochs near the end are left
-undefined, so that visitors can try to score them.
+which makes the file about five times smaller.
 """
 
 import argparse
@@ -18,7 +17,7 @@ import pyarrow as pa
 import pyarrow.parquet
 from scipy.signal import resample_poly
 
-from accusleepy.constants import EEG_COL, EMG_COL, UNDEFINED_LABEL
+from accusleepy.constants import EEG_COL, EMG_COL
 from accusleepy.fileio import load_labels, load_recording, save_labels
 
 OUTPUT_FOLDER = Path(__file__).parents[1] / "public" / "sample"
@@ -26,7 +25,6 @@ INPUT_SAMPLING_RATE = 512
 DOWNSAMPLING_FACTOR = 2
 EPOCH_LENGTH = 2.5
 MINUTES = 60
-UNDEFINED_MINUTES = 15
 
 
 def main():
@@ -55,8 +53,7 @@ def main():
         column_encoding="DELTA_BINARY_PACKED",
     )
 
-    labels = load_labels(args.labels)[0][: round(MINUTES * 60 / EPOCH_LENGTH)].copy()
-    labels[-round(UNDEFINED_MINUTES * 60 / EPOCH_LENGTH) :] = UNDEFINED_LABEL
+    labels = load_labels(args.labels)[0][: round(MINUTES * 60 / EPOCH_LENGTH)]
     save_labels(labels, str(OUTPUT_FOLDER / "sample_labels.csv"))
 
 

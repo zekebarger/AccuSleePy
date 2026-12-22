@@ -55,7 +55,6 @@ export class ScoringScreen {
   readonly #announcement = getElement('announcement')
   readonly #overlay = getElement<HTMLCanvasElement>('overlay')
   readonly #detailCanvas = getElement<HTMLCanvasElement>('detail')
-  readonly #openGuide: () => void
   #saving = false
   #storedVersion = 0
   /** the label that will be given to a range of epochs, if one is being chosen */
@@ -70,7 +69,6 @@ export class ScoringScreen {
     config: Config,
     labelFilename: string,
     recovery: RecoveryStore,
-    openGuide: () => void,
   ) {
     const { brain_states: brainStates } = config
     this.state = new ScoringState(recording.labels, config.epochs_to_show)
@@ -81,7 +79,6 @@ export class ScoringScreen {
     this.#names.set(UNDEFINED_LABEL, 'Undefined')
     this.#saver = new LabelSaver(labelFilename)
     this.#recovery = recovery
-    this.#openGuide = openGuide
     const overview = getElement<HTMLCanvasElement>('overview')
     this.#overview = new Overview(this.state, recording, brainStates, overview, this.#overlay)
     this.#detail = new Detail(this.state, recording, brainStates, this.#detailCanvas)
@@ -293,7 +290,7 @@ export class ScoringScreen {
     if (command.type === 'cancel' && this.#rangeLabel === null) return
     event.preventDefault()
     // it only makes sense to do these once if the key is held down
-    if (event.repeat && ['save', 'label-range', 'guide'].includes(command.type)) return
+    if (event.repeat && ['save', 'label-range'].includes(command.type)) return
     this.#run(command)
     this.#requestUpdate(event)
   }
@@ -335,9 +332,6 @@ export class ScoringScreen {
         break
       case 'zoom-out':
         state.zoom(ZOOM_FACTOR)
-        break
-      case 'guide':
-        this.#openGuide()
         break
       case 'save':
         void this.#save()
