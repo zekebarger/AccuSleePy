@@ -600,6 +600,17 @@ button.dismiss {
   margin-top: 8px;
 }
 
+#options [role="radiogroup"] {
+  display: grid;
+  grid-template-columns: auto 72px 72px;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+#options [role="radiogroup"] label {
+  margin: 0;
+}
+
 #options .theme {
   margin-top: 12px;
 }

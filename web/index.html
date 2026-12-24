@@ -251,13 +251,23 @@
         <label>
           <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
         </label>
-        <label>
-          <input id="all-frequencies" type="checkbox" /> Show frequencies up to
-          <span id="max-frequency">64</span> Hz in the spectrogram
-        </label>
-        <label>
-          <input id="log-scale" type="checkbox" /> Use a log scale for the spectrogram’s colors
-        </label>
+        <div id="spectrogram-range" role="radiogroup" aria-labelledby="spectrogram-range-name">
+          <span id="spectrogram-range-name">Spectrogram range:</span>
+          <label>
+            <input id="default-frequencies" type="radio" name="spectrogram-range" checked /> 30 Hz
+          </label>
+          <label>
+            <input id="all-frequencies" type="radio" name="spectrogram-range" />
+            <span id="max-frequency">64</span> Hz
+          </label>
+        </div>
+        <div id="spectrogram-scale" role="radiogroup" aria-labelledby="spectrogram-scale-name">
+          <span id="spectrogram-scale-name">Spectrogram scale:</span>
+          <label>
+            <input id="linear-scale" type="radio" name="spectrogram-scale" checked /> Linear
+          </label>
+          <label><input id="log-scale" type="radio" name="spectrogram-scale" /> Log</label>
+        </div>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
             <circle cx="13" cy="13" r="3.2" />

@@ -167,7 +167,7 @@ export class ScoringScreen {
     const screen = getElement('scoring')
     screen.addEventListener('click', (event) => {
       const control = (event.target as Element).closest<HTMLElement>(
-        'button, input[type="checkbox"]',
+        'button, input:is([type="checkbox"], [type="radio"])',
       )
       if (!control) return
       const action = actions[control.dataset.action ?? '']
@@ -201,21 +201,22 @@ export class ScoringScreen {
     const overview = this.#overview
     const allFrequencies = getElement<HTMLInputElement>('all-frequencies')
     const logScale = getElement<HTMLInputElement>('log-scale')
-    // Firefox remembers whether these were checked before the page was reloaded
-    allFrequencies.checked = false
-    logScale.checked = false
-    allFrequencies.addEventListener('change', (event) => {
+    // Firefox remembers which of these were checked before the page was reloaded
+    getElement<HTMLInputElement>('default-frequencies').checked = true
+    getElement<HTMLInputElement>('linear-scale').checked = true
+    const rangeGroup = getElement('spectrogram-range')
+    rangeGroup.addEventListener('change', (event) => {
       overview.showAllFrequencies = allFrequencies.checked
       this.#requestUpdate(event)
     })
-    logScale.addEventListener('change', (event) => {
+    getElement('spectrogram-scale').addEventListener('change', (event) => {
       overview.useLogScale = logScale.checked
       this.#requestUpdate(event)
     })
     // the sampling rate limits the highest frequency
     const { maxFrequency } = ranges.all
     getElement('max-frequency').textContent = String(Number(maxFrequency.toFixed(1)))
-    allFrequencies.closest('label')!.hidden = maxFrequency <= ranges.default.maxFrequency
+    rangeGroup.hidden = maxFrequency <= ranges.default.maxFrequency
   }
 
   /** Let the user type the number of epochs in the lower plots, or use the field's arrows. */
@@ -399,7 +400,10 @@ export class ScoringScreen {
   #onKeyDown(event: KeyboardEvent): void {
     if (document.querySelector('dialog[open]')) return
     // let the space bar activate buttons
-    if (event.key === ' ' && (event.target as Element).closest('button, input, summary')) return
+    const target = event.target as Element
+    if (event.key === ' ' && target.closest('button, input, summary')) return
+    // let the arrow keys choose between radio buttons
+    if (event.key.startsWith('Arrow') && target.matches('[type="radio"]')) return
 
     const command = getCommand(event)
     if (!command) return

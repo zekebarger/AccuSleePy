@@ -137,9 +137,12 @@ def make_spectrogram(read, n_samples, sampling_rate, epoch_length, on_progress):
 
     ranges = []
     for max_freq in (SPECTROGRAM_DISPLAY_FREQ, SPECTROGRAM_UPPER_FREQ):
-        n_freqs = np.count_nonzero(f <= max_freq)
+        # numpy integers would become arrays in JavaScript
+        n_freqs = int(np.count_nonzero(f <= max_freq))
         color_range = np.percentile(output[:, :n_freqs], SPECTROGRAM_COLOR_PERCENTILES)
-        ranges.append([min(max_freq, sampling_rate / 2), n_freqs, *color_range])
+        ranges.append(
+            [min(max_freq, sampling_rate / 2), n_freqs, *color_range.tolist()]
+        )
     return to_js([to_js(output.ravel()), ranges])
 
 
