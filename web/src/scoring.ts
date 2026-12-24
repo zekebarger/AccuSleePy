@@ -166,10 +166,16 @@ export class ScoringScreen {
     }
     const screen = getElement('scoring')
     screen.addEventListener('click', (event) => {
-      const control = (event.target as Element).closest<HTMLElement>(
-        'button, input:is([type="checkbox"], [type="radio"])',
-      )
-      if (!control) return
+      const target = event.target as Element
+      const selector = 'button, input:is([type="checkbox"], [type="radio"])'
+      const control = target.closest<HTMLElement>(selector)
+      if (!control) {
+        // Clicking a label also clicks its control, but WebKit reports that as if the keyboard
+        // was used, and can focus the control afterward. So, wait until that's done.
+        const labeled = target.closest('label')?.control
+        if (labeled?.matches(selector)) setTimeout(() => labeled.blur())
+        return
+      }
       const action = actions[control.dataset.action ?? '']
       if (action) {
         action()
