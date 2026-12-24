@@ -67,7 +67,9 @@ to the URL.
   run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
   and the modules it needs, which are copied into the page during the build).
   Signals are stored outside of Python, and passed in one chunk at a time.
-- `src/readers/` reads CSV and Parquet files incrementally.
+- `src/readers/` reads CSV, Parquet, and EDF files incrementally. The EEG and EMG can
+  have different sampling rates in EDF files, and are never resampled to match.
+- `src/channels.ts` has the menus for choosing which channels in an EDF file to use.
 - `src/state.ts` keeps track of the labels, their history, and which epochs are
   visible.
 - `src/shortcuts.ts` decides what each key does, and `src/scoring.ts` does it.

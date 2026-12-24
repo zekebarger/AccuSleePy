@@ -17,14 +17,18 @@ type FrequencyRangeTuple = [
   colorMax: number,
 ]
 
+type SignalPlan = [nResampled: number, samplingRate: number, length: number]
+
 /** Functions defined in bridge.py */
 export interface Bridge {
   plan_recording(
-    nSamples: number,
-    samplingRate: number,
+    eegSamples: number,
+    eegSamplingRate: number,
+    emgSamples: number,
+    emgSamplingRate: number,
     epochLength: number,
     config: string,
-  ): [nResampled: number, samplingRate: number, length: number, nEpochs: number]
+  ): [nEpochs: number, eeg: SignalPlan, emg: SignalPlan]
   resample(
     read: Reader,
     nSamples: number,

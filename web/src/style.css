@@ -291,6 +291,8 @@ button.dismiss {
 #open label {
   display: grid;
   gap: 5px;
+  /* long channel names shouldn't make their column wider */
+  min-width: 0;
 }
 
 #open label > span {
@@ -316,7 +318,8 @@ button.dismiss {
   gap: 16px;
 }
 
-#open input[type="number"] {
+#open input[type="number"],
+#open select {
   width: 100%;
   padding: 6px 10px;
   border: 1px solid var(--control-border);

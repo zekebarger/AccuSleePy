@@ -2,12 +2,20 @@ import { type DecodedArray, parquetMetadataAsync, parquetRead, parquetSchema } f
 import { compressors } from 'hyparquet-compressors'
 import { ChunkedSignal } from '../signal'
 import { findColumn, readCsv } from './csv'
+import { type ChannelChoice, isEdf, readEdfRecording } from './edf'
 
 const COLUMNS = ['eeg', 'emg']
 
-export interface Recording {
+interface Signals {
   eeg: ChunkedSignal
   emg: ChunkedSignal
+}
+
+export interface Recording extends Signals {
+  /** in Hz, or null if the file doesn't say */
+  samplingRates: { eeg: number; emg: number } | null
+  /** problems that didn't prevent the file from being read */
+  warnings: string[]
 }
 
 type ProgressHandler = (fraction: number) => void
@@ -26,7 +34,7 @@ function toFloat32(values: DecodedArray): Float32Array {
   return output
 }
 
-async function readParquetRecording(file: File, onProgress: ProgressHandler): Promise<Recording> {
+async function readParquetRecording(file: File, onProgress: ProgressHandler): Promise<Signals> {
   const buffer = {
     byteLength: file.size,
     slice: (start: number, end?: number) => file.slice(start, end).arrayBuffer(),
@@ -72,7 +80,7 @@ async function readParquetRecording(file: File, onProgress: ProgressHandler): Pr
   return { eeg, emg }
 }
 
-async function readCsvRecording(file: File, onProgress: ProgressHandler): Promise<Recording> {
+async function readCsvRecording(file: File, onProgress: ProgressHandler): Promise<Signals> {
   const eeg = new ChunkedSignal()
   const emg = new ChunkedSignal()
   let bytesRead = 0
@@ -112,16 +120,35 @@ function checkForMissingValues(signal: ChunkedSignal, name: string): void {
   }
 }
 
-/** Read the EEG and EMG from a CSV or Parquet file. */
-export async function readRecording(file: File, onProgress: ProgressHandler): Promise<Recording> {
-  const extension = file.name.split('.').pop()?.toLowerCase()
-  if (extension !== 'csv' && extension !== 'parquet') {
-    throw new Error('The recording must be a .csv or .parquet file')
+async function readFile(
+  file: File,
+  channels: ChannelChoice | null,
+  onProgress: ProgressHandler,
+): Promise<Recording> {
+  const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
+  if (!['csv', 'parquet', 'edf'].includes(extension)) {
+    throw new Error('The recording must be a .csv, .parquet, or .edf file')
   }
   // check the contents instead of the name, in case the file has the wrong extension
+  if (extension === 'edf' || (await isEdf(file))) {
+    return readEdfRecording(file, channels, onProgress)
+  }
   const isParquet = (await file.slice(0, 4).text()) === 'PAR1'
   const read = isParquet ? readParquetRecording : readCsvRecording
-  const recording = await read(file, onProgress)
+  return { ...(await read(file, onProgress)), samplingRates: null, warnings: [] }
+}
+
+/**
+ * Read the EEG and EMG from a CSV, Parquet, or EDF file.
+ *
+ * @param channels which channels to read. Only used for EDF files.
+ */
+export async function readRecording(
+  file: File,
+  channels: ChannelChoice | null,
+  onProgress: ProgressHandler,
+): Promise<Recording> {
+  const recording = await readFile(file, channels, onProgress)
 
   if (recording.eeg.length === 0) throw new Error('The recording is empty')
   checkForMissingValues(recording.eeg, 'EEG')

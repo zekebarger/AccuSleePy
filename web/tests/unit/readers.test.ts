@@ -103,7 +103,7 @@ describe('readRecording', () => {
   // these files were created with pyarrow
   it('reads parquet files with multiple row groups', async () => {
     let progress = 0
-    const { eeg, emg } = await readRecording(fixture('snappy.parquet'), (p) => (progress = p))
+    const { eeg, emg } = await readRecording(fixture('snappy.parquet'), null, (p) => (progress = p))
     expect(progress).toBe(1)
     expect(eeg.length).toBe(1000)
     expect(eeg.read(0, 1000).every((value, i) => value === i / 8)).toBe(true)
@@ -123,14 +123,14 @@ describe('readRecording', () => {
       }
     }
     vi.stubGlobal('Float32Array', LimitedArray)
-    await expect(readRecording(fixture('snappy.parquet'), ignoreProgress)).rejects.toThrow(
+    await expect(readRecording(fixture('snappy.parquet'), null, ignoreProgress)).rejects.toThrow(
       'allocation failed',
     )
     expect(failed).toBe(true)
   })
 
   it('reads integers, single precision, and other compression methods', async () => {
-    const { eeg, emg } = await readRecording(fixture('zstd_int.parquet'), ignoreProgress)
+    const { eeg, emg } = await readRecording(fixture('zstd_int.parquet'), null, ignoreProgress)
     expect(eeg.read(0, 1000).every((value, i) => value === i / 8)).toBe(true)
     expect(emg.read(0, 1000).every((value, i) => value === i)).toBe(true)
   })
@@ -138,6 +138,7 @@ describe('readRecording', () => {
   it('reads csv files', async () => {
     const { eeg, emg } = await readRecording(
       new File(['eeg,emg\n1,2\n3,4\n'], 'a.CSV'),
+      null,
       ignoreProgress,
     )
     expect([...eeg.read(0, 2), ...emg.read(0, 2)]).toEqual([1, 3, 2, 4])
@@ -145,9 +146,9 @@ describe('readRecording', () => {
 
   it('handles files with the wrong extension', async () => {
     const parquet = new File([await fixture('snappy.parquet').arrayBuffer()], 'a.csv')
-    expect((await readRecording(parquet, ignoreProgress)).eeg.length).toBe(1000)
+    expect((await readRecording(parquet, null, ignoreProgress)).eeg.length).toBe(1000)
     const csv = new File(['eeg,emg\n1,2\n'], 'a.parquet')
-    expect((await readRecording(csv, ignoreProgress)).eeg.length).toBe(1)
+    expect((await readRecording(csv, null, ignoreProgress)).eeg.length).toBe(1)
   })
 
   it.each([
@@ -155,12 +156,12 @@ describe('readRecording', () => {
     [fixture('no_emg.parquet'), 'no "emg" column'],
     [new File(['eeg,emg\n1,2\n3,x\n5,\n'], 'a.csv'), 'The EMG has 2 missing or invalid values'],
     [new File(['eeg,emg\n'], 'a.csv'), 'empty'],
-    [new File([''], 'a.txt'), 'must be a .csv or .parquet'],
+    [new File([''], 'a.txt'), 'must be a .csv, .parquet, or .edf'],
     [new File(['eeg;emg\n1;2\n'], 'a.csv'), 'separated by commas'],
     [new File(['EEG,EMG\n1,2\n'], 'a.csv'), 'must be lowercase'],
     [new File(['PAR1 but not really'], 'a.parquet'), 'damaged or incomplete'],
   ])('rejects invalid files (%#)', async (file, message) => {
-    await expect(readRecording(file, ignoreProgress)).rejects.toThrow(message)
+    await expect(readRecording(file, null, ignoreProgress)).rejects.toThrow(message)
   })
 })
 

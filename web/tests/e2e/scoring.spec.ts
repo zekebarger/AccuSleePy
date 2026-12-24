@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { type Download, expect, type Page, test } from '@playwright/test'
 import type { ScoringScreen } from '../../src/scoring'
+import { makeEdf } from '../edf'
 
 declare const window: Window & { accusleepy: { screen: ScoringScreen } }
 
@@ -166,6 +167,89 @@ test('resample when epochs have a fractional number of samples', async ({ page }
   await openRecording(page, recording, undefined, 250.3)
   await expect(page.locator('#scoring')).toBeVisible()
   expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
+})
+
+/** Create an EDF file with different sampling rates, and an amplitude like makeRecording(). */
+function makeEdfRecording(name = 'mouse.edf') {
+  const makeChannel = (label: string, samplingRate: number, frequency: number) => ({
+    label,
+    samplesPerRecord: samplingRate,
+    getValue: (sample: number) =>
+      Math.round(1000 * Math.sin((2 * Math.PI * frequency * sample) / samplingRate)),
+  })
+  const channels = [
+    makeChannel('EOG', 100, 1),
+    makeChannel('EEG frontal', 250, 6),
+    makeChannel('EEG parietal', 250, 8),
+    // 125 Hz * 2.5 sec = 312.5 samples, so this one has to be resampled
+    makeChannel('EMG', 125, 35),
+  ]
+  const buffer = Buffer.from(makeEdf(channels, N_EPOCHS * EPOCH_LENGTH, { type: 'EDF+C' }))
+  return { name, mimeType: 'application/octet-stream', buffer }
+}
+
+test('open an EDF file', async ({ page }) => {
+  await disableFilePicker(page)
+  await page.goto('./?performance')
+  const eeg = page.getByLabel('EEG channel')
+  const emg = page.getByLabel('EMG channel')
+  const samplingRate = page.getByLabel('Sampling rate')
+  await samplingRate.fill('500')
+  await expect(eeg).toBeHidden()
+
+  await page.locator('#recording').setInputFiles(makeEdfRecording())
+  await expect(eeg.locator('option:checked')).toHaveText('EEG frontal (250 Hz, uV)')
+  await expect(emg.locator('option:checked')).toHaveText('EMG (125 Hz, uV)')
+  await expect(samplingRate).toBeHidden()
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(violations).toEqual([])
+
+  // other files still need a sampling rate
+  await page.locator('#recording').setInputFiles(recording)
+  await expect(eeg).toBeHidden()
+  await expect(samplingRate).toHaveValue('500')
+  await expect(samplingRate).toBeEnabled()
+
+  await page.locator('#recording').setInputFiles(makeEdfRecording())
+  await eeg.selectOption({ label: 'EEG parietal (250 Hz, uV)' })
+  await emg.selectOption({ label: 'EOG (100 Hz, uV)' })
+  await page.getByRole('button', { name: 'Open' }).click()
+  await expect(page.getByRole('alert')).toHaveText(/EMG sampling rate must be higher than 100 Hz/)
+  await emg.selectOption({ label: 'EMG (125 Hz, uV)' })
+  await page.getByRole('button', { name: 'Open' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
+  expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
+  // signals with the wrong lengths would cause an error when drawing the last epoch
+  const end = await getOverviewPosition(page, 0.999)
+  await page.mouse.click(end.x, end.y)
+  await expect.poll(async () => (await getState(page)).epoch).toBe(N_EPOCHS - 1)
+  await page.keyboard.press('2')
+  expect((await save(page)).suggestedFilename()).toBe('mouse_labels.csv')
+
+  await page.goto('./')
+  await page.locator('#recording').setInputFiles(makeEdfRecording('other.edf'))
+  await expect(eeg.locator('option:checked')).toHaveText('EEG parietal (250 Hz, uV)')
+})
+
+test('require channels to be selected if their names are unclear', async ({ page }) => {
+  await page.goto('./')
+  const getValue = (sample: number) => sample % 100
+  const channels = [
+    { label: 'C3-A2', samplesPerRecord: 250, getValue },
+    { label: 'EMG', samplesPerRecord: 250, getValue },
+  ]
+  const buffer = Buffer.from(makeEdf(channels, 150))
+  await page
+    .locator('#recording')
+    .setInputFiles({ name: 'a.edf', mimeType: 'application/octet-stream', buffer })
+  const eeg = page.getByLabel('EEG channel')
+  await expect(eeg.locator('option:checked')).toHaveText('Choose a channel')
+  await page.getByRole('button', { name: 'Open' }).click()
+  await expect(eeg).toBeFocused()
+  await expect(page.locator('#progress')).toBeHidden()
+  await eeg.selectOption({ index: 1 })
+  await page.getByRole('button', { name: 'Open' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
 })
 
 test('correct labels that are off by one epoch', async ({ page }) => {

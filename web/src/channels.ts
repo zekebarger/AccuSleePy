@@ -1,0 +1,115 @@
+// Lets the user choose which channels in an EDF file are the EEG and EMG
+import { getElement } from './dom'
+import { type ChannelChoice, type EdfChannel, isEdf, readEdfHeader } from './readers/edf'
+
+const STORAGE_KEY = 'accusleepy.edf-channels'
+
+/** Names of the channels that were used last time */
+export interface ChannelNames {
+  eeg: string
+  emg: string
+}
+
+const PATTERNS = { eeg: /eeg/i, emg: /emg/i }
+
+/**
+ * Guess which channel to use for a signal.
+ *
+ * @param previous name of the channel that was used last time, if there is one
+ * @returns the channel's position, or -1 if it isn't clear
+ */
+export function guessChannel(
+  channels: Pick<EdfChannel, 'label'>[],
+  signal: keyof ChannelChoice,
+  previous?: string,
+): number {
+  const index = channels.findIndex(({ label }) => label === previous)
+  if (index !== -1) return index
+  return channels.findIndex(({ label }) => PATTERNS[signal].test(label))
+}
+
+function loadNames(): Partial<ChannelNames> {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') ?? {}
+  } catch {
+    // storage can be disabled
+    return {}
+  }
+}
+
+/** Describe a channel, e.g. "EEG Fpz-Cz (256 Hz, uV)". */
+export function describeChannel({ label, unit, samplingRate }: EdfChannel): string {
+  const rate = `${Number(samplingRate.toFixed(2))} Hz`
+  return `${label} (${unit ? `${rate}, ${unit}` : rate})`
+}
+
+/** Menus that replace the sampling rate if the recording is an EDF file */
+export class ChannelPicker {
+  readonly #container = getElement('channels')
+  readonly #menus = {
+    eeg: getElement<HTMLSelectElement>('eeg-channel'),
+    emg: getElement<HTMLSelectElement>('emg-channel'),
+  }
+  readonly #samplingRate = getElement<HTMLInputElement>('sampling-rate')
+  #channels: EdfChannel[] | null = null
+  #file: File | undefined
+  /** resolves when the menus match the file that was selected most recently */
+  ready: Promise<void> = Promise.resolve()
+
+  /** Update the menus after the user selects a recording. */
+  setFile(file: File | undefined): void {
+    this.#file = file
+    this.ready = this.#update(file)
+  }
+
+  async #update(file: File | undefined): Promise<void> {
+    let channels: EdfChannel[] | null = null
+    try {
+      if (file && (await isEdf(file))) channels = (await readEdfHeader(file)).channels
+    } catch (error) {
+      // the worker will report this when it tries to open the file
+      console.warn("Couldn't read the header:", error)
+    }
+    // the user might have selected another file while we were reading this one
+    if (file !== this.#file) return this.ready
+
+    this.#channels = channels
+    const names = loadNames()
+    for (const signal of ['eeg', 'emg'] as const) {
+      const menu = this.#menus[signal]
+      const placeholder = new Option('Choose a channel', '')
+      const options = (channels ?? []).map(
+        (channel, i) => new Option(describeChannel(channel), `${i}`),
+      )
+      menu.replaceChildren(placeholder, ...options)
+      // the placeholder is first
+      menu.selectedIndex = channels ? guessChannel(channels, signal, names[signal]) + 1 : 0
+      menu.disabled = !channels
+    }
+    this.#container.hidden = !channels
+    // hidden fields still have to be valid, unless they're disabled
+    this.#samplingRate.disabled = channels !== null
+    this.#samplingRate.closest('label')!.hidden = channels !== null
+  }
+
+  /** The channels that are selected, or null if the recording isn't an EDF file */
+  get choice(): ChannelChoice | null {
+    if (!this.#channels) return null
+    return { eeg: Number(this.#menus.eeg.value), emg: Number(this.#menus.emg.value) }
+  }
+
+  /** Select channels with the same names next time. */
+  remember(): void {
+    const { choice } = this
+    if (!choice || !this.#channels) return
+    const names: ChannelNames = {
+      eeg: this.#channels[choice.eeg].label,
+      emg: this.#channels[choice.emg].label,
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(names))
+    } catch (error) {
+      console.warn("Couldn't remember the channels:", error)
+    }
+  }
+}

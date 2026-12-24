@@ -7,6 +7,7 @@ import type {
   OpenRequest,
   PreparedRecording,
   Stage,
+  TransferredSignal,
   WorkerMessage,
   WorkerRequest,
 } from './protocol'
@@ -72,9 +73,11 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   const labelFile = request.labels
     ? await readLabels(request.labels).catch(describe('Label file'))
     : null
-  let { eeg, emg } = await run('read', (onProgress) =>
-    readRecording(request.recording, onProgress).catch(describe('Recording')),
+  const recording = await run('read', (onProgress) =>
+    readRecording(request.recording, request.channels, onProgress).catch(describe('Recording')),
   )
+  let { eeg, emg } = recording
+  warnings.push(...recording.warnings)
   const bridge = await run('start', () =>
     getBridge().catch((error) => {
       throw new Error(
@@ -85,13 +88,21 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     }),
   )
 
-  const nSamples = eeg.length
-  const [nResampled, samplingRate, length, nEpochs] = bridge.plan_recording(
-    nSamples,
-    request.samplingRate,
+  const originalRates = recording.samplingRates ?? {
+    eeg: request.samplingRate,
+    emg: request.samplingRate,
+  }
+  const [nEpochs, eegPlan, emgPlan] = bridge.plan_recording(
+    eeg.length,
+    originalRates.eeg,
+    emg.length,
+    originalRates.emg,
     epochLength,
     config,
   )
+  // these might differ slightly from the original rates, so that epochs have equal lengths
+  const [eegResampled, eegRate, eegLength] = eegPlan
+  const [emgResampled, emgRate, emgLength] = emgPlan
 
   let labels = new Int8Array(nEpochs).fill(-1)
   let confidence: PreparedRecording['confidence'] = null
@@ -99,8 +110,8 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     const [checkedLabels, checkedConfidence, message] = bridge.check_labels(
       labelFile.labels,
       labelFile.confidence ?? undefined,
-      length,
-      samplingRate,
+      eegLength,
+      eegRate,
       epochLength,
       config,
     )
@@ -109,37 +120,45 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     if (message) warnings.push(message)
   }
 
-  if (samplingRate !== request.samplingRate) {
-    /** Resample one signal, freeing the memory used by the original as we go. */
-    const resample = (signal: ChunkedSignal, onProgress: (fraction: number) => void) => {
-      const output = new ChunkedSignal()
-      bridge.resample(
-        (start, stop) => {
-          signal.discardBefore(start)
-          return signal.read(start, stop)
-        },
-        nSamples,
-        nResampled,
-        (chunk) => {
-          output.append(chunk)
-          onProgress(output.length / nResampled)
-        },
-      )
-      return output
-    }
+  /** Resample one signal, freeing the memory used by the original as we go. */
+  const resample = (
+    signal: ChunkedSignal,
+    nResampled: number,
+    onProgress: (fraction: number) => void,
+  ) => {
+    const output = new ChunkedSignal()
+    bridge.resample(
+      (start, stop) => {
+        signal.discardBefore(start)
+        return signal.read(start, stop)
+      },
+      signal.length,
+      nResampled,
+      (chunk) => {
+        output.append(chunk)
+        onProgress(output.length / nResampled)
+      },
+    )
+    return output
+  }
+  const resampleEeg = eegRate !== originalRates.eeg
+  const resampleEmg = emgRate !== originalRates.emg
+  if (resampleEeg || resampleEmg) {
     await run('resample', (onProgress) => {
-      eeg = resample(eeg, (fraction) => onProgress(fraction / 2))
-      emg = resample(emg, (fraction) => onProgress(0.5 + fraction / 2))
+      if (resampleEeg) eeg = resample(eeg, eegResampled, (fraction) => onProgress(fraction / 2))
+      if (resampleEmg) {
+        emg = resample(emg, emgResampled, (fraction) => onProgress(0.5 + fraction / 2))
+      }
     })
   }
-  eeg.resize(length)
-  emg.resize(length)
+  eeg.resize(eegLength)
+  emg.resize(emgLength)
 
   const [spectrogram, frequencyRanges] = await run('spectrogram', (onProgress) =>
     bridge.make_spectrogram(
       (start, stop) => eeg.read(start, stop),
-      length,
-      samplingRate,
+      eegLength,
+      eegRate,
       epochLength,
       onProgress,
     ),
@@ -154,19 +173,23 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   const emgPower = await run('emg', (onProgress) =>
     bridge.make_emg_power(
       (start, stop) => emg.read(start, stop),
-      length,
-      samplingRate,
+      emgLength,
+      emgRate,
       epochLength,
       config,
       onProgress,
     ),
   )
 
+  const describeSignal = (signal: ChunkedSignal): TransferredSignal => ({
+    blocks: signal.blocks,
+    length: signal.length,
+    samplesPerEpoch: signal.length / nEpochs,
+    display: getDisplayScale(signal),
+  })
   return {
-    eeg: { blocks: eeg.blocks, length, display: getDisplayScale(eeg) },
-    emg: { blocks: emg.blocks, length, display: getDisplayScale(emg) },
-    samplingRate,
-    samplesPerEpoch: length / nEpochs,
+    eeg: describeSignal(eeg),
+    emg: describeSignal(emg),
     epochLength,
     labels,
     confidence,

@@ -39,13 +39,24 @@
         <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
         <fieldset>
           <label class="file">
-            <span>Recording <small>CSV or Parquet, with “eeg” and “emg” columns</small></span>
-            <input id="recording" type="file" accept=".csv,.parquet" required />
+            <span>Recording <small>EDF, or CSV/Parquet with “eeg” and “emg” columns</small></span>
+            <input id="recording" type="file" accept=".csv,.parquet,.edf" required />
           </label>
           <label class="file">
             <span>Labels <small>optional CSV, to continue from existing labels</small></span>
             <input id="labels" type="file" accept=".csv" />
           </label>
+          <!-- EDF files contain their sampling rate, so these replace it. See channels.ts. -->
+          <div id="channels" class="row" hidden>
+            <label>
+              <span>EEG channel</span>
+              <select id="eeg-channel" required disabled></select>
+            </label>
+            <label>
+              <span>EMG channel</span>
+              <select id="emg-channel" required disabled></select>
+            </label>
+          </div>
           <div class="row">
             <label>
               <span>Sampling rate (Hz)</span>
@@ -385,8 +396,14 @@
       <h3>Opening a recording</h3>
       <ul>
         <li>
-          Recordings are CSV or Parquet files with one row per sample, and columns named
+          Recordings can be CSV or Parquet files with one row per sample, and columns named
           <code>eeg</code> and <code>emg</code>. Parquet is much faster for long recordings.
+        </li>
+        <li>
+          Recordings can also be EDF or EDF+ files. Choose which channels contain the EEG and EMG.
+          Their sampling rates come from the file, and can be different. Files with gaps in them
+          aren’t supported. Labels are saved to a separate CSV file, and the EDF file never changes.
+          The desktop app can’t open EDF files.
         </li>
         <li>
           To continue from existing labels, also choose a label file. This is a CSV file with one row

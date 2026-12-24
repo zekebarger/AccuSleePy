@@ -1,11 +1,15 @@
 import type { WorkerConfig } from '../config'
+import type { ChannelChoice } from '../readers/edf'
 import type { DisplayScale } from '../signal'
 
 /** Settings and files needed to open a recording */
 export interface OpenRequest {
   recording: File
   labels: File | null
+  /** ignored if the recording is an EDF file, since those contain the sampling rate */
   samplingRate: number
+  /** only for EDF files */
+  channels: ChannelChoice | null
   epochLength: number
   config: WorkerConfig
 }
@@ -20,6 +24,8 @@ export type Stage = 'start' | 'read' | 'resample' | 'spectrogram' | 'emg'
 export interface TransferredSignal {
   blocks: Float32Array<ArrayBuffer>[]
   length: number
+  /** the signals can have different sampling rates, but this is always an integer */
+  samplesPerEpoch: number
   display: DisplayScale
 }
 
@@ -35,9 +41,6 @@ export interface FrequencyRange {
 export interface PreparedRecording {
   eeg: TransferredSignal
   emg: TransferredSignal
-  /** might differ slightly from the original rate, so that epochs have equal lengths */
-  samplingRate: number
-  samplesPerEpoch: number
   epochLength: number
   labels: Int8Array<ArrayBuffer>
   /** how confident the classification model was in each label, from 0 to 1 */
