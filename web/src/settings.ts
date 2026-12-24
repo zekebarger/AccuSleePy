@@ -70,6 +70,7 @@ export class SettingsDialog {
   open(): void {
     this.#show(this.#config)
     this.#dialog.showModal()
+    this.#dialog.scrollTop = 0
   }
 
   #onClick(selector: string, action: () => void): void {
@@ -190,6 +191,5 @@ export class SettingsDialog {
   #showError(error: unknown): void {
     this.#error.textContent = error instanceof Error ? error.message : String(error)
     this.#error.hidden = false
-    this.#error.scrollIntoView({ block: 'nearest' })
   }
 }

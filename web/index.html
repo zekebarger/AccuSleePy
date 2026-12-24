@@ -322,11 +322,21 @@
 
     <dialog id="settings" aria-labelledby="settings-title">
       <form novalidate>
-        <h2 id="settings-title">Settings</h2>
-        <p>
-          These are stored in this browser. Settings files are interchangeable with the desktop
-          app’s <code>config.json</code>.
-        </p>
+        <header>
+          <h2 id="settings-title">Settings</h2>
+          <div class="buttons">
+            <button type="submit" class="primary">Save settings</button>
+            <button type="button" id="cancel-settings">Cancel</button>
+          </div>
+          <p role="alert" class="error" hidden></p>
+        </header>
+        <div class="buttons">
+          <label class="button">
+            Import… <input id="import-settings" type="file" accept=".json" class="visually-hidden" />
+          </label>
+          <button type="button" id="export-settings">Export</button>
+          <button type="button" id="reset-settings">Use defaults</button>
+        </div>
         <h3>Brain states</h3>
         <table>
           <thead>
@@ -346,12 +356,6 @@
             </tr>
           </tfoot>
         </table>
-        <p>
-          <small>
-            “Scored” and “Frequency” are only used for automatic scoring, which isn’t available here
-            yet, but the desktop app needs them.
-          </small>
-        </p>
         <h3>EMG filter</h3>
         <div class="row">
           <label>Lower cutoff (Hz) <input id="filter-lower" type="number" step="any" /></label>
@@ -370,17 +374,6 @@
         <label>
           <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after labeling one
         </label>
-        <p role="alert" class="error" hidden></p>
-        <div class="buttons">
-          <button type="submit" class="primary">Save settings</button>
-          <button type="button" id="cancel-settings">Cancel</button>
-          <span class="spacer"></span>
-          <label class="button">
-            Import… <input id="import-settings" type="file" accept=".json" class="visually-hidden" />
-          </label>
-          <button type="button" id="export-settings">Export</button>
-          <button type="button" id="reset-settings">Use defaults</button>
-        </div>
       </form>
     </dialog>
 
