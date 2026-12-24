@@ -78,6 +78,10 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   )
   let { eeg, emg } = recording
   warnings.push(...recording.warnings)
+  // otherwise, the user might think that their labels were lost
+  if (recording.hasAnnotations && !labelFile) {
+    warnings.push("This file contains annotations, which can't be imported as labels.")
+  }
   const bridge = await run('start', () =>
     getBridge().catch((error) => {
       throw new Error(

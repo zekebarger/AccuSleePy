@@ -170,7 +170,7 @@ test('resample when epochs have a fractional number of samples', async ({ page }
 })
 
 /** Create an EDF file with different sampling rates, and an amplitude like makeRecording(). */
-function makeEdfRecording(name = 'mouse.edf') {
+function makeEdfRecording(name = 'mouse.edf', annotation?: string) {
   const makeChannel = (label: string, samplingRate: number, frequency: number) => ({
     label,
     samplesPerRecord: samplingRate,
@@ -184,7 +184,8 @@ function makeEdfRecording(name = 'mouse.edf') {
     // 125 Hz * 2.5 sec = 312.5 samples, so this one has to be resampled
     makeChannel('EMG', 125, 35),
   ]
-  const buffer = Buffer.from(makeEdf(channels, N_EPOCHS * EPOCH_LENGTH, { type: 'EDF+C' }))
+  const options = { type: 'EDF+C', getAnnotation: () => annotation }
+  const buffer = Buffer.from(makeEdf(channels, N_EPOCHS * EPOCH_LENGTH, options))
   return { name, mimeType: 'application/octet-stream', buffer }
 }
 
@@ -218,6 +219,7 @@ test('open an EDF file', async ({ page }) => {
   await emg.selectOption({ label: 'EMG (125 Hz, uV)' })
   await page.getByRole('button', { name: 'Open' }).click()
   await expect(page.locator('#scoring')).toBeVisible()
+  await expect(page.locator('#warnings')).toBeHidden()
   expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
   // signals with the wrong lengths would cause an error when drawing the last epoch
   const end = await getOverviewPosition(page, 0.999)
@@ -229,6 +231,20 @@ test('open an EDF file', async ({ page }) => {
   await page.goto('./')
   await page.locator('#recording').setInputFiles(makeEdfRecording('other.edf'))
   await expect(eeg.locator('option:checked')).toHaveText('EEG parietal (250 Hz, uV)')
+})
+
+test('mention annotations in EDF files, unless there is a label file', async ({ page }) => {
+  const file = makeEdfRecording('scored.edf', 'Sleep stage W')
+  const warnings = page.locator('#warnings')
+  for (const labels of [undefined, makeLabels(N_EPOCHS)]) {
+    await page.goto('./?performance')
+    await page.locator('#recording').setInputFiles(file)
+    if (labels) await page.locator('#labels').setInputFiles(labels)
+    await page.getByRole('button', { name: 'Open' }).click()
+    await expect(page.locator('#scoring')).toBeVisible()
+    if (labels) await expect(warnings).toBeHidden()
+    else await expect(warnings).toContainText("contains annotations, which can't be imported")
+  }
 })
 
 test('require channels to be selected if their names are unclear', async ({ page }) => {

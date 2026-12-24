@@ -14,6 +14,8 @@ interface Signals {
 export interface Recording extends Signals {
   /** in Hz, or null if the file doesn't say */
   samplingRates: { eeg: number; emg: number } | null
+  /** whether the file contains annotations, which might include labels. We can't import them. */
+  hasAnnotations: boolean
   /** problems that didn't prevent the file from being read */
   warnings: string[]
 }
@@ -135,7 +137,12 @@ async function readFile(
   }
   const isParquet = (await file.slice(0, 4).text()) === 'PAR1'
   const read = isParquet ? readParquetRecording : readCsvRecording
-  return { ...(await read(file, onProgress)), samplingRates: null, warnings: [] }
+  return {
+    ...(await read(file, onProgress)),
+    samplingRates: null,
+    hasAnnotations: false,
+    warnings: [],
+  }
 }
 
 /**

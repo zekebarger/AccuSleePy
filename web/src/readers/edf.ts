@@ -18,8 +18,9 @@ export interface EdfChannel {
 export interface EdfHeader {
   /** channels that contain signals, instead of annotations */
   channels: EdfChannel[]
-  /** location of the start time within each data record, in samples, if there is one */
-  annotationOffset: number | null
+  /** location of each group of annotations within a data record, in samples. The first
+   * one begins with the record's start time. */
+  annotations: { start: number; end: number }[]
   /** whether there might be gaps between data records */
   discontinuous: boolean
   headerBytes: number
@@ -42,6 +43,8 @@ export interface EdfRecording {
   eeg: ChunkedSignal
   emg: ChunkedSignal
   samplingRates: { eeg: number; emg: number }
+  /** whether there are any annotations, besides the start times of data records */
+  hasAnnotations: boolean
   warnings: string[]
 }
 
@@ -123,13 +126,12 @@ export async function readEdfHeader(file: Blob): Promise<EdfHeader> {
   if (sizes.some((size) => !Number.isInteger(size) || size < 0)) throw new Error(DAMAGED)
 
   const channels: EdfChannel[] = []
-  let annotationOffset: number | null = null
+  const annotations: EdfHeader['annotations'] = []
   let recordSamples = 0
   labels.forEach((label, i) => {
     const samplesPerRecord = sizes[i]
     if (label === ANNOTATIONS_LABEL) {
-      // only the first one has the start times
-      annotationOffset ??= recordSamples
+      annotations.push({ start: recordSamples, end: recordSamples + samplesPerRecord })
     } else if (samplesPerRecord > 0) {
       const gain = (physicalMax[i] - physicalMin[i]) / (digitalMax[i] - digitalMin[i])
       channels.push({
@@ -153,7 +155,7 @@ export async function readEdfHeader(file: Blob): Promise<EdfHeader> {
   const nRecords = nRecordsExpected >= 0 ? Math.min(nRecordsExpected, nRecordsFound) : nRecordsFound
   return {
     channels,
-    annotationOffset,
+    annotations,
     discontinuous,
     headerBytes,
     nRecords,
@@ -170,6 +172,19 @@ function parseStartTime(record: Uint8Array): number {
   return /^[-+]\d/.test(time) ? Number(time) : NaN
 }
 
+/**
+ * Check for annotations that contain text.
+ *
+ * Byte 20 comes before and after the text of each annotation, and the last one is
+ * followed by 0. The annotation for a record's start time doesn't have any text.
+ */
+function containsText(annotations: Uint8Array): boolean {
+  return annotations.some((byte, i) => {
+    const next = annotations[i + 1] ?? 0
+    return byte === 20 && next !== 20 && next !== 0
+  })
+}
+
 /** Read two signals from an EDF file. */
 export async function readEdfRecording(
   file: Blob,
@@ -177,7 +192,7 @@ export async function readEdfRecording(
   onProgress: (fraction: number) => void,
 ): Promise<EdfRecording> {
   const header = await readEdfHeader(file)
-  const { headerBytes, nRecords, recordSamples, recordDuration, annotationOffset } = header
+  const { headerBytes, nRecords, recordSamples, recordDuration, annotations } = header
   if (!choice) throw new Error('Choose the EEG and EMG channels')
   const outputs = [choice.eeg, choice.emg].map((index) => {
     const channel = header.channels[index]
@@ -186,13 +201,14 @@ export async function readEdfRecording(
     }
     return { channel, signal: new ChunkedSignal() }
   })
-  if (header.discontinuous && annotationOffset === null) {
+  if (header.discontinuous && annotations.length === 0) {
     throw new Error("This recording might have gaps, but it doesn't say where they are")
   }
 
   const recordBytes = recordSamples * BYTES_PER_SAMPLE
   const chunkRecords = Math.max(Math.floor(CHUNK_SIZE / recordBytes), 1)
   let firstTime = 0
+  let hasAnnotations = false
   for (let first = 0; first < nRecords; first += chunkRecords) {
     const count = Math.min(chunkRecords, nRecords - first)
     const start = headerBytes + first * recordBytes
@@ -200,7 +216,7 @@ export async function readEdfRecording(
 
     if (header.discontinuous) {
       for (let i = 0; i < count; i++) {
-        const position = i * recordBytes + annotationOffset! * BYTES_PER_SAMPLE
+        const position = i * recordBytes + annotations[0].start * BYTES_PER_SAMPLE
         const time = parseStartTime(bytes.subarray(position, (i + 1) * recordBytes))
         if (Number.isNaN(time)) throw new Error(DAMAGED)
         if (first + i === 0) firstTime = time
@@ -212,6 +228,15 @@ export async function readEdfRecording(
           )
         }
       }
+    }
+
+    for (let i = 0; i < count && !hasAnnotations; i++) {
+      const position = i * recordBytes
+      hasAnnotations = annotations.some(({ start, end }) =>
+        containsText(
+          bytes.subarray(position + start * BYTES_PER_SAMPLE, position + end * BYTES_PER_SAMPLE),
+        ),
+      )
     }
 
     // Samples are little-endian, like every computer that runs a supported browser
@@ -243,6 +268,7 @@ export async function readEdfRecording(
     eeg: eeg.signal,
     emg: emg.signal,
     samplingRates: { eeg: eeg.channel.samplingRate, emg: emg.channel.samplingRate },
+    hasAnnotations,
     warnings,
   }
 }

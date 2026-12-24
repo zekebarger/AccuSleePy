@@ -14,12 +14,14 @@ export interface TestFileOptions {
   recordDuration?: number
   /** number of data records, according to the header */
   nRecordsExpected?: number
-  /** the start of the first reserved field. If it's "EDF+D", start times are included. */
+  /** start of the first reserved field. If this is "EDF+C" or "EDF+D", there are annotations. */
   type?: string
   getStartTime?: (record: number) => number
+  /** text of an annotation at the start of a record, if there is one */
+  getAnnotation?: (record: number) => string | undefined
 }
 
-const ANNOTATION_SAMPLES = 16
+const ANNOTATION_SAMPLES = 32
 
 /** Create an EDF file. By default, physical values are 1/10 of the stored values. */
 export function makeEdf(
@@ -68,7 +70,10 @@ export function makeEdf(
   for (let record = 0; record < nRecords; record++) {
     for (const { label, samplesPerRecord, getValue } of signals) {
       if (label === 'EDF Annotations') {
-        const annotation = `+${getStartTime(record)}\x14\x14\0`
+        const time = getStartTime(record)
+        const text = options.getAnnotation?.(record)
+        const event = text ? `+${time}\x15${recordDuration}\x14${text}\x14\0` : ''
+        const annotation = `+${time}\x14\x14\0${event}`
         bytes.set(new TextEncoder().encode(annotation), position * 2)
       } else {
         for (let i = 0; i < samplesPerRecord; i++) {

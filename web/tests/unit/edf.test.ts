@@ -42,7 +42,8 @@ describe('readEdfHeader', () => {
 
 describe('readRecording', () => {
   it.each(['', 'EDF+C', 'EDF+D'])('reads channels with different rates (%s)', async (type) => {
-    const { eeg, emg, samplingRates, warnings } = await read(makeFile({ type }))
+    const { eeg, emg, samplingRates, hasAnnotations, warnings } = await read(makeFile({ type }))
+    expect(hasAnnotations).toBe(false)
     expect(samplingRates).toEqual({ eeg: 200, emg: 100 })
     expect(warnings).toEqual([])
     expect([eeg.length, emg.length]).toEqual([N_RECORDS * 200, N_RECORDS * 100])
@@ -96,6 +97,13 @@ describe('readRecording', () => {
     await expect(read(makeFile({ ...options, getStartTime: gap }))).rejects.toThrow(
       'The first one is 2.00 hours after the start',
     )
+  })
+
+  it.each(['EDF+C', 'EDF+D'])('finds annotations (%s)', async (type) => {
+    const getAnnotation = (record: number) => (record === 30 ? 'Sleep stage W' : undefined)
+    const { hasAnnotations, eeg } = await read(makeFile({ type, getAnnotation }))
+    expect(hasAnnotations).toBe(true)
+    expect(eeg.length).toBe(N_RECORDS * 200)
   })
 
   it('explains other problems', async () => {
