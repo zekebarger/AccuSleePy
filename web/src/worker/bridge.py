@@ -25,6 +25,8 @@ from accusleepy.validation import LABEL_LENGTH_ERROR, validate_and_correct_label
 
 # highest frequency to display by default, in Hz
 SPECTROGRAM_DISPLAY_FREQ = 30
+# EDF files can contain channels with very low sampling rates, like temperature
+MIN_EEG_SAMPLING_RATE = 20
 # percentiles of the spectrogram that map to the ends of the colormap
 SPECTROGRAM_COLOR_PERCENTILES = (2, 98)
 
@@ -34,27 +36,53 @@ def make_reader(read):
     return lambda start, stop: np.asarray(read(start, stop).to_py())
 
 
-def plan_recording(n_samples, sampling_rate, epoch_length, config_json):
-    """Check the settings, and find the size the signals should have"""
+def plan_recording(
+    eeg_samples,
+    eeg_sampling_rate,
+    emg_samples,
+    emg_sampling_rate,
+    epoch_length,
+    config_json,
+):
+    """Check the settings, and find the size the signals should have
+
+    The signals can have different sampling rates, but they'll have the same
+    number of epochs.
+    """
     config = json.loads(config_json)
-    n_resampled, new_sampling_rate = get_resampled_size(
-        n_samples, sampling_rate, epoch_length
+    eeg_resampled, new_eeg_rate = get_resampled_size(
+        eeg_samples, eeg_sampling_rate, epoch_length
+    )
+    emg_resampled, new_emg_rate = get_resampled_size(
+        emg_samples, emg_sampling_rate, epoch_length
     )
     max_emg_freq = config["emg_filter"]["bp_upper"]
-    if new_sampling_rate <= 2 * max_emg_freq:
+    if new_emg_rate <= 2 * max_emg_freq:
         raise ValueError(
-            f"The sampling rate must be higher than {2 * max_emg_freq:g} Hz, because "
-            f"the EMG filter includes frequencies up to {max_emg_freq:g} Hz."
+            f"The EMG sampling rate must be higher than {2 * max_emg_freq:g} Hz, "
+            f"because the EMG filter includes frequencies up to {max_emg_freq:g} Hz."
         )
-    samples_per_epoch = round(new_sampling_rate * epoch_length)
-    length = get_standardized_length(n_resampled, samples_per_epoch)
-    n_epochs = length // samples_per_epoch
+    if new_eeg_rate < MIN_EEG_SAMPLING_RATE:
+        raise ValueError(
+            f"The EEG sampling rate must be at least {MIN_EEG_SAMPLING_RATE} Hz."
+        )
+    eeg_samples_per_epoch = round(new_eeg_rate * epoch_length)
+    emg_samples_per_epoch = round(new_emg_rate * epoch_length)
+    eeg_length = get_standardized_length(eeg_resampled, eeg_samples_per_epoch)
+    n_epochs = eeg_length // eeg_samples_per_epoch
     if n_epochs < config["epochs_to_show"]:
         raise ValueError(
             f"The recording is too short. It must contain at least "
             f"{config['epochs_to_show']} epochs. Check the sampling rate and epoch length."
         )
-    return to_js([n_resampled, new_sampling_rate, length, n_epochs])
+    emg_length = n_epochs * emg_samples_per_epoch
+    return to_js(
+        [
+            n_epochs,
+            [eeg_resampled, new_eeg_rate, eeg_length],
+            [emg_resampled, new_emg_rate, emg_length],
+        ]
+    )
 
 
 def resample(read, n_samples, n_resampled, on_chunk):

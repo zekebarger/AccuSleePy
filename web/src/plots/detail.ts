@@ -36,10 +36,15 @@ interface View {
 export class Detail {
   readonly #state: ScoringState
   readonly #canvas: Canvas
-  readonly #signals: { name: string; signal: ChunkedSignal; display: DisplayScale; view: View }[]
+  readonly #signals: {
+    name: string
+    signal: ChunkedSignal
+    samplesPerEpoch: number
+    display: DisplayScale
+    view: View
+  }[]
   /** buttons displayed on top of each signal */
   readonly #controls: readonly HTMLElement[]
-  readonly #samplesPerEpoch: number
   readonly #epochLength: number
   readonly #brainStates: readonly BrainState[]
 
@@ -60,13 +65,13 @@ export class Detail {
     this.#signals = [
       { name: 'EEG', ...recording.eeg },
       { name: 'EMG', ...recording.emg },
-    ].map(({ name, blocks, length, display }) => ({
+    ].map(({ name, blocks, length, samplesPerEpoch, display }) => ({
       name,
       signal: new ChunkedSignal(blocks, length),
+      samplesPerEpoch,
       display,
       view: { zoom: 1, offset: 0 },
     }))
-    this.#samplesPerEpoch = recording.samplesPerEpoch
     this.#epochLength = recording.epochLength
     this.#brainStates = brainStates
   }
@@ -192,12 +197,9 @@ export class Detail {
   }
 
   #drawSignal(context: CanvasRenderingContext2D, index: number, rect: Rect): void {
-    const { name, signal, display, view } = this.#signals[index]
+    const { name, signal, samplesPerEpoch, display, view } = this.#signals[index]
     const { detail } = this.#state
-    const samples = signal.read(
-      detail.left * this.#samplesPerEpoch,
-      (detail.right + 1) * this.#samplesPerEpoch,
-    )
+    const samples = signal.read(detail.left * samplesPerEpoch, (detail.right + 1) * samplesPerEpoch)
     const yScale = (view.zoom * display.scale * rect.height) / 2
     const middle = rect.y + rect.height / 2
     const yOffset = middle + display.center * yScale - (view.offset * rect.height) / 2

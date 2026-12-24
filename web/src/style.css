@@ -291,6 +291,8 @@ button.dismiss {
 #open label {
   display: grid;
   gap: 5px;
+  /* long channel names shouldn't make their column wider */
+  min-width: 0;
 }
 
 #open label > span {
@@ -316,7 +318,8 @@ button.dismiss {
   gap: 16px;
 }
 
-#open input[type="number"] {
+#open input[type="number"],
+#open select {
   width: 100%;
   padding: 6px 10px;
   border: 1px solid var(--control-border);
@@ -651,20 +654,19 @@ dialog li {
   margin: 4px 0;
 }
 
-dialog small {
-  color: var(--muted);
-}
-
 #recover {
   width: min(440px, calc(100vw - 32px));
 }
 
-#guide header {
+dialog header {
   position: sticky;
   top: -24px;
+  z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin: -24px -28px 0;
   padding: 16px 28px;
   border-bottom: 1px solid var(--border);
@@ -679,6 +681,16 @@ dialog small {
   padding: 5px 16px 5px 0;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
+}
+
+#settings {
+  /* keep the header from covering fields that are focused with the keyboard */
+  scroll-padding-top: 72px;
+}
+
+#settings .error {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 #settings th {
@@ -726,5 +738,5 @@ dialog small {
 }
 
 #settings form > .buttons {
-  margin-top: 20px;
+  margin-top: 16px;
 }

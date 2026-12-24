@@ -1,4 +1,5 @@
 import './style.css'
+import { ChannelPicker } from './channels'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
 import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
 import { RecoveryStore } from './recovery'
@@ -53,6 +54,7 @@ const showPerformance = new URLSearchParams(location.search).has('performance')
 let loadTime = 0
 let openedAt = 0
 
+const channelPicker = new ChannelPicker()
 let config: Config = loadConfig()
 /** what we most recently asked the worker to open */
 let request: (OpenRequest & { config: Config }) | null = null
@@ -111,15 +113,21 @@ function open(newRequest: OpenRequest & { config: Config }): void {
   })
 }
 
-form.addEventListener('submit', (event) => {
+recordingInput.addEventListener('change', () => channelPicker.setFile(recordingInput.files?.[0]))
+
+form.addEventListener('submit', async (event) => {
   event.preventDefault()
+  // the user might have to choose channels, if the recording was only just selected
+  await channelPicker.ready
   const recording = recordingInput.files?.[0]
-  if (!recording) return
+  if (!recording || fieldset.disabled || !form.reportValidity()) return
   startOpening()
+  channelPicker.remember()
   open({
     recording,
     labels: labelsInput.files?.[0] ?? null,
     samplingRate: samplingRateInput.valueAsNumber,
+    channels: channelPicker.choice,
     epochLength: epochLengthInput.valueAsNumber,
     config,
   })
@@ -147,7 +155,7 @@ getElement('open-sample').addEventListener('click', async () => {
       brain_states: DEFAULT_CONFIG.brain_states,
       emg_filter: DEFAULT_CONFIG.emg_filter,
     }
-    open({ recording, labels, samplingRate, epochLength, config: sampleConfig })
+    open({ recording, labels, samplingRate, channels: null, epochLength, config: sampleConfig })
   } catch (error) {
     console.error(error)
     showError("The sample recording couldn't be downloaded. Check your internet connection.")

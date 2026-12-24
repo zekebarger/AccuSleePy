@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { type Download, expect, type Page, test } from '@playwright/test'
 import type { ScoringScreen } from '../../src/scoring'
+import { makeEdf } from '../edf'
 
 declare const window: Window & { accusleepy: { screen: ScoringScreen } }
 
@@ -44,7 +45,7 @@ async function openRecording(
   if (labels) await page.locator('#labels').setInputFiles(labels)
   await page.locator('#sampling-rate').fill(String(samplingRate))
   await page.locator('#epoch-length').fill(String(epochLength))
-  await page.getByRole('button', { name: 'Open' }).click()
+  await page.getByRole('button', { name: 'View recording' }).click()
 }
 
 const fixture = fileURLToPath(new URL('../fixtures/snappy.parquet', import.meta.url))
@@ -168,6 +169,105 @@ test('resample when epochs have a fractional number of samples', async ({ page }
   expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
 })
 
+/** Create an EDF file with different sampling rates, and an amplitude like makeRecording(). */
+function makeEdfRecording(name = 'mouse.edf', annotation?: string) {
+  const makeChannel = (label: string, samplingRate: number, frequency: number) => ({
+    label,
+    samplesPerRecord: samplingRate,
+    getValue: (sample: number) =>
+      Math.round(1000 * Math.sin((2 * Math.PI * frequency * sample) / samplingRate)),
+  })
+  const channels = [
+    makeChannel('EOG', 100, 1),
+    makeChannel('EEG frontal', 250, 6),
+    makeChannel('EEG parietal', 250, 8),
+    // 125 Hz * 2.5 sec = 312.5 samples, so this one has to be resampled
+    makeChannel('EMG', 125, 35),
+  ]
+  const options = { type: 'EDF+C', getAnnotation: () => annotation }
+  const buffer = Buffer.from(makeEdf(channels, N_EPOCHS * EPOCH_LENGTH, options))
+  return { name, mimeType: 'application/octet-stream', buffer }
+}
+
+test('open an EDF file', async ({ page }) => {
+  await disableFilePicker(page)
+  await page.goto('./?performance')
+  const eeg = page.getByLabel('EEG channel')
+  const emg = page.getByLabel('EMG channel')
+  const samplingRate = page.getByLabel('Sampling rate')
+  await samplingRate.fill('500')
+  await expect(eeg).toBeHidden()
+
+  await page.locator('#recording').setInputFiles(makeEdfRecording())
+  await expect(eeg.locator('option:checked')).toHaveText('EEG frontal (250 Hz, uV)')
+  await expect(emg.locator('option:checked')).toHaveText('EMG (125 Hz, uV)')
+  await expect(samplingRate).toBeHidden()
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(violations).toEqual([])
+
+  // other files still need a sampling rate
+  await page.locator('#recording').setInputFiles(recording)
+  await expect(eeg).toBeHidden()
+  await expect(samplingRate).toHaveValue('500')
+  await expect(samplingRate).toBeEnabled()
+
+  await page.locator('#recording').setInputFiles(makeEdfRecording())
+  await eeg.selectOption({ label: 'EEG parietal (250 Hz, uV)' })
+  await emg.selectOption({ label: 'EOG (100 Hz, uV)' })
+  await page.getByRole('button', { name: 'View recording' }).click()
+  await expect(page.getByRole('alert')).toHaveText(/EMG sampling rate must be higher than 100 Hz/)
+  await emg.selectOption({ label: 'EMG (125 Hz, uV)' })
+  await page.getByRole('button', { name: 'View recording' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
+  await expect(page.locator('#warnings')).toBeHidden()
+  expect((await getState(page)).labels).toHaveLength(N_EPOCHS)
+  // signals with the wrong lengths would cause an error when drawing the last epoch
+  const end = await getOverviewPosition(page, 0.999)
+  await page.mouse.click(end.x, end.y)
+  await expect.poll(async () => (await getState(page)).epoch).toBe(N_EPOCHS - 1)
+  await page.keyboard.press('2')
+  expect((await save(page)).suggestedFilename()).toBe('mouse_labels.csv')
+
+  await page.goto('./')
+  await page.locator('#recording').setInputFiles(makeEdfRecording('other.edf'))
+  await expect(eeg.locator('option:checked')).toHaveText('EEG parietal (250 Hz, uV)')
+})
+
+test('mention annotations in EDF files, unless there is a label file', async ({ page }) => {
+  const file = makeEdfRecording('scored.edf', 'Sleep stage W')
+  const warnings = page.locator('#warnings')
+  for (const labels of [undefined, makeLabels(N_EPOCHS)]) {
+    await page.goto('./?performance')
+    await page.locator('#recording').setInputFiles(file)
+    if (labels) await page.locator('#labels').setInputFiles(labels)
+    await page.getByRole('button', { name: 'View recording' }).click()
+    await expect(page.locator('#scoring')).toBeVisible()
+    if (labels) await expect(warnings).toBeHidden()
+    else await expect(warnings).toContainText("contains annotations, which can't be imported")
+  }
+})
+
+test('require channels to be selected if their names are unclear', async ({ page }) => {
+  await page.goto('./')
+  const getValue = (sample: number) => sample % 100
+  const channels = [
+    { label: 'C3-A2', samplesPerRecord: 250, getValue },
+    { label: 'EMG', samplesPerRecord: 250, getValue },
+  ]
+  const buffer = Buffer.from(makeEdf(channels, 150))
+  await page
+    .locator('#recording')
+    .setInputFiles({ name: 'a.edf', mimeType: 'application/octet-stream', buffer })
+  const eeg = page.getByLabel('EEG channel')
+  await expect(eeg.locator('option:checked')).toHaveText('Choose a channel')
+  await page.getByRole('button', { name: 'View recording' }).click()
+  await expect(eeg).toBeFocused()
+  await expect(page.locator('#progress')).toBeHidden()
+  await eeg.selectOption({ index: 1 })
+  await page.getByRole('button', { name: 'View recording' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
+})
+
 test('correct labels that are off by one epoch', async ({ page }) => {
   await openRecording(page, recording, makeLabels(N_EPOCHS - 1))
   await expect(page.locator('#warnings')).toHaveText(/An undefined epoch was added/)
@@ -186,12 +286,12 @@ test('explain errors, then try again', async ({ page }) => {
     mimeType: 'text/csv',
     buffer: Buffer.from(`brain_state\n${'1\n'.repeat(N_EPOCHS - 1)}7\n`),
   })
-  await page.getByRole('button', { name: 'Open', exact: true }).click()
+  await page.getByRole('button', { name: 'View recording' }).click()
   await expect(error).toHaveText(/contains 7, which isn't one of your brain states/)
 
   await page.locator('#labels').setInputFiles([])
   await page.locator('#sampling-rate').fill('90')
-  await page.getByRole('button', { name: 'Open' }).click()
+  await page.getByRole('button', { name: 'View recording' }).click()
   await expect(error).toHaveText(/must be higher than 100 Hz/)
 
   await page.locator('#recording').setInputFiles({
@@ -199,12 +299,12 @@ test('explain errors, then try again', async ({ page }) => {
     mimeType: 'text/csv',
     buffer: Buffer.from(makeRecording('a,b')),
   })
-  await page.getByRole('button', { name: 'Open' }).click()
+  await page.getByRole('button', { name: 'View recording' }).click()
   await expect(error).toHaveText(/no "eeg" column in this file. It contains: "a", "b"/)
 
   await page.locator('#recording').setInputFiles(recording)
   await page.locator('#sampling-rate').fill(String(SAMPLING_RATE))
-  await page.getByRole('button', { name: 'Open' }).click()
+  await page.getByRole('button', { name: 'View recording' }).click()
   await expect(page.locator('#scoring')).toBeVisible()
 })
 
@@ -478,7 +578,7 @@ test('show whether boundaries are visible after going back', async ({ page }) =>
   await page.locator('#recording').setInputFiles(fixture)
   await page.locator('#sampling-rate').fill('200')
   await page.locator('#epoch-length').fill('1')
-  await page.locator('#open').getByRole('button', { name: 'Open' }).click()
+  await page.locator('#open').getByRole('button', { name: 'View recording' }).click()
   await expect(page.locator('#scoring')).toBeVisible()
   await expect(page.locator('#boundaries')).not.toBeChecked()
 })
@@ -911,7 +1011,7 @@ test('try to load Python again if it fails', async ({ page }) => {
   await openRecording(page, fixture, undefined, 200, 1)
   await expect(page.locator('#error')).toContainText("Python couldn't be loaded")
   fail = false
-  await page.locator('#open').getByRole('button', { name: 'Open' }).click()
+  await page.locator('#open').getByRole('button', { name: 'View recording' }).click()
   await expect(page.locator('#scoring')).toBeVisible()
 })
 
@@ -923,6 +1023,15 @@ test('change, import, and export settings', async ({ page }) => {
   await page.getByRole('button', { name: 'Save settings' }).click()
   const error = page.locator('#settings [role=alert]')
   await expect(error).toHaveText('Each brain state needs a different name')
+  // the header stays in place when the settings are scrolled
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 1280, height: 400 })
+  await page.locator('#default-autoscroll').scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Export' })).not.toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 })
+  await expect(error).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize(viewport)
   await page.getByLabel('Name of brain state 0').fill('Artifact')
   await page.locator('#default-epoch-length').fill('5')
   await page.getByRole('button', { name: 'Save settings' }).click()
