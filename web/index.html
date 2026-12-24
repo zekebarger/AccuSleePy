@@ -38,6 +38,10 @@
         <h1>AccuSleePy</h1>
         <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
         <fieldset>
+          <div class="buttons">
+            <button id="open-settings" type="button"><span aria-hidden="true">⚙️</span> Settings</button>
+            <button id="open-sample" type="button">Try a sample recording</button>
+          </div>
           <label class="file">
             <span>Recording <small>EDF, or CSV/Parquet with “eeg” and “emg” columns</small></span>
             <input id="recording" type="file" accept=".csv,.parquet,.edf" required />
@@ -68,8 +72,7 @@
             </label>
           </div>
           <div class="buttons">
-            <button type="submit" class="primary">Open</button>
-            <button id="open-sample" type="button">Try a sample recording</button>
+            <button type="submit" class="primary"><span aria-hidden="true">▶️</span> Open</button>
           </div>
         </fieldset>
         <div id="progress" role="status" hidden>
@@ -85,12 +88,12 @@
       </form>
       <nav>
         <span>
-          <span class="icon" aria-hidden="true">⚙️</span>
-          <button id="open-settings" type="button" class="link">Settings</button>
-        </span>
-        <span>
           <span class="icon" aria-hidden="true">📖</span>
           <button type="button" class="link" data-guide>Guide</button>
+        </span>
+        <span>
+          <span class="icon" aria-hidden="true">📄</span>
+          <a href="https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0224642">Paper</a>
         </span>
         <span>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
