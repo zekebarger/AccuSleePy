@@ -12,7 +12,7 @@ import numpy as np
 from pyodide.ffi import to_js
 
 from accusleepy.brain_state_set import BrainState, BrainStateSet
-from accusleepy.constants import UNDEFINED_LABEL
+from accusleepy.constants import SPECTROGRAM_UPPER_FREQ, UNDEFINED_LABEL
 from accusleepy.preprocessing import (
     clip_emg_power,
     emg_power_chunks,
@@ -23,7 +23,7 @@ from accusleepy.preprocessing import (
 )
 from accusleepy.validation import LABEL_LENGTH_ERROR, validate_and_correct_labels
 
-# highest frequency to display, in Hz
+# highest frequency to display by default, in Hz
 SPECTROGRAM_DISPLAY_FREQ = 30
 # percentiles of the spectrogram that map to the ends of the colormap
 SPECTROGRAM_COLOR_PERCENTILES = (2, 98)
@@ -115,30 +115,32 @@ def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length, con
 
 
 def make_spectrogram(read, n_samples, sampling_rate, epoch_length, on_progress):
-    """Create the spectrogram, with one row per epoch"""
+    """Create the spectrogram, with one row per epoch
+
+    This also returns the two ranges of frequencies that can be displayed: the
+    default, then all of them. Each one has its highest frequency, number of
+    frequencies, and the ends of the colormap.
+    """
     n_epochs = n_samples // round(sampling_rate * epoch_length)
     output = None
     first_epoch = 0
     for spec, f in spectrogram_chunks(
         make_reader(read), n_samples, sampling_rate, epoch_length
     ):
-        n_freqs = np.count_nonzero(f <= SPECTROGRAM_DISPLAY_FREQ)
+        # if the sampling rate is low, the highest frequency is repeated
+        f = np.unique(f)
         if output is None:
-            output = np.empty((n_epochs, n_freqs), dtype=np.float32)
-        output[first_epoch : first_epoch + spec.shape[1]] = spec[:n_freqs].T
+            output = np.empty((n_epochs, f.size), dtype=np.float32)
+        output[first_epoch : first_epoch + spec.shape[1]] = spec[: f.size].T
         first_epoch += spec.shape[1]
         on_progress(first_epoch / n_epochs)
 
-    color_min, color_max = np.percentile(output, SPECTROGRAM_COLOR_PERCENTILES)
-    return to_js(
-        [
-            to_js(output.ravel()),
-            output.shape[1],
-            SPECTROGRAM_DISPLAY_FREQ,
-            color_min,
-            color_max,
-        ]
-    )
+    ranges = []
+    for max_freq in (SPECTROGRAM_DISPLAY_FREQ, SPECTROGRAM_UPPER_FREQ):
+        n_freqs = np.count_nonzero(f <= max_freq)
+        color_range = np.percentile(output[:, :n_freqs], SPECTROGRAM_COLOR_PERCENTILES)
+        ranges.append([min(max_freq, sampling_rate / 2), n_freqs, *color_range])
+    return to_js([to_js(output.ravel()), ranges])
 
 
 def make_emg_power(read, n_samples, sampling_rate, epoch_length, config, on_progress):

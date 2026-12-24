@@ -374,9 +374,11 @@ button.dismiss {
 }
 
 #dismiss-hints {
-  width: 24px;
+  width: auto;
   height: 24px;
   margin-left: auto;
+  padding: 0 8px;
+  font-size: inherit;
 }
 
 #dismiss-hints:hover {
@@ -428,7 +430,6 @@ button.dismiss {
 #detail-container {
   position: relative;
   border: 1px solid var(--border);
-  border-radius: 8px;
   background: var(--plot);
   overflow: hidden;
 }
@@ -498,6 +499,24 @@ button.dismiss {
   background: var(--text);
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* next to the mouse, while it's over the confidence scores */
+#confidence-score {
+  position: absolute;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--page);
+  background: var(--text);
+  transform: translate(12px, -50%);
+  pointer-events: none;
+}
+
+#confidence-score.left {
+  transform: translate(calc(-100% - 12px), -50%);
 }
 
 #detail {

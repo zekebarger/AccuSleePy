@@ -10,6 +10,12 @@ const sources = import.meta.glob<string>(
 type Reader = (start: number, stop: number) => Float32Array
 type ProgressHandler = (fraction: number) => void
 type Floats = Float32Array<ArrayBuffer>
+type FrequencyRangeTuple = [
+  maxFrequency: number,
+  nFrequencies: number,
+  colorMin: number,
+  colorMax: number,
+]
 
 /** Functions defined in bridge.py */
 export interface Bridge {
@@ -43,13 +49,7 @@ export interface Bridge {
     samplingRate: number,
     epochLength: number,
     onProgress: ProgressHandler,
-  ): [
-    spectrogram: Floats,
-    nFrequencies: number,
-    maxFrequency: number,
-    colorMin: number,
-    colorMax: number,
-  ]
+  ): [spectrogram: Floats, ranges: [base: FrequencyRangeTuple, all: FrequencyRangeTuple]]
   make_emg_power(
     read: Reader,
     nSamples: number,

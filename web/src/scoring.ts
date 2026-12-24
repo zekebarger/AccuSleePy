@@ -86,6 +86,7 @@ export class ScoringScreen {
       this.#overlay,
       brightnessControls,
       getElement('zoom-controls'),
+      getElement('confidence-score'),
     )
     const signalControls = [getElement('eeg-controls'), getElement('emg-controls')]
     this.#detail = new Detail(
@@ -104,6 +105,7 @@ export class ScoringScreen {
     })
 
     this.#connectControls()
+    this.#connectSpectrogramOptions(recording.frequencyRanges)
     this.#connectOverview()
     this.#connectDetail()
     window.addEventListener('keydown', (event) => this.#onKeyDown(event))
@@ -192,6 +194,28 @@ export class ScoringScreen {
       this.#requestUpdate(event)
     })
     if (!canOverwriteFiles()) getElement('save').textContent = 'Export labels'
+  }
+
+  /** Let the user choose which frequencies are in the spectrogram, and the scale of its colors. */
+  #connectSpectrogramOptions(ranges: PreparedRecording['frequencyRanges']): void {
+    const overview = this.#overview
+    const allFrequencies = getElement<HTMLInputElement>('all-frequencies')
+    const logScale = getElement<HTMLInputElement>('log-scale')
+    // Firefox remembers whether these were checked before the page was reloaded
+    allFrequencies.checked = false
+    logScale.checked = false
+    allFrequencies.addEventListener('change', (event) => {
+      overview.showAllFrequencies = allFrequencies.checked
+      this.#requestUpdate(event)
+    })
+    logScale.addEventListener('change', (event) => {
+      overview.useLogScale = logScale.checked
+      this.#requestUpdate(event)
+    })
+    // the sampling rate limits the highest frequency
+    const { maxFrequency } = ranges.all
+    getElement('max-frequency').textContent = String(Number(maxFrequency.toFixed(1)))
+    allFrequencies.closest('label')!.hidden = maxFrequency <= ranges.default.maxFrequency
   }
 
   /** Let the user type the number of epochs in the lower plots, or use the field's arrows. */
@@ -290,7 +314,7 @@ export class ScoringScreen {
       // the user can cancel during a drag
       const range = label === null ? null : getRange(event.offsetX)
       this.#overview.setSelection(range && label !== null ? { range, label } : null)
-      this.#overview.setHover(event.offsetX)
+      this.#overview.setHover({ x: event.offsetX, y: event.offsetY })
       this.#requestUpdate(event)
     })
     overlay.addEventListener('pointerup', (event) => {

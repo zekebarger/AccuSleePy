@@ -576,6 +576,13 @@ test('adjust the plots', async ({ page }) => {
   await expect.poll(() => hasChanged('#overview')).toBe(false)
 
   await page.getByRole('button', { name: 'Options' }).click()
+  for (const name of ['Show frequencies up to 64 Hz', 'Use a log scale']) {
+    const option = page.getByRole('checkbox', { name })
+    await option.check()
+    await expect.poll(() => hasChanged('#overview')).toBe(true)
+    await option.uncheck()
+    await expect.poll(() => hasChanged('#overview')).toBe(false)
+  }
   await page.locator('#autoscroll').check()
   await page.keyboard.press('Escape')
   await expect(page.locator('#options')).toBeHidden()
@@ -671,6 +678,51 @@ test('keep confidence scores', async ({ page }) => {
   expect(await readDownload(await save(page))).toBe(format())
 })
 
+test('show confidence scores', async ({ page }) => {
+  // the last epoch doesn't have a score
+  const scores = Array.from({ length: N_EPOCHS }, (_, i) => (i === N_EPOCHS - 1 ? '' : i / 100))
+  await openRecording(page, recording, {
+    name: 'scored.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      `brain_state,confidence_score\n${scores.map((s) => `1,${s}`).join('\n')}\n`,
+    ),
+  })
+  await expect(page.locator('#scoring')).toBeVisible()
+  const score = page.locator('#confidence-score')
+  await expect(score).toBeHidden()
+  const { x: left } = await getOverviewPosition(page, 0)
+  const { x: right } = await getOverviewPosition(page, 1)
+  const { y } = (await page.locator('#overlay').boundingBox())!
+  const hover = (epoch: number, offset = 15) =>
+    page.mouse.move(left + ((right - left) * (epoch + 0.5)) / N_EPOCHS, y + offset)
+
+  await hover(25)
+  await expect(score).toHaveText('0.25')
+  await hover(N_EPOCHS - 2)
+  await expect(score).toHaveText('0.58')
+  // it shouldn't go past the edge
+  const box = (await score.boundingBox())!
+  expect(box.x + box.width).toBeLessThan(right)
+  await hover(N_EPOCHS - 1)
+  await expect(score).toHaveText('No score')
+
+  // only this plot has one
+  await hover(25, 60)
+  await expect(score).toBeHidden()
+  await hover(25)
+  await expect(score).toBeVisible()
+  await page.mouse.move(left - 20, y + 15)
+  await expect(score).toBeHidden()
+})
+
+test('limit the spectrogram to frequencies in the recording', async ({ page }) => {
+  await openRecording(page, recording, undefined, 110, EPOCH_LENGTH)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await page.getByRole('button', { name: 'Options' }).click()
+  await expect(page.getByRole('checkbox', { name: 'up to 55 Hz' })).toBeVisible()
+})
+
 test('only show buttons on the plot that the mouse is over', async ({ page }) => {
   await openRecording(page)
   await expect(page.locator('#scoring')).toBeVisible()
@@ -730,7 +782,7 @@ test('hide the shortcuts below the plots', async ({ page }) => {
   await expect(hints).toBeVisible()
   const getHeight = async () => (await page.locator('#detail').boundingBox())!.height
   const height = await getHeight()
-  await hints.getByRole('button', { name: 'Hide these shortcuts' }).click()
+  await hints.getByRole('button', { name: 'Dismiss' }).click()
   await expect(hints).toBeHidden()
   // the plots should use the space
   expect(await getHeight()).toBeGreaterThan(height)

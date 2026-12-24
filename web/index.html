@@ -194,6 +194,7 @@
             </svg>
           </button>
         </div>
+        <div id="confidence-score" aria-hidden="true" hidden></div>
         <p id="message" role="status" hidden></p>
       </div>
       <div id="splitter" title="Drag to resize the plots"></div>
@@ -238,10 +239,9 @@
           type="button"
           id="dismiss-hints"
           class="dismiss"
-          aria-label="Hide these shortcuts"
           title="Hide these shortcuts. They’re also in the guide."
         >
-          ×
+          Dismiss
         </button>
       </footer>
       <p id="performance" hidden></p>
@@ -250,6 +250,13 @@
         <label><input id="boundaries" type="checkbox" /> Show boundaries between epochs</label>
         <label>
           <input id="autoscroll" type="checkbox" /> Move to the next epoch after labeling one
+        </label>
+        <label>
+          <input id="all-frequencies" type="checkbox" /> Show frequencies up to
+          <span id="max-frequency">64</span> Hz in the spectrogram
+        </label>
+        <label>
+          <input id="log-scale" type="checkbox" /> Use a log scale for the spectrogram’s colors
         </label>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
@@ -393,7 +400,8 @@
       </p>
       <p>
         If the labels came from automatic scoring, their confidence scores are at the top, and the
-        least certain epochs are red. The scores describe the original labels, so they don’t change
+        least certain epochs are red. Point at them to see a score. If there are multiple epochs at
+        that position, it’s the lowest one. The scores describe the original labels, so they don’t change
         when you edit a label.
       </p>
 
@@ -453,6 +461,10 @@
         Point at the spectrogram, EEG, or EMG to see buttons that adjust it. The number above the
         plots is how many epochs the lower plots show. The Options menu has other settings, like dark
         mode.
+      </p>
+      <p>
+        The spectrogram shows frequencies up to 30 Hz, but you can extend it in the Options menu.
+        Higher frequencies have much less power, so they’re easier to see if you also use a log scale.
       </p>
 
       <h3>Saving</h3>
