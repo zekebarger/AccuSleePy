@@ -86,6 +86,7 @@ export class ScoringScreen {
       this.#overlay,
       brightnessControls,
       getElement('zoom-controls'),
+      getElement('confidence-score'),
     )
     const signalControls = [getElement('eeg-controls'), getElement('emg-controls')]
     this.#detail = new Detail(
@@ -104,6 +105,7 @@ export class ScoringScreen {
     })
 
     this.#connectControls()
+    this.#connectSpectrogramOptions(recording.frequencyRanges)
     this.#connectOverview()
     this.#connectDetail()
     window.addEventListener('keydown', (event) => this.#onKeyDown(event))
@@ -164,10 +166,16 @@ export class ScoringScreen {
     }
     const screen = getElement('scoring')
     screen.addEventListener('click', (event) => {
-      const control = (event.target as Element).closest<HTMLElement>(
-        'button, input[type="checkbox"]',
-      )
-      if (!control) return
+      const target = event.target as Element
+      const selector = 'button, input:is([type="checkbox"], [type="radio"])'
+      const control = target.closest<HTMLElement>(selector)
+      if (!control) {
+        // Clicking a label also clicks its control, but WebKit reports that as if the keyboard
+        // was used, and can focus the control afterward. So, wait until that's done.
+        const labeled = target.closest('label')?.control
+        if (labeled?.matches(selector)) setTimeout(() => labeled.blur())
+        return
+      }
       const action = actions[control.dataset.action ?? '']
       if (action) {
         action()
@@ -192,6 +200,29 @@ export class ScoringScreen {
       this.#requestUpdate(event)
     })
     if (!canOverwriteFiles()) getElement('save').textContent = 'Export labels'
+  }
+
+  /** Let the user choose which frequencies are in the spectrogram, and the scale of its colors. */
+  #connectSpectrogramOptions(ranges: PreparedRecording['frequencyRanges']): void {
+    const overview = this.#overview
+    const allFrequencies = getElement<HTMLInputElement>('all-frequencies')
+    const logScale = getElement<HTMLInputElement>('log-scale')
+    // Firefox remembers which of these were checked before the page was reloaded
+    getElement<HTMLInputElement>('default-frequencies').checked = true
+    getElement<HTMLInputElement>('linear-scale').checked = true
+    const rangeGroup = getElement('spectrogram-range')
+    rangeGroup.addEventListener('change', (event) => {
+      overview.showAllFrequencies = allFrequencies.checked
+      this.#requestUpdate(event)
+    })
+    getElement('spectrogram-scale').addEventListener('change', (event) => {
+      overview.useLogScale = logScale.checked
+      this.#requestUpdate(event)
+    })
+    // the sampling rate limits the highest frequency
+    const { maxFrequency } = ranges.all
+    getElement('max-frequency').textContent = String(Number(maxFrequency.toFixed(1)))
+    rangeGroup.hidden = maxFrequency <= ranges.default.maxFrequency
   }
 
   /** Let the user type the number of epochs in the lower plots, or use the field's arrows. */
@@ -290,7 +321,7 @@ export class ScoringScreen {
       // the user can cancel during a drag
       const range = label === null ? null : getRange(event.offsetX)
       this.#overview.setSelection(range && label !== null ? { range, label } : null)
-      this.#overview.setHover(event.offsetX)
+      this.#overview.setHover({ x: event.offsetX, y: event.offsetY })
       this.#requestUpdate(event)
     })
     overlay.addEventListener('pointerup', (event) => {
@@ -375,7 +406,10 @@ export class ScoringScreen {
   #onKeyDown(event: KeyboardEvent): void {
     if (document.querySelector('dialog[open]')) return
     // let the space bar activate buttons
-    if (event.key === ' ' && (event.target as Element).closest('button, input, summary')) return
+    const target = event.target as Element
+    if (event.key === ' ' && target.closest('button, input, summary')) return
+    // let the arrow keys choose between radio buttons
+    if (event.key.startsWith('Arrow') && target.matches('[type="radio"]')) return
 
     const command = getCommand(event)
     if (!command) return

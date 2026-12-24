@@ -576,6 +576,28 @@ test('adjust the plots', async ({ page }) => {
   await expect.poll(() => hasChanged('#overview')).toBe(false)
 
   await page.getByRole('button', { name: 'Options' }).click()
+  for (const [name, original, other] of [
+    ['Spectrogram range:', '30 Hz', '64 Hz'],
+    ['Spectrogram scale:', 'Linear', 'Log'],
+  ]) {
+    const group = page.getByRole('radiogroup', { name })
+    await expect(group.getByRole('radio', { name: original })).toBeChecked()
+    await group.getByText(other).click()
+    await expect.poll(() => hasChanged('#overview')).toBe(true)
+    await group.getByText(original).click()
+    await expect.poll(() => hasChanged('#overview')).toBe(false)
+  }
+  // after using the mouse, the arrow keys should move between epochs
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(async () => (await getState(page)).epoch).toBe(1)
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(async () => (await getState(page)).epoch).toBe(0)
+  // but if the radio buttons are focused, the keys should choose one
+  const logScale = page.getByRole('radio', { name: 'Log' })
+  await page.getByRole('radio', { name: 'Linear' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(logScale).toBeChecked()
+  expect((await getState(page)).epoch).toBe(0)
   await page.locator('#autoscroll').check()
   await page.keyboard.press('Escape')
   await expect(page.locator('#options')).toBeHidden()
@@ -671,6 +693,74 @@ test('keep confidence scores', async ({ page }) => {
   expect(await readDownload(await save(page))).toBe(format())
 })
 
+test('show confidence scores', async ({ page }) => {
+  // the last epoch doesn't have a score
+  const scores = Array.from({ length: N_EPOCHS }, (_, i) => (i === N_EPOCHS - 1 ? '' : i / 100))
+  await openRecording(page, recording, {
+    name: 'scored.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      `brain_state,confidence_score\n${scores.map((s) => `1,${s}`).join('\n')}\n`,
+    ),
+  })
+  await expect(page.locator('#scoring')).toBeVisible()
+  const score = page.locator('#confidence-score')
+  await expect(score).toBeHidden()
+  const { x: left } = await getOverviewPosition(page, 0)
+  const { x: right } = await getOverviewPosition(page, 1)
+  const { y } = (await page.locator('#overlay').boundingBox())!
+  const hover = (epoch: number, offset = 15) =>
+    page.mouse.move(left + ((right - left) * (epoch + 0.5)) / N_EPOCHS, y + offset)
+
+  await hover(25)
+  await expect(score).toHaveText('0.25')
+  await hover(N_EPOCHS - 2)
+  await expect(score).toHaveText('0.58')
+  // it shouldn't go past the edge
+  const box = (await score.boundingBox())!
+  expect(box.x + box.width).toBeLessThan(right)
+  await hover(N_EPOCHS - 1)
+  await expect(score).toHaveText('No score')
+
+  // only this plot has one
+  await hover(25, 60)
+  await expect(score).toBeHidden()
+  await hover(25)
+  await expect(score).toBeVisible()
+  await page.mouse.move(left - 20, y + 15)
+  await expect(score).toBeHidden()
+})
+
+test('limit the spectrogram to frequencies in the recording', async ({ page }) => {
+  await openRecording(page, recording, undefined, 110, EPOCH_LENGTH)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await page.getByRole('button', { name: 'Options' }).click()
+  await expect(page.getByRole('radio', { name: '55 Hz' })).toBeVisible()
+})
+
+test('show the spectrogram when there are multiple epochs per pixel', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 700 })
+  await openRecording(page, recording, undefined, 120, 0.15)
+  await expect(page.locator('#scoring')).toBeVisible()
+  const { epochsPerPixel, nColors } = await page
+    .locator('#overview')
+    .evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas
+      // most of the spectrogram, without the axes
+      const rect = [width * 0.3, height * 0.3, width * 0.6, height * 0.33].map(Math.round)
+      const [x, y, w, h] = rect
+      const { data } = canvas.getContext('2d')!.getImageData(x, y, w, h)
+      // take the margins of the plots into account
+      const plotWidth = (canvas.clientWidth - 108) * devicePixelRatio
+      return {
+        epochsPerPixel: window.accusleepy.screen.state.nEpochs / plotWidth,
+        nColors: new Set(new Uint32Array(data.buffer)).size,
+      }
+    })
+  expect(epochsPerPixel).toBeGreaterThan(2)
+  expect(nColors).toBeGreaterThan(50)
+})
+
 test('only show buttons on the plot that the mouse is over', async ({ page }) => {
   await openRecording(page)
   await expect(page.locator('#scoring')).toBeVisible()
@@ -730,7 +820,7 @@ test('hide the shortcuts below the plots', async ({ page }) => {
   await expect(hints).toBeVisible()
   const getHeight = async () => (await page.locator('#detail').boundingBox())!.height
   const height = await getHeight()
-  await hints.getByRole('button', { name: 'Hide these shortcuts' }).click()
+  await hints.getByRole('button', { name: 'Dismiss' }).click()
   await expect(hints).toBeHidden()
   // the plots should use the space
   expect(await getHeight()).toBeGreaterThan(height)

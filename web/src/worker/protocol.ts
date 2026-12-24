@@ -23,6 +23,15 @@ export interface TransferredSignal {
   display: DisplayScale
 }
 
+/** Part of the spectrogram, starting from 0 Hz */
+export interface FrequencyRange {
+  /** in Hz */
+  maxFrequency: number
+  nFrequencies: number
+  /** power at the ends of the colormap */
+  colorRange: [number, number]
+}
+
 export interface PreparedRecording {
   eeg: TransferredSignal
   emg: TransferredSignal
@@ -37,10 +46,8 @@ export interface PreparedRecording {
   warnings: string[]
   /** power in each epoch: [epoch 0 frequency 0, epoch 0 frequency 1, ...] */
   spectrogram: Float32Array<ArrayBuffer>
-  nFrequencies: number
-  /** highest frequency in the spectrogram, in Hz */
-  maxFrequency: number
-  colorRange: [number, number]
+  /** what the spectrogram can display. These are the same if the sampling rate is very low. */
+  frequencyRanges: { default: FrequencyRange; all: FrequencyRange }
   emgPower: Float32Array<ArrayBuffer>
   /** milliseconds spent on each stage */
   timings: Partial<Record<Stage, number>>

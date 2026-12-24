@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { countDecimals, formatTime, truncate } from '../../src/plots/canvas'
 import { getStateColor, palette, setPalette } from '../../src/plots/colors'
 import { drawLabels } from '../../src/plots/labels'
-import { createLevels } from '../../src/plots/spectrogram'
+import { createLevels, viewAsLog } from '../../src/plots/spectrogram'
 import { decimateForDisplay } from '../../src/plots/trace'
 
 describe('decimateForDisplay', () => {
@@ -35,6 +35,23 @@ describe('createLevels', () => {
     expect([...levels[1].data.slice(0, 4)]).toEqual([1, 2, 5, 6])
     // the last column has nothing to be averaged with
     expect([...levels[1].data.slice(-2)]).toEqual([1024, 1025])
+  })
+})
+
+describe('viewAsLog', () => {
+  it('is close to a logarithm', () => {
+    const data = Float32Array.from({ length: 1000 }, (_, i) => 1e-3 * 1.03 ** i)
+    const logs = viewAsLog(data)
+    data.forEach((value, i) => {
+      // these are the sizes of the parts of a 32-bit floating point number
+      expect(Math.abs(logs[i] / 2 ** 23 - 127 - Math.log2(value))).toBeLessThan(0.09)
+      if (i > 0) expect(logs[i]).toBeGreaterThan(logs[i - 1])
+    })
+  })
+
+  it('puts 0 below every other number', () => {
+    const [zero, small] = viewAsLog(Float32Array.of(0, 1e-30))
+    expect(zero).toBeLessThan(small)
   })
 })
 

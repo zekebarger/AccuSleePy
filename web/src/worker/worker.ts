@@ -3,6 +3,7 @@ import { readLabels } from '../readers/labels'
 import { readRecording } from '../readers/recording'
 import { ChunkedSignal, getDisplayScale } from '../signal'
 import type {
+  FrequencyRange,
   OpenRequest,
   PreparedRecording,
   Stage,
@@ -134,16 +135,21 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   eeg.resize(length)
   emg.resize(length)
 
-  const [spectrogram, nFrequencies, maxFrequency, colorMin, colorMax] = await run(
-    'spectrogram',
-    (onProgress) =>
-      bridge.make_spectrogram(
-        (start, stop) => eeg.read(start, stop),
-        length,
-        samplingRate,
-        epochLength,
-        onProgress,
-      ),
+  const [spectrogram, frequencyRanges] = await run('spectrogram', (onProgress) =>
+    bridge.make_spectrogram(
+      (start, stop) => eeg.read(start, stop),
+      length,
+      samplingRate,
+      epochLength,
+      onProgress,
+    ),
+  )
+  const [defaultRange, allFrequencies] = frequencyRanges.map(
+    ([maxFrequency, nFrequencies, colorMin, colorMax]): FrequencyRange => ({
+      maxFrequency,
+      nFrequencies,
+      colorRange: [colorMin, colorMax],
+    }),
   )
   const emgPower = await run('emg', (onProgress) =>
     bridge.make_emg_power(
@@ -166,9 +172,7 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
     confidence,
     warnings,
     spectrogram,
-    nFrequencies,
-    maxFrequency,
-    colorRange: [colorMin, colorMax],
+    frequencyRanges: { default: defaultRange, all: allFrequencies },
     emgPower,
     timings,
   }

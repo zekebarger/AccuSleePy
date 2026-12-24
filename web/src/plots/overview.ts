@@ -18,12 +18,16 @@ import { SpectrogramImage } from './spectrogram'
 import { drawTrace } from './trace'
 
 const MARKER_HEIGHT = 16
-const CONFIDENCE_HEIGHT = 24
+const CONFIDENCE_HEIGHT = 28
+/** Space needed to the right of the mouse for a confidence score, in pixels */
+const SCORE_WIDTH = 80
 /** Minimum space between frequencies on the spectrogram's axis, in pixels */
 const MIN_FREQUENCY_SPACING = 14
 const TIME_AXIS_HEIGHT = 22
-/** Interval between frequencies on the spectrogram's axis, in Hz */
-const FREQUENCY_INTERVAL = 10
+/** Possible intervals between frequencies on the spectrogram's axis, in Hz */
+const FREQUENCY_INTERVALS = [10, 20]
+/** Distance between the first or last frequency's label and the edge of the spectrogram */
+const FREQUENCY_LABEL_OFFSET = 6
 /** Possible intervals between ticks on the time axis, in seconds */
 const TICK_INTERVALS = [
   1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
@@ -47,17 +51,18 @@ export class Overview {
   /** buttons displayed to the left of the spectrogram */
   readonly #zoomControls: HTMLElement
   readonly #spectrogram: SpectrogramImage
-  /** highest frequency in the spectrogram, in Hz */
-  readonly #maxFrequency: number
+  /** displays the confidence score that the mouse is over */
+  readonly #score: HTMLElement
   readonly #brainStates: readonly BrainState[]
   readonly #confidence: Float64Array | null
   readonly #emgPower: Float32Array
   readonly #emgRange: [number, number]
   readonly #epochLength: number
-  readonly #colorRange: [number, number]
+  /** the lowest confidence score in each column of its plot, or NaN if any are missing */
+  #lowestConfidence = new Float64Array()
   #drawn: { range: EpochRange; labelVersion: number } | null = null
-  /** position of the mouse, in epochs */
-  #hoverX: number | null = null
+  /** position of the mouse, if it's over an epoch */
+  #hover: { x: number; y: number } | null = null
   #selection: Selection | null = null
 
   constructor(
@@ -68,19 +73,15 @@ export class Overview {
     overlay: HTMLCanvasElement,
     controls: HTMLElement,
     zoomControls: HTMLElement,
+    score: HTMLElement,
   ) {
     this.#state = state
     this.#canvas = new Canvas(canvas)
     this.#overlay = new Canvas(overlay)
     this.#controls = controls
     this.#zoomControls = zoomControls
-    this.#spectrogram = new SpectrogramImage(
-      recording.spectrogram,
-      recording.nFrequencies,
-      recording.colorRange,
-    )
-    this.#maxFrequency = recording.maxFrequency
-    this.#colorRange = recording.colorRange
+    this.#score = score
+    this.#spectrogram = new SpectrogramImage(recording.spectrogram, recording.frequencyRanges)
     this.#brainStates = brainStates
     this.#confidence = recording.confidence
     this.#emgPower = recording.emgPower
@@ -150,9 +151,9 @@ export class Overview {
     return Math.min(Math.max(epoch, left), right)
   }
 
-  /** Show which epoch would be selected by a click. */
-  setHover(x: number | null): void {
-    this.#hoverX = x === null || this.getEpochAt(x) === null ? null : x
+  /** Show which epoch would be selected by a click, and its confidence score if that's here. */
+  setHover(position: { x: number; y: number } | null): void {
+    this.#hover = position && this.getEpochAt(position.x) !== null ? position : null
   }
 
   /** Preview a change to the labels. */
@@ -162,13 +163,24 @@ export class Overview {
 
   /** Make the spectrogram brighter (factor < 1) or dimmer (factor > 1). */
   adjustBrightness(factor: number): void {
-    const [min, max] = this.#spectrogram.colorRange
-    this.#spectrogram.colorRange = [min, min + (max - min) * factor]
+    this.#spectrogram.colorRangeFactor *= factor
     this.#drawn = null
   }
 
   resetBrightness(): void {
-    this.#spectrogram.colorRange = this.#colorRange
+    this.#spectrogram.colorRangeFactor = 1
+    this.#drawn = null
+  }
+
+  /** Show every frequency in the spectrogram, or only the default range. */
+  set showAllFrequencies(value: boolean) {
+    this.#spectrogram.showAllFrequencies = value
+    this.#drawn = null
+  }
+
+  /** Use a logarithmic scale for the spectrogram's colors, or a linear one. */
+  set useLogScale(value: boolean) {
+    this.#spectrogram.useLogScale = value
     this.#drawn = null
   }
 
@@ -198,19 +210,28 @@ export class Overview {
     const pixelWidth = spectrogram.width * this.#canvas.pixelRatio
     this.#spectrogram.draw(context, spectrogram, range, pixelWidth)
     drawFrame(context, spectrogram)
-    const maxFrequency = this.#maxFrequency
-    const tickSpacing = (spectrogram.height * FREQUENCY_INTERVAL) / maxFrequency
-    for (let frequency = 0; frequency <= maxFrequency; frequency += FREQUENCY_INTERVAL) {
-      const isEnd = frequency === 0 || frequency === maxFrequency
-      if (!isEnd && tickSpacing < MIN_FREQUENCY_SPACING) continue
-      const y = spectrogram.y + spectrogram.height * (1 - frequency / maxFrequency)
-      // keep the first and last labels within the plot
-      const offset = frequency === 0 ? -5 : frequency === maxFrequency ? 6 : 0
-      const text = frequency === maxFrequency ? `${frequency} Hz` : String(frequency)
-      drawAxisLabel(context, text, y + offset, palette.muted)
-    }
+    this.#drawFrequencyAxis(context, spectrogram)
     this.#drawTimeAxis(context, spectrogram, range)
     this.#drawEmgPower(context, emg, range)
+  }
+
+  #drawFrequencyAxis(context: CanvasRenderingContext2D, rect: Rect): void {
+    const { maxFrequency } = this.#spectrogram.range
+    // keep the first and last labels within the plot
+    const top = rect.y + FREQUENCY_LABEL_OFFSET
+    const bottom = rect.y + rect.height - FREQUENCY_LABEL_OFFSET + 1
+    drawAxisLabel(context, `${Number(maxFrequency.toFixed(1))} Hz`, top, palette.muted)
+    drawAxisLabel(context, '0', bottom, palette.muted)
+
+    const pixelsPerHz = rect.height / maxFrequency
+    const interval = FREQUENCY_INTERVALS.find((i) => i * pixelsPerHz >= MIN_FREQUENCY_SPACING)
+    if (interval === undefined) return
+    for (let frequency = interval; frequency < maxFrequency; frequency += interval) {
+      const y = rect.y + rect.height - frequency * pixelsPerHz
+      // for example, there might not be enough space for both 60 and 64 Hz
+      if (y - top < MIN_FREQUENCY_SPACING) break
+      drawAxisLabel(context, String(frequency), y, palette.muted)
+    }
   }
 
   #drawConfidence(context: CanvasRenderingContext2D, { left, right }: EpochRange): void {
@@ -219,22 +240,25 @@ export class Overview {
     const nEpochs = right - left + 1
     // Show the lowest score in each column, since those epochs need attention
     const nColumns = Math.min(nEpochs, Math.ceil(rect.width * this.#canvas.pixelRatio))
-    const lowest = new Float32Array(nColumns).fill(1)
+    const lowest = new Float64Array(nColumns).fill(1)
     for (let epoch = left; epoch <= right; epoch++) {
       const column = Math.floor(((epoch - left) * nColumns) / nEpochs)
-      // treat missing scores as 0
-      lowest[column] = Math.min(lowest[column], this.#confidence[epoch] || 0)
+      // if any scores are missing, the result is NaN
+      lowest[column] = Math.min(lowest[column], this.#confidence[epoch])
     }
+    this.#lowestConfidence = lowest
+    // draw missing scores as 0
+    const getScore = (column: number) => lowest[column] || 0
     const width = rect.width / nColumns
     const toY = (score: number) => rect.y + (1 - score) * (rect.height - 1)
     for (let column = 0; column < nColumns; column++) {
-      const score = lowest[column]
+      const score = getScore(column)
       const x = rect.x + column * width
       context.fillStyle = getConfidenceColor(score)
       context.fillRect(x, rect.y, width, rect.height)
       // a line that reaches the previous column
       const y = toY(score)
-      const previousY = column > 0 ? toY(lowest[column - 1]) : y
+      const previousY = column > 0 ? toY(getScore(column - 1)) : y
       context.fillStyle = palette.text
       context.fillRect(x, y, width, 1)
       context.fillRect(x, Math.min(y, previousY), Math.min(width, 1), Math.abs(y - previousY) + 1)
@@ -286,16 +310,38 @@ export class Overview {
     drawAxisLabel(context, 'power', rect.y + rect.height / 2 + 7)
   }
 
+  /** If the mouse is over the confidence plot, show the score that's drawn there. */
+  #updateScore(): void {
+    const { confidence: rect } = this.#layout
+    const lowest = this.#lowestConfidence
+    const position = this.#hover
+    const isVisible =
+      this.#confidence !== null &&
+      position !== null &&
+      position.y >= rect.y &&
+      position.y <= rect.y + rect.height
+    this.#score.hidden = !isVisible
+    if (!isVisible) return
+    const column = Math.floor(((position.x - rect.x) / rect.width) * lowest.length)
+    const score = lowest[column]
+    this.#score.textContent = Number.isNaN(score) ? 'No score' : score.toFixed(2)
+    this.#score.style.left = `${position.x}px`
+    this.#score.style.top = `${rect.y + rect.height / 2}px`
+    // stay inside of the plot
+    this.#score.classList.toggle('left', position.x + SCORE_WIDTH > rect.x + rect.width)
+  }
+
   #drawOverlay({ left, right }: EpochRange): void {
     const context = this.#overlay.clear()
     const { labels, spectrogram, emg } = this.#layout
     const pixelsPerEpoch = labels.width / (right - left + 1)
     const toX = (epoch: number) => labels.x + (epoch - left) * pixelsPerEpoch
 
-    if (this.#hoverX !== null) {
+    this.#updateScore()
+    if (this.#hover) {
       context.fillStyle = palette.hover
       for (const { y, height } of [labels, spectrogram, emg]) {
-        context.fillRect(this.#hoverX - 0.5, y, 1, height)
+        context.fillRect(this.#hover.x - 0.5, y, 1, height)
       }
     }
 
