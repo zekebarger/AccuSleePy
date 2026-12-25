@@ -1,8 +1,13 @@
 """Tests for accusleepy/models.py"""
 
+import pytest
 import torch
 
-from accusleepy.constants import IMAGE_HEIGHT
+from accusleepy.constants import (
+    IMAGE_HEIGHT,
+    MAX_EPOCHS_PER_IMG,
+    MIN_EPOCHS_PER_IMG,
+)
 from accusleepy.models import SSANN, load_model, save_model
 from accusleepy.temperature_scaling import ModelWithTemperature
 
@@ -46,6 +51,15 @@ class TestSSANN:
 
         # Output should be (batch_size, n_classes)
         assert output.shape == (batch_size, n_classes)
+
+    def test_image_width_limits(self):
+        """The limits match the image widths that the model accepts"""
+        model = SSANN(n_classes=3)
+        for width in (MIN_EPOCHS_PER_IMG, MAX_EPOCHS_PER_IMG):
+            assert model(torch.zeros(2, 1, IMAGE_HEIGHT, width)).shape == (2, 3)
+        for width in (MIN_EPOCHS_PER_IMG - 1, MAX_EPOCHS_PER_IMG + 1):
+            with pytest.raises(RuntimeError):
+                model(torch.zeros(2, 1, IMAGE_HEIGHT, width))
 
 
 class TestSaveLoadModel:

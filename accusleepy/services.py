@@ -20,6 +20,8 @@ from accusleepy.constants import (
     ANNOTATIONS_FILENAME,
     CALIBRATION_ANNOTATION_FILENAME,
     DEFAULT_MODEL_TYPE,
+    MAX_EPOCHS_PER_IMG,
+    MIN_EPOCHS_PER_IMG,
     MIXTURE_MEAN_COL,
     MIXTURE_SD_COL,
     UNDEFINED_LABEL,
@@ -143,6 +145,15 @@ class TrainingService:
         :return: ServiceResult with status and messages
         """
         result = ServiceResult(success=True)
+
+        if not MIN_EPOCHS_PER_IMG <= epochs_per_img <= MAX_EPOCHS_PER_IMG:
+            return ServiceResult(
+                success=False,
+                error=(
+                    "Number of epochs per image must be between "
+                    f"{MIN_EPOCHS_PER_IMG} and {MAX_EPOCHS_PER_IMG}."
+                ),
+            )
 
         # Validate epochs_per_img for default model type
         if model_type == DEFAULT_MODEL_TYPE and epochs_per_img % 2 == 0:

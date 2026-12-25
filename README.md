@@ -61,7 +61,7 @@ please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
 
 ## Changelog
 
-- Unreleased: Confidence scores are now softmax probabilities. They reflect accuracy better, but are lower than in previous versions
+- Unreleased: Confidence scores are now softmax probabilities. They reflect accuracy better, but are lower than in previous versions. Limit the number of epochs per training image to 15, since training failed with more
 - 0.13.1: Start developing a web app for manual scoring, use less memory for long recordings, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
 - 0.12.0-0.12.2: Bugfixes, more plot interactivity

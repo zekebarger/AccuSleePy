@@ -1273,7 +1273,7 @@ color: rgb(244, 195, 68);</string>
                            <number>9</number>
                           </property>
                           <property name="maximum">
-                           <number>999</number>
+                           <number>15</number>
                           </property>
                           <property name="value">
                            <number>9</number>
