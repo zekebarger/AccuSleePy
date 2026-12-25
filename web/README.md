@@ -79,8 +79,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
   and the modules it needs, which are copied into the page during the build).
   Signals are stored outside of Python, and passed in one chunk at a time.
-- `src/worker/inference.ts` runs classification models with ONNX Runtime, which is only
-  downloaded when someone opens a model. Users open the same `.pth` files as in the
+- `src/worker/inference.ts` runs classification models with ONNX Runtime. Its WebAssembly
+  file is only downloaded when someone opens a model. Users open the same `.pth` files as in the
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.

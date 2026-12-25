@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { type Download, expect, type Page, test } from '@playwright/test'
@@ -1163,6 +1163,20 @@ test('get the same scores as the desktop app', async ({ page }) => {
   expect(confidence).toHaveLength(expected.length)
   const differences = expected.map(([, score], i) => Math.abs(score - confidence[i]))
   expect(Math.max(...differences)).toBeLessThan(0.001)
+})
+
+// Safari runs the worker again if another file imports it, and the second copy doesn't know
+// where Python is. Playwright's version of WebKit doesn't do this, so check the files instead.
+test('never import the worker from another file', async () => {
+  const assets = fileURLToPath(new URL('../../dist/assets/', import.meta.url))
+  const scripts = (await readdir(assets)).filter((name) => name.endsWith('.js'))
+  const workers = scripts.filter((name) => name.startsWith('worker-'))
+  expect(workers).toHaveLength(1)
+  for (const name of scripts) {
+    // the page starts the worker, so it's supposed to have its name
+    if (name.startsWith('index-')) continue
+    expect(await readFile(assets + name, 'utf8'), name).not.toContain(workers[0])
+  }
 })
 
 test('score automatically', async ({ page }) => {
