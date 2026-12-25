@@ -61,8 +61,8 @@ please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
 
 ## Changelog
 
-- 0.14.0: Add automatic scoring to the web app. Confidence scores are now softmax probabilities. They reflect accuracy better, but are lower than in previous versions. Limit the number of epochs per training image to 15, since training failed with more. Bugfixes
-- 0.13.1: Start developing a web app for manual scoring, use less memory for long recordings, bugfixes
+- 0.14.0: Automatic scoring in the web app, more accurate confidence scores, bugfixes
+- 0.13.1: First version of web app, improve memory efficiency, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
 - 0.12.0-0.12.2: Bugfixes, more plot interactivity
 - 0.11.2: Simplify GUI editing
