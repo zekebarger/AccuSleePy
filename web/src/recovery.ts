@@ -7,8 +7,19 @@ const MAX_ENTRIES = 10
 /** How long to wait before storing changes, in milliseconds */
 const DELAY = 500
 
+/** Offset and scale for converting confidence scores to UTF-16 code units, below 0xd800 */
+const CONFIDENCE_OFFSET = 256
+const CONFIDENCE_SCALE = 50_000
+
+export interface StoredLabels {
+  labels: Int8Array
+  confidence: Float64Array | null
+}
+
 export interface RecoveredLabels {
   labels: Int8Array
+  /** undefined if they were stored by an older version of this app */
+  confidence: Float64Array | null | undefined
   /** when they were stored, in milliseconds since 1970 */
   time: number
 }
@@ -17,6 +28,8 @@ interface Entry {
   time: number
   /** one character per epoch: a digit, or "-" if it's undefined */
   labels: string
+  /** also one character per epoch */
+  confidence?: string | null
 }
 
 export function encodeLabels(labels: Int8Array): string {
@@ -29,10 +42,30 @@ export function decodeLabels(text: string): Int8Array {
   )
 }
 
+/** Store confidence scores compactly, since browsers limit the size of their storage. */
+export function encodeConfidence(confidence: Float64Array | null): string | null {
+  if (!confidence) return null
+  return Array.from(confidence, (score) =>
+    Number.isNaN(score)
+      ? ' '
+      : String.fromCharCode(CONFIDENCE_OFFSET + Math.round(score * CONFIDENCE_SCALE)),
+  ).join('')
+}
+
+export function decodeConfidence(text: string): Float64Array {
+  return Float64Array.from(text, (character) =>
+    character === ' ' ? NaN : (character.charCodeAt(0) - CONFIDENCE_OFFSET) / CONFIDENCE_SCALE,
+  )
+}
+
 function parseEntry(text: string | null): Entry | null {
   try {
     const entry = JSON.parse(text ?? 'null')
-    return typeof entry?.time === 'number' && /^[-\d]+$/.test(entry.labels) ? entry : null
+    const isValid =
+      typeof entry?.time === 'number' &&
+      /^[-\d]+$/.test(entry.labels) &&
+      (typeof entry.confidence !== 'string' || entry.confidence.length === entry.labels.length)
+    return isValid ? entry : null
   } catch {
     return null
   }
@@ -53,7 +86,7 @@ export class RecoveryStore {
   readonly #key: string
   readonly #nEpochs: number
   #timer: ReturnType<typeof setTimeout> | null = null
-  #getLabels: (() => Int8Array | null) | null = null
+  #getLabels: (() => StoredLabels | null) | null = null
 
   /**
    * @param nEpochs number of epochs in the recording. This changes if the user enters
@@ -78,7 +111,12 @@ export class RecoveryStore {
     try {
       const entry = parseEntry(localStorage.getItem(this.#key))
       if (entry?.labels.length !== this.#nEpochs) return null
-      return { labels: decodeLabels(entry.labels), time: entry.time }
+      const { time, confidence } = entry
+      return {
+        labels: decodeLabels(entry.labels),
+        confidence: typeof confidence === 'string' ? decodeConfidence(confidence) : confidence,
+        time,
+      }
     } catch (error) {
       console.warn("Couldn't look for unsaved labels:", error)
       return null
@@ -91,7 +129,7 @@ export class RecoveryStore {
    * @param getLabels called when it's time to store the labels. If it returns
    *   null, the labels were definitely saved, so the stored copy is deleted.
    */
-  schedule(getLabels: () => Int8Array | null): void {
+  schedule(getLabels: () => StoredLabels | null): void {
     this.#getLabels = getLabels
     this.#timer ??= setTimeout(() => this.flush(), DELAY)
   }
@@ -103,13 +141,17 @@ export class RecoveryStore {
     const getLabels = this.#getLabels
     this.#getLabels = null
     if (!getLabels) return
-    const labels = getLabels()
-    if (!labels) {
+    const stored = getLabels()
+    if (!stored) {
       this.clear()
       return
     }
     try {
-      const entry: Entry = { time: Date.now(), labels: encodeLabels(labels) }
+      const entry: Entry = {
+        time: Date.now(),
+        labels: encodeLabels(stored.labels),
+        confidence: encodeConfidence(stored.confidence),
+      }
       localStorage.setItem(this.#key, JSON.stringify(entry))
       removeOldEntries(localStorage)
     } catch (error) {

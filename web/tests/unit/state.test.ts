@@ -185,7 +185,7 @@ describe('unsaved changes', () => {
     state.undo()
     expect(state.hasUnsavedChanges).toBe(false)
     state.redo()
-    state.markSaved(state.labels.slice())
+    state.markSaved(state.labels.slice(), null)
     expect(state.hasUnsavedChanges).toBe(false)
     state.undo()
     expect(state.hasUnsavedChanges).toBe(true)
@@ -196,7 +196,7 @@ describe('unsaved changes', () => {
     state.setLabel(1)
     const snapshot = state.labels.slice()
     state.setLabel(2)
-    state.markSaved(snapshot)
+    state.markSaved(snapshot, null)
     expect(state.hasUnsavedChanges).toBe(true)
     state.setLabel(1)
     expect(state.hasUnsavedChanges).toBe(false)
@@ -216,7 +216,7 @@ describe('unsaved changes', () => {
       else if (action < 3) state.redo()
       else if (action < 4) {
         saved = state.labels.slice()
-        state.markSaved(saved)
+        state.markSaved(saved, null)
       } else {
         const left = random(100)
         const right = Math.min(left + random(4), 99)
@@ -228,11 +228,44 @@ describe('unsaved changes', () => {
 
   it('treats restored labels as a change', () => {
     const state = makeState(3)
-    state.replaceLabels(Int8Array.of(1, 2, 3))
+    state.replaceLabels(Int8Array.of(1, 2, 3), null)
     expect(state.hasUnsavedChanges).toBe(true)
     state.undo()
     expect([...state.labels]).toEqual([-1, -1, -1])
-    expect(() => state.replaceLabels(new Int8Array(4))).toThrow()
+    expect(() => state.replaceLabels(new Int8Array(4), null)).toThrow()
+  })
+})
+
+describe('confidence scores', () => {
+  const labels = Int8Array.of(1, 2, 3)
+  const scores = Float64Array.of(0.5, 0.75, 1)
+
+  it('are replaced along with the labels, without changing the current epoch', () => {
+    const state = makeState(3)
+    state.jump(2)
+    state.replaceLabels(labels, scores)
+    expect(state.confidence).toBe(scores)
+    state.setLabel(1)
+    expect(state.confidence).toBe(scores)
+    state.undo()
+    state.jump(1)
+    state.undo()
+    expect(state.confidence).toBeNull()
+    expect([...state.labels]).toEqual([-1, -1, -1])
+    state.redo()
+    expect(state.confidence).toBe(scores)
+    expect(state.epoch).toBe(1)
+  })
+
+  it('count as unsaved changes', () => {
+    const state = new ScoringState(labels.slice(), 3)
+    state.replaceLabels(labels, scores)
+    expect(state.canUndo).toBe(true)
+    expect(state.hasUnsavedChanges).toBe(true)
+    state.markSaved(state.labels.slice(), scores)
+    expect(state.hasUnsavedChanges).toBe(false)
+    state.undo()
+    expect(state.hasUnsavedChanges).toBe(true)
   })
 })
 

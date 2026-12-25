@@ -1,5 +1,5 @@
 // Reads and preprocesses recordings, so that the interface stays responsive.
-import type { ModelInfo } from '../model'
+import { readCalibration } from '../readers/calibration'
 import { readLabels } from '../readers/labels'
 import { readRecording } from '../readers/recording'
 import { ChunkedSignal, getDisplayScale } from '../signal'
@@ -9,6 +9,8 @@ import type {
   OpenRequest,
   PreparedRecording,
   Stage,
+  TaskName,
+  Tasks,
   TransferredSignal,
   WorkerMessage,
   WorkerRequest,
@@ -121,7 +123,6 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
       eegLength,
       eegRate,
       epochLength,
-      config,
     )
     labels = checkedLabels
     confidence = checkedConfidence ?? null
@@ -209,31 +210,99 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   }
 }
 
-/** Read a classification model, and make sure that it runs. */
-async function openModel(file: File): Promise<ModelInfo> {
-  // these can be downloaded at the same time
-  const enginePromise = getEngine().catch((error) => {
-    throw new Error(
-      "The software for automatic scoring couldn't be downloaded. Check your internet " +
-        'connection and try again.',
-      { cause: error },
-    )
-  })
-  const [contents, bridge, engine] = await Promise.all([
-    file.arrayBuffer(),
-    requireBridge(),
-    enginePromise,
-  ])
-  const [infoJSON, height, weights] = bridge.read_model(new Uint8Array(contents))
-  const info = parseModelInfo(infoJSON)
-  const model = new ClassificationModel(engine, info.epochsPerImage, weights)
-  // this fails if the sizes of the layers don't match
-  await model.run(new Uint8Array(height * info.epochsPerImage), height).catch((error) => {
-    throw new Error("This model can't be used, because its layers have unexpected sizes.", {
-      cause: error,
+/** Models that were opened. They're small, and there are rarely more than one or two. */
+const models: { model: ClassificationModel; epochsPerImage: number }[] = []
+
+let lastRun: Promise<unknown> = Promise.resolve()
+
+/** Only run one model at a time. The user can start again before the last run is finished. */
+function runModel(...args: [ClassificationModel, ...Parameters<ClassificationModel['run']>]) {
+  const [model, ...inputs] = args
+  const run = lastRun.then(() => model.run(...inputs))
+  lastRun = run.catch(() => {})
+  return run
+}
+
+type TaskHandlers = {
+  [Name in TaskName]: (
+    input: Tasks[Name]['input'],
+    onProgress: (fraction: number) => void,
+  ) => Promise<Tasks[Name]['output']>
+}
+
+const tasks: TaskHandlers = {
+  /** Read a classification model, and make sure that it runs. */
+  async 'open-model'(file) {
+    // these can be downloaded at the same time
+    const enginePromise = getEngine().catch((error) => {
+      throw new Error(
+        "The software for automatic scoring couldn't be downloaded. Check your internet " +
+          'connection and try again.',
+        { cause: error },
+      )
     })
-  })
-  return info
+    const [contents, bridge, engine] = await Promise.all([
+      file.arrayBuffer(),
+      requireBridge(),
+      enginePromise,
+    ])
+    const [infoJSON, imageHeight, weights] = bridge.read_model(new Uint8Array(contents))
+    const info = parseModelInfo(infoJSON)
+    const { epochsPerImage } = info
+    const model = new ClassificationModel(engine, epochsPerImage, weights)
+    // this fails if the sizes of the layers don't match
+    const image = new Uint8Array(imageHeight * epochsPerImage)
+    await runModel(model, image, imageHeight).catch((error) => {
+      throw new Error("This model can't be used, because its layers have unexpected sizes.", {
+        cause: error,
+      })
+    })
+    const id = models.push({ model, epochsPerImage }) - 1
+    return { id, info }
+  },
+
+  async 'open-calibration'(file) {
+    const bridge = await requireBridge()
+    const calibration = await readCalibration(file)
+    bridge.check_calibration(calibration.means, calibration.sds)
+    return calibration
+  },
+
+  async 'create-calibration'(labels) {
+    const bridge = await requireBridge()
+    const [means, sds] = bridge.create_calibration(labels)
+    return { means, sds }
+  },
+
+  async score(request, onProgress) {
+    const bridge = await requireBridge()
+    const { model, epochsPerImage } = models[request.modelId]
+    const { means, sds } = request.calibration
+    const [image, height] = bridge.create_model_image(means, sds, epochsPerImage)
+    const [labels, confidence] = bridge.create_labels(
+      await runModel(model, image, height, onProgress),
+      request.labels,
+      request.onlyOverwriteUndefined,
+      request.minBoutLength,
+    )
+    return { labels, confidence }
+  },
+}
+
+async function runTask<Name extends TaskName>(
+  id: number,
+  name: Name,
+  input: Tasks[Name]['input'],
+): Promise<void> {
+  try {
+    const output = await tasks[name](input, (fraction) =>
+      post({ type: 'task-progress', id, fraction }),
+    )
+    post({ type: 'task-done', id, output })
+  } catch (error) {
+    console.error(error)
+    post({ type: 'task-error', id, message: describeError(error) })
+  }
 }
 
 self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
@@ -243,13 +312,8 @@ self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
     getBridge().catch(() => {})
     return
   }
-  if (data.type === 'open-model') {
-    try {
-      post({ type: 'model-opened', model: await openModel(data.file) })
-    } catch (error) {
-      console.error(error)
-      post({ type: 'model-error', message: describeError(error) })
-    }
+  if (data.type === 'task') {
+    await runTask(data.id, data.name, data.input)
     return
   }
   try {

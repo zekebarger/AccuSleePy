@@ -658,6 +658,64 @@ dialog li {
   width: min(440px, calc(100vw - 32px));
 }
 
+#automatic {
+  width: min(540px, calc(100vw - 32px));
+}
+
+#automatic fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#automatic fieldset label {
+  display: block;
+  margin: 8px 0;
+}
+
+#automatic .file-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+
+#automatic .file-option label {
+  margin: 0;
+}
+
+#automatic small,
+#calibration-options > p {
+  color: var(--muted);
+}
+
+#automatic small {
+  font-size: inherit;
+}
+
+#model-status:not(.notice) {
+  color: var(--muted);
+}
+
+#min-bout-length {
+  width: 80px;
+  margin-left: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--field);
+}
+
+#automatic-progress progress {
+  width: 100%;
+}
+
+#automatic form > .buttons {
+  margin-top: 18px;
+}
+
 dialog header {
   position: sticky;
   top: -24px;

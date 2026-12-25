@@ -7,6 +7,7 @@ return a Float32Array.
 
 import io
 import json
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
@@ -15,8 +16,19 @@ from pyodide.ffi import to_js
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import (
     IMAGE_HEIGHT,
+    MIXTURE_MEAN_COL,
+    MIXTURE_SD_COL,
     SPECTROGRAM_UPPER_FREQ,
     UNDEFINED_LABEL,
+    UPPER_FREQ,
+)
+from accusleepy.inference import (
+    combine_eeg_emg_features,
+    finalize_labels,
+    format_img,
+    get_mixture_values,
+    interpret_model_output,
+    mixture_z_score_img,
 )
 from accusleepy.model_file import read_model_file
 from accusleepy.preprocessing import (
@@ -27,7 +39,11 @@ from accusleepy.preprocessing import (
     resample_chunks,
     spectrogram_chunks,
 )
-from accusleepy.validation import LABEL_LENGTH_ERROR, validate_and_correct_labels
+from accusleepy.validation import (
+    LABEL_LENGTH_ERROR,
+    check_label_counts,
+    validate_and_correct_labels,
+)
 
 # highest frequency to display by default, in Hz
 SPECTROGRAM_DISPLAY_FREQ = 30
@@ -35,6 +51,22 @@ SPECTROGRAM_DISPLAY_FREQ = 30
 MIN_EEG_SAMPLING_RATE = 20
 # percentiles of the spectrogram that map to the ends of the colormap
 SPECTROGRAM_COLOR_PERCENTILES = (2, 98)
+
+
+@dataclass
+class Recording:
+    """What automatic scoring needs to know about the recording that's open"""
+
+    epoch_length: float
+    brain_state_set: BrainStateSet
+    eeg_sampling_rate: float  # after resampling
+    spectrogram: np.ndarray | None = None  # one row per epoch
+    frequencies: np.ndarray | None = None
+    emg_power: np.ndarray | None = None  # without clipping
+
+
+# this is replaced whenever a recording is opened
+recording = None
 
 
 def make_reader(read):
@@ -55,6 +87,7 @@ def plan_recording(
     The signals can have different sampling rates, but they'll have the same
     number of epochs.
     """
+    global recording
     config = json.loads(config_json)
     eeg_resampled, new_eeg_rate = get_resampled_size(
         eeg_samples, eeg_sampling_rate, epoch_length
@@ -82,6 +115,13 @@ def plan_recording(
             f"{config['epochs_to_show']} epochs. Check the sampling rate and epoch length."
         )
     emg_length = n_epochs * emg_samples_per_epoch
+    recording = Recording(
+        epoch_length,
+        BrainStateSet(
+            [BrainState(**state) for state in config["brain_states"]], UNDEFINED_LABEL
+        ),
+        new_eeg_rate,
+    )
     return to_js(
         [
             n_epochs,
@@ -115,22 +155,19 @@ def find_invalid_label(labels, digits):
     )
 
 
-def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length, config):
+def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length):
     """Validate labels and confidence scores, and correct their length if possible"""
     labels = np.asarray(labels.to_py())
     if confidence is not None:
         confidence = np.asarray(confidence.to_py())
-    brain_states = json.loads(config)["brain_states"]
+    brain_state_set = recording.brain_state_set
     corrected, confidence, message = validate_and_correct_labels(
         labels=labels,
         confidence_scores=confidence,
         samples_in_recording=n_samples,
         sampling_rate=sampling_rate,
         epoch_length=epoch_length,
-        brain_state_set=BrainStateSet(
-            [BrainState(**state) for state in brain_states],
-            UNDEFINED_LABEL,
-        ),
+        brain_state_set=brain_state_set,
     )
     if corrected is None:
         if message == LABEL_LENGTH_ERROR:
@@ -140,7 +177,7 @@ def check_labels(labels, confidence, n_samples, sampling_rate, epoch_length, con
                 f"{n_epochs:,}. Check the sampling rate and epoch length."
             )
         raise ValueError(
-            find_invalid_label(labels, [state["digit"] for state in brain_states])
+            find_invalid_label(labels, [b.digit for b in brain_state_set.brain_states])
             or f"There is a problem with the labels: {message}."
         )
     if confidence is not None:
@@ -168,6 +205,7 @@ def make_spectrogram(read, n_samples, sampling_rate, epoch_length, on_progress):
         output[first_epoch : first_epoch + spec.shape[1]] = spec[: f.size].T
         first_epoch += spec.shape[1]
         on_progress(first_epoch / n_epochs)
+    recording.spectrogram, recording.frequencies = output, f
 
     ranges = []
     for max_freq in (SPECTROGRAM_DISPLAY_FREQ, SPECTROGRAM_UPPER_FREQ):
@@ -193,7 +231,8 @@ def make_emg_power(read, n_samples, sampling_rate, epoch_length, config, on_prog
     ):
         chunks.append(chunk)
         on_progress(sum(map(len, chunks)) / n_epochs)
-    return to_js(clip_emg_power(np.concatenate(chunks)).astype(np.float32))
+    recording.emg_power = np.concatenate(chunks)
+    return to_js(clip_emg_power(recording.emg_power).astype(np.float32))
 
 
 def read_model(contents):
@@ -210,3 +249,78 @@ def read_model(contents):
         for name, values in model.weights.items()
     ]
     return to_js([json.dumps(info), IMAGE_HEIGHT, weights])
+
+
+def create_features():
+    """Get the features that models use, with one column per epoch
+
+    At some sampling rates, there's one more feature than usual (IMAGE_HEIGHT),
+    since the frequencies in the spectrogram are slightly different. Models ignore it.
+    """
+    if recording.eeg_sampling_rate < 2 * UPPER_FREQ:
+        raise ValueError(
+            "Automatic scoring needs an EEG sampling rate of at least "
+            f"{2 * UPPER_FREQ} Hz."
+        )
+    return combine_eeg_emg_features(
+        recording.spectrogram.T, recording.frequencies, recording.emg_power
+    )
+
+
+def create_calibration(labels):
+    """Calculate the mean and standard deviation of each feature, using these labels"""
+    labels = np.asarray(labels.to_py())
+    message = check_label_counts(labels, recording.brain_state_set)
+    if message:
+        raise ValueError(message)
+    means, sds = get_mixture_values(
+        img=create_features(),
+        labels=recording.brain_state_set.convert_digit_to_class(labels),
+        brain_state_set=recording.brain_state_set,
+    )
+    return to_js([to_js(means), to_js(sds)])
+
+
+def check_calibration(means, sds):
+    """Make sure that the contents of a calibration file can be used"""
+    values = np.array([means.to_py(), sds.to_py()])
+    n_features = create_features().shape[0]
+    if values.shape[1] != n_features:
+        raise ValueError(
+            f"This file has {values.shape[1]:,} rows, but this recording needs "
+            f"{n_features}. Use a calibration file from a recording with the same "
+            "sampling rate."
+        )
+    if not np.all(np.isfinite(values)) or np.any(values[1] < 0):
+        raise ValueError(
+            f'Some values in the "{MIXTURE_MEAN_COL}" and "{MIXTURE_SD_COL}" columns '
+            "are missing or invalid."
+        )
+
+
+def create_model_image(means, sds, epochs_per_img):
+    """Create the input for a model, which includes padding, and get its height"""
+    img, _ = mixture_z_score_img(
+        create_features(),
+        brain_state_set=recording.brain_state_set,
+        mixture_means=np.asarray(means.to_py()),
+        mixture_sds=np.asarray(sds.to_py()),
+    )
+    img = format_img(img, epochs_per_img=epochs_per_img, add_padding=True)
+    return to_js([to_js(img.ravel()), img.shape[0]])
+
+
+def create_labels(logits, existing_labels, only_overwrite_undefined, min_bout_length):
+    """Convert the output of a model to labels and confidence scores"""
+    n_classes = recording.brain_state_set.n_classes
+    labels, confidence = interpret_model_output(
+        np.asarray(logits.to_py()).reshape(-1, n_classes), recording.brain_state_set
+    )
+    labels = finalize_labels(
+        labels=labels,
+        existing_labels=np.asarray(existing_labels.to_py()),
+        only_overwrite_undefined=only_overwrite_undefined,
+        epoch_length=recording.epoch_length,
+        min_bout_length=min_bout_length,
+    )
+    return to_js([to_js(labels.astype(np.int8)), to_js(confidence.astype(np.float64))])

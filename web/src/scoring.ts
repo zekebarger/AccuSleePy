@@ -42,7 +42,6 @@ export class ScoringScreen {
   readonly #detail: Detail
   readonly #saver: LabelSaver
   readonly #recovery: RecoveryStore
-  readonly #confidence: Float64Array | null
   readonly #names: Map<number, string>
   readonly #status = getElement('save-status')
   readonly #message = getElement('message')
@@ -69,9 +68,8 @@ export class ScoringScreen {
     recovery: RecoveryStore,
   ) {
     const { brain_states: brainStates } = config
-    this.state = new ScoringState(recording.labels, config.epochs_to_show)
+    this.state = new ScoringState(recording.labels, config.epochs_to_show, recording.confidence)
     this.state.autoscroll = config.autoscroll_state
-    this.#confidence = recording.confidence
     this.#names = new Map(brainStates.map(({ name, digit }) => [digit, name]))
     this.#names.set(UNDEFINED_LABEL, 'Undefined')
     this.#saver = new LabelSaver(labelFilename)
@@ -138,9 +136,16 @@ export class ScoringScreen {
   }
 
   /** Continue from labels that weren't saved last time. */
-  restoreLabels(labels: Int8Array): void {
-    this.state.replaceLabels(labels)
+  restoreLabels(labels: Int8Array, confidence = this.state.confidence): void {
+    this.state.replaceLabels(labels, confidence)
     this.#draw()
+  }
+
+  /** Use labels from a classification model. */
+  applyScores(labels: Int8Array, confidence: Float64Array | null): void {
+    this.state.replaceLabels(labels, confidence)
+    this.#draw()
+    this.#showMessage('Scoring is complete. Undo to go back to your previous labels.')
   }
 
   #connectControls(): void {
@@ -548,7 +553,7 @@ export class ScoringScreen {
    */
   #updateRecovery(): void {
     const { state } = this
-    this.#recovery.schedule(() => (state.hasUnsavedChanges || this.#exported ? state.labels : null))
+    this.#recovery.schedule(() => (state.hasUnsavedChanges || this.#exported ? state : null))
   }
 
   /** Describe the current epoch to screen readers, after the user stops moving. */
@@ -575,10 +580,11 @@ export class ScoringScreen {
     this.#handleLabelChanges()
     this.#saving = true
     const labels = this.state.labels.slice()
+    const { confidence } = this.state
     try {
-      const message = await this.#saver.save(labels, this.#confidence)
+      const message = await this.#saver.save(labels, confidence)
       if (message !== null) {
-        this.state.markSaved(labels)
+        this.state.markSaved(labels, confidence)
         this.#exported = !canOverwriteFiles()
         this.#updateRecovery()
         this.#recovery.flush()

@@ -13,6 +13,17 @@ const decoder = new TextDecoder()
 
 export type ColumnHandler = (values: Float64Array[]) => void
 
+/** Combine groups of values from one column. */
+export function concatenate(chunks: Float64Array[]): Float64Array<ArrayBuffer> {
+  const output = new Float64Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
+  let offset = 0
+  for (const chunk of chunks) {
+    output.set(chunk, offset)
+    offset += chunk.length
+  }
+  return output
+}
+
 /**
  * Convert part of a buffer to a number, or NaN if it is missing or invalid.
  *

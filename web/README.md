@@ -1,6 +1,6 @@
 # AccuSleePy web app
 
-A browser-based interface for labeling recordings, hosted at
+A browser-based interface for labeling recordings manually or automatically, hosted at
 https://accusleep.info. The page is entirely static, and
 recordings never leave the user's computer.
 
@@ -59,10 +59,19 @@ first hour of Mouse01, Day1 from the 4-hour recordings in the
 `scripts/make_sample.py`. If you change it, update `SAMPLE` in `src/main.ts`.
 
 `scripts/make_test_model.py` creates the classification model used by the tests. Its
-weights are random, so its labels are meaningless.
+weights are random, so its labels are meaningless. `scripts/make_expected_scores.py`
+scores the sample recording with the desktop app's code, and a browser test checks that
+the web app gets the same results.
 
 To see how long it takes to load files and update the plots, add `?performance`
 to the URL.
+
+## Trained models
+
+`public/models` has a trained model for each epoch length in `INCLUDED_EPOCH_LENGTHS`
+(in `src/model.ts`), so that people can score recordings without training their own.
+They're the same as the ones available for the desktop app, but `ssann_2(5)s.pth` was
+renamed. They use 9 epochs at a time, and their brain states are REM, wake, and NREM.
 
 ## How it works
 
@@ -74,8 +83,11 @@ to the URL.
   downloaded when someone opens a model. Users open the same `.pth` files as in the
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
-  `scripts/make_model_graph.py` and run it. The interface doesn't use any of this yet.
-- `src/model.ts` checks that a model matches the recording and settings.
+  `scripts/make_model_graph.py` and run it.
+- `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
+  wait for the worker to open models, create calibration files, and score the recording.
+  The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks
+  that a model matches the recording and settings.
 - `src/readers/` reads CSV, Parquet, and EDF files incrementally. The EEG and EMG can
   have different sampling rates in EDF files, and are never resampled to match.
 - `src/channels.ts` has the menus for choosing which channels in an EDF file to use.

@@ -13,6 +13,8 @@ interface Change {
   epoch: number
   previous: Int8Array
   next: Int8Array
+  previousConfidence: Float64Array | null
+  nextConfidence: Float64Array | null
 }
 
 /**
@@ -46,7 +48,12 @@ export class ScoringState {
   overview: EpochRange
   /** epochs visible in the detailed view: EEG and EMG */
   detail: EpochRange
-  /** increases whenever a label changes */
+  /**
+   * How confident the classification model was in each of its labels. This doesn't change when
+   * the user edits a label, but all of it is replaced by automatic scoring.
+   */
+  confidence: Float64Array | null
+  /** increases whenever a label or the confidence scores change */
   labelVersion = 0
   #epochsShown: number
   /** Number of epochs in the overview. Not rounded, so small changes add up. */
@@ -54,12 +61,15 @@ export class ScoringState {
   /** the labels when they were last saved, and how many are different now */
   #savedLabels: Int8Array
   #nUnsaved = 0
+  #savedConfidence: Float64Array | null
   #history: Change[] = []
   /** number of changes in the history that haven't been undone */
   #historyIndex = 0
 
-  constructor(labels: Int8Array, epochsShown: number) {
+  constructor(labels: Int8Array, epochsShown: number, confidence: Float64Array | null = null) {
     this.labels = labels
+    this.confidence = confidence
+    this.#savedConfidence = confidence
     this.nEpochs = labels.length
     this.#savedLabels = labels.slice()
     this.#epochsShown = Math.min(epochsShown, this.nEpochs)
@@ -74,7 +84,7 @@ export class ScoringState {
   }
 
   get hasUnsavedChanges(): boolean {
-    return this.#nUnsaved > 0
+    return this.#nUnsaved > 0 || this.confidence !== this.#savedConfidence
   }
 
   get canUndo(): boolean {
@@ -162,37 +172,38 @@ export class ScoringState {
     this.#change(left, new Int8Array(right - left + 1).fill(label))
   }
 
-  /** Replace all of the labels. Like other changes, this can be undone. */
-  replaceLabels(labels: Int8Array): void {
+  /** Replace all of the labels and confidence scores. Like other changes, this can be undone. */
+  replaceLabels(labels: Int8Array, confidence: Float64Array | null): void {
     if (labels.length !== this.nEpochs) throw new RangeError('Wrong number of labels')
-    this.#change(0, labels.slice())
+    this.#change(0, labels.slice(), confidence)
   }
 
   /** Undo the last change, and go to where it happened. */
   undo(): boolean {
     if (!this.canUndo) return false
-    const { epoch, previous } = this.#history[--this.#historyIndex]
-    this.#apply(epoch, previous)
-    this.jump(epoch)
+    const { epoch, previous, previousConfidence } = this.#history[--this.#historyIndex]
+    this.#apply(epoch, previous, previousConfidence)
+    this.#showChange(epoch, previous.length)
     return true
   }
 
   /** Redo the last change that was undone. */
   redo(): boolean {
     if (!this.canRedo) return false
-    const { epoch, next } = this.#history[this.#historyIndex++]
-    this.#apply(epoch, next)
-    this.jump(epoch)
+    const { epoch, next, nextConfidence } = this.#history[this.#historyIndex++]
+    this.#apply(epoch, next, nextConfidence)
+    this.#showChange(epoch, next.length)
     return true
   }
 
   /**
-   * Remember that these labels were saved.
+   * Remember that these labels and confidence scores were saved.
    *
    * This takes a copy because labels can change while a file is being written.
    */
-  markSaved(savedLabels: Int8Array): void {
+  markSaved(savedLabels: Int8Array, savedConfidence: Float64Array | null): void {
     this.#savedLabels = savedLabels
+    this.#savedConfidence = savedConfidence
     this.#nUnsaved = this.labels.reduce(
       (count, label, i) => count + (label === savedLabels[i] ? 0 : 1),
       0,
@@ -209,24 +220,33 @@ export class ScoringState {
     return false
   }
 
-  #change(epoch: number, next: Int8Array): void {
+  #change(epoch: number, next: Int8Array, nextConfidence = this.confidence): void {
     const previous = this.labels.slice(epoch, epoch + next.length)
-    if (next.every((label, i) => label === previous[i])) return
+    const previousConfidence = this.confidence
+    if (nextConfidence === previousConfidence && next.every((label, i) => label === previous[i])) {
+      return
+    }
     // changes that were undone can't be redone after a new change
     this.#history.length = this.#historyIndex
-    this.#history.push({ epoch, previous, next })
+    this.#history.push({ epoch, previous, next, previousConfidence, nextConfidence })
     if (this.#history.length > UNDO_LIMIT) this.#history.shift()
     this.#historyIndex = this.#history.length
-    this.#apply(epoch, next)
+    this.#apply(epoch, next, nextConfidence)
   }
 
-  #apply(epoch: number, labels: Int8Array): void {
+  /** Go to where a change happened, unless it was the whole recording. */
+  #showChange(epoch: number, length: number): void {
+    if (length < this.nEpochs) this.jump(epoch)
+  }
+
+  #apply(epoch: number, labels: Int8Array, confidence: Float64Array | null): void {
     for (let i = 0; i < labels.length; i++) {
       const saved = this.#savedLabels[epoch + i]
       if (this.labels[epoch + i] !== saved) this.#nUnsaved--
       if (labels[i] !== saved) this.#nUnsaved++
       this.labels[epoch + i] = labels[i]
     }
+    this.confidence = confidence
     this.labelVersion++
   }
 

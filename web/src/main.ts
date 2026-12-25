@@ -1,13 +1,15 @@
 import './style.css'
+import { AutomaticScoringDialog } from './automatic'
 import { ChannelPicker } from './channels'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
 import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
-import { RecoveryStore } from './recovery'
+import { encodeConfidence, RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
 import { connectSplitter } from './splitter'
 import { connectTheme } from './theme'
+import { TaskRunner } from './worker/client'
 import type {
   OpenRequest,
   PreparedRecording,
@@ -61,6 +63,7 @@ let request: (OpenRequest & { config: Config }) | null = null
 
 const worker = new Worker(new URL('./worker/worker.ts', import.meta.url), { type: 'module' })
 const send = (message: WorkerRequest) => worker.postMessage(message)
+const tasks = new TaskRunner(worker)
 send({ type: 'load', pyodideURL: new URL('pyodide/', document.baseURI).href })
 
 function showError(message: string): void {
@@ -162,16 +165,22 @@ getElement('open-sample').addEventListener('click', async () => {
   }
 })
 
+/** Show a message above the plots, or hide it if there's nothing to say. */
+function showWarnings(messages: string[]): void {
+  const warnings = getElement('warnings')
+  warnings.querySelector('span')!.textContent = messages.join(' ')
+  warnings.hidden = messages.length === 0
+}
+
 function showScoringScreen(recording: PreparedRecording): void {
   if (!request) return
   const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
-  const labelName = labelFile?.name ?? `${file.name.replace(/\.[^.]*$/, '')}_labels.csv`
+  const name = file.name.replace(/\.[^.]*$/, '')
+  const labelName = labelFile?.name ?? `${name}_labels.csv`
   // browsers don't tell us which folders these are in
   showFilename('recording-name', file.name)
   showFilename('label-name', labelFile?.name ?? 'New labels')
-  const warnings = getElement('warnings')
-  warnings.querySelector('span')!.textContent = recording.warnings.join(' ')
-  warnings.hidden = recording.warnings.length === 0
+  showWarnings(recording.warnings)
 
   start.hidden = true
   getElement('scoring').hidden = false
@@ -179,6 +188,15 @@ function showScoringScreen(recording: PreparedRecording): void {
   const recovery = new RecoveryStore(file, epochLength, recording.labels.length, digits)
   const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
   connectBackButton(screen)
+  const getLabels = () => screen.state.labels
+  new AutomaticScoringDialog(
+    tasks,
+    { name, epochLength, config: openedConfig, getLabels },
+    ({ labels, confidence, warning }) => {
+      if (warning !== null) showWarnings([warning])
+      screen.applyScores(labels, confidence)
+    },
+  )
   offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
 }
@@ -201,10 +219,13 @@ function connectBackButton(screen: ScoringScreen): void {
 
 /** If the page closed before labels were saved last time, offer to restore them. */
 function offerRecovery(screen: ScoringScreen, recovery: RecoveryStore): void {
-  const { labels } = screen.state
+  const { labels, confidence } = screen.state
   const recovered = recovery.find()
   if (!recovered) return
-  if (recovered.labels.every((label, i) => label === labels[i])) {
+  const hasSameConfidence =
+    recovered.confidence === undefined ||
+    encodeConfidence(recovered.confidence) === encodeConfidence(confidence)
+  if (hasSameConfidence && recovered.labels.every((label, i) => label === labels[i])) {
     recovery.clear()
     return
   }
@@ -215,7 +236,7 @@ function offerRecovery(screen: ScoringScreen, recovery: RecoveryStore): void {
   })
   getElement('recover-restore').addEventListener('click', () => {
     dialog.close()
-    screen.restoreLabels(recovered.labels)
+    screen.restoreLabels(recovered.labels, recovered.confidence)
   })
   getElement('recover-discard').addEventListener('click', () => {
     dialog.close()

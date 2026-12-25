@@ -27,6 +27,11 @@ export interface Config {
   emg_filter: EmgFilter
   epochs_to_show: number
   autoscroll_state: boolean
+  /** options for automatic scoring. The first one is whether to only overwrite undefined epochs. */
+  default_overwrite_setting: boolean
+  save_confidence_setting: boolean
+  /** seconds */
+  default_min_bout_length: number
   [other: string]: unknown
 }
 
@@ -123,7 +128,11 @@ export function validateConfig(value: unknown): Config {
     throw new Error("This doesn't look like an AccuSleePy settings file")
   }
   const config: Record<string, unknown> = { ...DEFAULT_CONFIG, ...value }
-  const { default_epoch_length: epochLength, epochs_to_show: epochsShown } = config
+  const {
+    default_epoch_length: epochLength,
+    epochs_to_show: epochsShown,
+    default_min_bout_length: minBoutLength,
+  } = config
   return {
     ...config,
     brain_states: parseBrainStates(config.brain_states),
@@ -139,6 +148,13 @@ export function validateConfig(value: unknown): Config {
       `The number of epochs to show must be a whole number, and at least ${MIN_EPOCHS_SHOWN}`,
     ),
     autoscroll_state: Boolean(config.autoscroll_state),
+    default_overwrite_setting: Boolean(config.default_overwrite_setting),
+    save_confidence_setting: Boolean(config.save_confidence_setting),
+    default_min_bout_length: check(
+      minBoutLength,
+      typeof minBoutLength === 'number' && Number.isFinite(minBoutLength) && minBoutLength >= 0,
+      'The minimum bout length must be a number',
+    ),
   }
 }
 

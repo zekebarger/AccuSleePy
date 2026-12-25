@@ -1,6 +1,12 @@
 // Checks whether a classification model can score a recording
 import type { BrainState } from './config'
 
+/** Epoch lengths of the trained models in public/models, in seconds */
+export const INCLUDED_EPOCH_LENGTHS = [2.5, 4, 5, 10]
+
+/** Get the location of an included model, relative to the page. */
+export const getIncludedModelPath = (epochLength: number) => `models/ssann_${epochLength}s.pth`
+
 /** What a model file says about the model */
 export interface ModelInfo {
   /** seconds */

@@ -1,4 +1,4 @@
-import { readCsv } from './csv'
+import { concatenate, readCsv } from './csv'
 
 const LABEL_COLUMN = 'brain_state'
 const CONFIDENCE_COLUMN = 'confidence_score'
@@ -6,16 +6,6 @@ const CONFIDENCE_COLUMN = 'confidence_score'
 export interface LabelFile {
   labels: Float64Array
   confidence: Float64Array | null
-}
-
-function concatenate(chunks: Float64Array[]): Float64Array {
-  const output = new Float64Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
-  let offset = 0
-  for (const chunk of chunks) {
-    output.set(chunk, offset)
-    offset += chunk.length
-  }
-  return output
 }
 
 /** Read brain state labels and confidence scores. This doesn't validate them. */
