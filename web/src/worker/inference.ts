@@ -1,5 +1,6 @@
-// Runs classification models with ONNX Runtime. This is only downloaded when someone opens a
-// model, since it's large (about 4 MB, compressed) and isn't needed for manual scoring.
+// Runs classification models with ONNX Runtime. Its WebAssembly file is only downloaded when
+// someone opens a model, since it's large (about 4 MB, compressed) and isn't needed for manual
+// scoring.
 
 import wasmURL from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
 import type { InferenceSession, Tensor } from 'onnxruntime-web/wasm'
