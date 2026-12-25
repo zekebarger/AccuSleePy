@@ -11,11 +11,13 @@ import warnings
 
 import numpy as np
 
+from accusleepy.bouts import enforce_min_bout_length
 from accusleepy.brain_state_set import BrainStateSet
 from accusleepy.constants import (
     ABS_MAX_Z_SCORE,
     DOWNSAMPLING_START_FREQ,
     EMG_COPIES,
+    UNDEFINED_LABEL,
     UPPER_FREQ,
 )
 
@@ -214,3 +216,28 @@ def interpret_model_output(
     relative_logits = logits - np.max(logits, axis=1, keepdims=True)
     confidence_scores = 1 / np.sum(np.exp(relative_logits), axis=1)
     return labels, confidence_scores
+
+
+def finalize_labels(
+    labels: np.ndarray,
+    existing_labels: np.ndarray | None,
+    only_overwrite_undefined: bool,
+    epoch_length: int | float,
+    min_bout_length: int | float,
+) -> np.ndarray:
+    """Combine a model's labels with existing ones, and remove short bouts
+
+    :param labels: brain state labels from interpret_model_output()
+    :param existing_labels: labels the recording already had, if any
+    :param only_overwrite_undefined: only overwrite epochs labeled as undefined
+    :param epoch_length: epoch length, in seconds
+    :param min_bout_length: minimum bout length, in seconds
+    :return: updated brain state labels
+    """
+    if existing_labels is not None and only_overwrite_undefined:
+        labels = np.where(existing_labels != UNDEFINED_LABEL, existing_labels, labels)
+    return enforce_min_bout_length(
+        labels=labels,
+        epoch_length=epoch_length,
+        min_bout_length=min_bout_length,
+    )

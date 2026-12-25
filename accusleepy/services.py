@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from accusleepy.bouts import enforce_min_bout_length
 from accusleepy.brain_state_set import BrainStateSet
 from accusleepy.constants import (
     ANNOTATIONS_FILENAME,
@@ -24,7 +23,6 @@ from accusleepy.constants import (
     MIN_EPOCHS_PER_IMG,
     MIXTURE_MEAN_COL,
     MIXTURE_SD_COL,
-    UNDEFINED_LABEL,
 )
 from accusleepy.fileio import (
     EMGFilter,
@@ -35,7 +33,7 @@ from accusleepy.fileio import (
     load_recording,
     save_labels,
 )
-from accusleepy.inference import get_mixture_values
+from accusleepy.inference import finalize_labels, get_mixture_values
 from accusleepy.models import SSANN
 from accusleepy.signal_processing import (
     create_eeg_emg_image,
@@ -442,15 +440,11 @@ def score_recording_list(
             emg_filter=emg_filter,
         )
 
-        # Overwrite as needed
-        if existing_labels is not None and only_overwrite_undefined:
-            labels[existing_labels != UNDEFINED_LABEL] = existing_labels[
-                existing_labels != UNDEFINED_LABEL
-            ]
-
-        # Enforce minimum bout length
-        labels = enforce_min_bout_length(
+        # Overwrite as needed, and enforce minimum bout length
+        labels = finalize_labels(
             labels=labels,
+            existing_labels=existing_labels,
+            only_overwrite_undefined=only_overwrite_undefined,
             epoch_length=epoch_length,
             min_bout_length=min_bout_length,
         )

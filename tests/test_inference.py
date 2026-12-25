@@ -4,11 +4,13 @@ import subprocess
 import sys
 
 import numpy as np
+import pytest
 
 from accusleepy.constants import EMG_COPIES, IMAGE_HEIGHT
 from accusleepy.inference import (
     combine_eeg_emg_features,
     create_model_input,
+    finalize_labels,
     format_img,
     interpret_model_output,
 )
@@ -56,6 +58,33 @@ def test_interpret_model_output(sample_brain_state_set):
 
     np.testing.assert_array_equal(labels, [0, 2, 0])
     np.testing.assert_allclose(confidence_scores, [0.665241, 0.866813, 0.5], rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "only_overwrite_undefined,min_bout_length,expected",
+    [
+        (False, 2.5, [1, 1, 2, 1, 1, 3]),
+        (False, 5, [1, 1, 1, 1, 1, 3]),
+        (True, 2.5, [3, 1, 2, 1, 2, 3]),
+        # existing labels can also be part of a short bout
+        (True, 5, [3, 1, 1, 2, 2, 3]),
+    ],
+)
+def test_finalize_labels(only_overwrite_undefined, min_bout_length, expected):
+    """Existing labels can be kept, and short bouts can be removed"""
+    existing_labels = np.array([3, -1, -1, -1, 2, -1])
+    original = existing_labels.copy()
+
+    labels = finalize_labels(
+        labels=np.array([1, 1, 2, 1, 1, 3]),
+        existing_labels=existing_labels,
+        only_overwrite_undefined=only_overwrite_undefined,
+        epoch_length=2.5,
+        min_bout_length=min_bout_length,
+    )
+
+    np.testing.assert_array_equal(labels, expected)
+    np.testing.assert_array_equal(existing_labels, original)
 
 
 def test_modules_for_web_app_have_few_dependencies():

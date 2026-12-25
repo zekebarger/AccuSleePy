@@ -75,3 +75,12 @@ def test_odd_number_bout_sequence():
         labels=labels, epoch_length=epoch_length, min_bout_length=min_bout_length
     )
     assert np.array_equal(new_labels, target)
+
+
+def test_long_bout_sequence():
+    """Handle more adjacent short bouts than Python's recursion limit"""
+    labels = np.tile([1, 2], 2000)
+    new_labels = enforce_min_bout_length(
+        labels=labels, epoch_length=1, min_bout_length=2
+    )
+    assert np.array_equal(new_labels, [1] * 2000 + [2] * 2000)
