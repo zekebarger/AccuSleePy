@@ -22,25 +22,23 @@ def find_last_adjacent_bout(sorted_bouts: list[Bout], bout_index: int) -> int:
 
      When running the post-processing step that enforces a minimum duration
      for brain state bouts, there is a special case when bouts below the
-     duration threshold occur consecutively. This function performs a
-     recursive search for the index of a bout at the end of such a sequence.
-     When initially called, bout_index will always be 0. If, for example, the
-     first three bouts in the list are consecutive, the function will return 2.
+     duration threshold occur consecutively. This function finds the index
+     of the bout at the end of such a sequence. If, for example, bout_index is
+     0 and the first three bouts in the list are consecutive, the function will
+     return 2.
 
     :param sorted_bouts: list of brain state bouts, sorted by start time
     :param bout_index: index of the bout in question
     :return: index of the last consecutive same-length bout
     """
-    # if we're at the end of the bout list, stop
-    if bout_index == len(sorted_bouts) - 1:
-        return bout_index
-
-    # if there is an adjacent bout
-    if sorted_bouts[bout_index].end_index == sorted_bouts[bout_index + 1].start_index:
-        # look for more adjacent bouts using that one as a starting point
-        return find_last_adjacent_bout(sorted_bouts, bout_index + 1)
-    else:
-        return bout_index
+    # there can be thousands of these, which is too many for a recursive search
+    while (
+        bout_index < len(sorted_bouts) - 1
+        and sorted_bouts[bout_index].end_index
+        == sorted_bouts[bout_index + 1].start_index
+    ):
+        bout_index += 1
+    return bout_index
 
 
 def find_short_bouts(

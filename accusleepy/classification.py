@@ -14,12 +14,14 @@ from tqdm import trange
 import accusleepy.constants as c
 from accusleepy.brain_state_set import BrainStateSet
 from accusleepy.fileio import EMGFilter, Hyperparameters
-from accusleepy.models import SSANN
-from accusleepy.signal_processing import (
-    create_eeg_emg_image,
+from accusleepy.inference import (
+    create_model_input,
     format_img,
+    interpret_model_output,
     mixture_z_score_img,
 )
+from accusleepy.models import SSANN
+from accusleepy.signal_processing import create_eeg_emg_image
 
 
 class AccuSleepImageDataset(Dataset):
@@ -176,20 +178,9 @@ def score_recording(
     )
     img = format_img(img=img, epochs_per_img=epochs_per_img, add_padding=True)
 
-    # create dataset for inference
-    images = []
-    for i in range(img.shape[1] - epochs_per_img + 1):
-        images.append(img[:, i : (i + epochs_per_img)].astype("float32"))
-    images = torch.from_numpy(np.array(images))
-    images = images[:, None, :, :]  # add channel
-    images = images.to(device)
-
     # perform classification
+    images = torch.from_numpy(create_model_input(img, epochs_per_img)).to(device)
     with torch.no_grad():
-        outputs = model(images)
-        logits, predicted = torch.max(outputs, 1)
+        logits = model(images).cpu().numpy()
 
-    labels = brain_state_set.convert_class_to_digit(predicted.cpu().numpy())
-    confidence_scores = 1 / (1 + np.e ** (-logits.cpu().numpy()))
-
-    return labels, confidence_scores
+    return interpret_model_output(logits, brain_state_set)

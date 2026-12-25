@@ -80,8 +80,11 @@ class TestTrainingSettings:
 
         window.ui.image_number_input.setValue(15)
         assert window.training.epochs_per_img == 15
+        window.ui.image_number_input.setValue(13)
+        assert window.training.epochs_per_img == 13
+        # models can't use images wider than this
         window.ui.image_number_input.setValue(17)
-        assert window.training.epochs_per_img == 17
+        assert window.training.epochs_per_img == 15
         window.close()
 
     def test_calibration_checkbox_toggles_spinbox(self, qtbot):

@@ -1,4 +1,5 @@
 import type { WorkerConfig } from '../config'
+import type { ModelInfo } from '../model'
 import type { ChannelChoice } from '../readers/edf'
 import type { DisplayScale } from '../signal'
 
@@ -14,9 +15,42 @@ export interface OpenRequest {
   config: WorkerConfig
 }
 
+/** The mean and standard deviation of each feature, for one subject */
+export interface Calibration {
+  means: Float64Array<ArrayBuffer>
+  sds: Float64Array<ArrayBuffer>
+}
+
+export interface ScoringRequest {
+  /** from the "open-model" task */
+  modelId: number
+  calibration: Calibration
+  /** the current labels */
+  labels: Int8Array
+  onlyOverwriteUndefined: boolean
+  /** seconds */
+  minBoutLength: number
+}
+
+/** Things the worker can do after a recording is open, with their inputs and outputs */
+export interface Tasks {
+  'open-model': { input: Blob; output: { id: number; info: ModelInfo } }
+  'open-calibration': { input: File; output: Calibration }
+  /** the input is the current labels */
+  'create-calibration': { input: Int8Array; output: Calibration }
+  score: {
+    input: ScoringRequest
+    output: { labels: Int8Array<ArrayBuffer>; confidence: Float64Array<ArrayBuffer> }
+  }
+}
+
+export type TaskName = keyof Tasks
+
 /** Messages to the worker */
 export type WorkerRequest =
-  { type: 'load'; pyodideURL: string } | { type: 'open'; request: OpenRequest }
+  | { type: 'load'; pyodideURL: string }
+  | { type: 'open'; request: OpenRequest }
+  | { type: 'task'; id: number; name: TaskName; input: Tasks[TaskName]['input'] }
 
 export type Stage = 'start' | 'read' | 'resample' | 'spectrogram' | 'emg'
 
@@ -62,3 +96,6 @@ export type WorkerMessage =
   | { type: 'progress'; stage: Stage; fraction: number }
   | { type: 'opened'; recording: PreparedRecording }
   | { type: 'error'; message: string }
+  | { type: 'task-progress'; id: number; fraction: number }
+  | { type: 'task-done'; id: number; output: Tasks[TaskName]['output'] }
+  | { type: 'task-error'; id: number; message: string }

@@ -770,7 +770,7 @@ class Ui_PrimaryWindow:
         )
         self.image_number_input.setSizePolicy(sizePolicy1)
         self.image_number_input.setMinimum(9)
-        self.image_number_input.setMaximum(999)
+        self.image_number_input.setMaximum(15)
         self.image_number_input.setValue(9)
 
         self.horizontalLayout_5.addWidget(self.image_number_input)

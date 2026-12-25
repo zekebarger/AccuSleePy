@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decodeLabels, encodeLabels, RecoveryStore } from '../../src/recovery'
+import {
+  decodeConfidence,
+  decodeLabels,
+  encodeConfidence,
+  encodeLabels,
+  RecoveryStore,
+} from '../../src/recovery'
 
 /** The parts of the Storage interface that we need */
 class FakeStorage {
@@ -36,10 +42,41 @@ describe('RecoveryStore', () => {
     expect(decodeLabels('0-93')).toEqual(labels)
   })
 
+  it('encodes confidence scores', () => {
+    const scores = Float64Array.from({ length: 1001 }, (_, i) => i / 1000)
+    scores[5] = NaN
+    const text = encodeConfidence(scores)!
+    const decoded = decodeConfidence(JSON.parse(JSON.stringify(text)))
+    expect(text).toHaveLength(scores.length)
+    // these characters have to come in pairs, so they can't be stored
+    expect(text).not.toMatch(/[\ud800-\udfff]/)
+    expect(decoded[5]).toBeNaN()
+    for (const [i, score] of scores.entries()) {
+      if (i !== 5) expect(decoded[i]).toBeCloseTo(score, 5)
+    }
+    expect(encodeConfidence(null)).toBeNull()
+  })
+
+  it('stores confidence scores, unless there are none', () => {
+    const store = makeStore(2)
+    const labels = Int8Array.of(1, 2)
+    store.schedule(() => ({ labels, confidence: Float64Array.of(0.25, 1) }))
+    store.flush()
+    expect(store.find()?.confidence).toEqual(Float64Array.of(0.25, 1))
+    store.schedule(() => ({ labels, confidence: null }))
+    store.flush()
+    expect(store.find()?.confidence).toBeNull()
+
+    // older versions didn't store these
+    const [[key, entry]] = storage.items
+    storage.items.set(key, JSON.stringify({ ...JSON.parse(entry), confidence: undefined }))
+    expect(store.find()).toMatchObject({ labels, confidence: undefined })
+  })
+
   it('stores the latest labels after a short delay', () => {
     const labels = Int8Array.of(1, -1)
     const store = makeStore(2)
-    store.schedule(() => labels)
+    store.schedule(() => ({ labels, confidence: null }))
     expect(store.find()).toBeNull()
     labels[1] = 2
     vi.runAllTimers()
@@ -48,7 +85,7 @@ describe('RecoveryStore', () => {
 
   it('only finds labels for the same recording and settings', () => {
     const store = makeStore(2)
-    store.schedule(() => Int8Array.of(1, 2))
+    store.schedule(() => ({ labels: Int8Array.of(1, 2), confidence: null }))
     store.flush()
     expect(makeStore(2, 'a.csv', [3, 2, 1]).find()).not.toBeNull()
     expect(makeStore(3, 'a.csv').find()).toBeNull()
@@ -59,7 +96,7 @@ describe('RecoveryStore', () => {
   it('keeps labels if the recording is opened with the wrong sampling rate', () => {
     for (const labels of [Int8Array.of(1, 2, 3), Int8Array.of(3, 3)]) {
       const store = makeStore(labels.length)
-      store.schedule(() => labels)
+      store.schedule(() => ({ labels, confidence: null }))
       store.flush()
     }
     expect(makeStore(3).find()?.labels).toEqual(Int8Array.of(1, 2, 3))
@@ -67,7 +104,7 @@ describe('RecoveryStore', () => {
 
   it('deletes labels once they are saved', () => {
     const store = makeStore(1)
-    store.schedule(() => Int8Array.of(1))
+    store.schedule(() => ({ labels: Int8Array.of(1), confidence: null }))
     store.flush()
     store.schedule(() => null)
     store.flush()
@@ -79,7 +116,7 @@ describe('RecoveryStore', () => {
     for (let i = 0; i < 15; i++) {
       vi.advanceTimersByTime(1000)
       const store = makeStore(1, `${i}.csv`)
-      store.schedule(() => Int8Array.of(1))
+      store.schedule(() => ({ labels: Int8Array.of(1), confidence: null }))
       store.flush()
     }
     expect(storage.length).toBe(11)
@@ -90,7 +127,7 @@ describe('RecoveryStore', () => {
   it('ignores damaged entries, and problems with storage', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const store = makeStore(1)
-    store.schedule(() => Int8Array.of(1))
+    store.schedule(() => ({ labels: Int8Array.of(1), confidence: null }))
     store.flush()
     storage.items.forEach((_, key) => storage.items.set(key, '{"labels":'))
     expect(store.find()).toBeNull()
@@ -98,7 +135,7 @@ describe('RecoveryStore', () => {
     storage.setItem = () => {
       throw new DOMException('full', 'QuotaExceededError')
     }
-    store.schedule(() => Int8Array.of(1))
+    store.schedule(() => ({ labels: Int8Array.of(1), confidence: null }))
     expect(() => store.flush()).not.toThrow()
   })
 })

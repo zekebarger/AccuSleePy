@@ -45,6 +45,10 @@ IMAGE_HEIGHT = (
     + len(np.arange(DOWNSAMPLING_START_FREQ, UPPER_FREQ, 2 / MIN_WINDOW_LEN))
     + EMG_COPIES
 )
+# Range of widths in pixels (that is, numbers of epochs) of training images that
+# work with the size of the last layer in SSANN. The GUI has its own limits.
+MIN_EPOCHS_PER_IMG = 8
+MAX_EPOCHS_PER_IMG = 15
 
 # classification model types
 DEFAULT_MODEL_TYPE = "default"  # current epoch is centered

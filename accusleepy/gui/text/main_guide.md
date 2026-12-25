@@ -126,8 +126,9 @@ To train a new model on your own data:
     recording. Calibration files are not required.
 2. Click the "Model training" tab
 3. Choose the number of epochs to consider when scoring each epoch.
-    This will be the width, in pixels, of the training images.
-    For "default" type models, this must be an odd number. Generally,
+    This will be the width, in pixels, of the training images. It can
+    be from 9 to 15. For "default" type models, this must be an odd
+    number. Generally,
     about 30 seconds worth of data is enough.
 4. Choose whether to create a "default" or "real-time"-type model.
     Scoring recordings with the AccuSleePy interface requires a

@@ -183,6 +183,7 @@ function makeEdfRecording(name = 'mouse.edf', annotation?: string) {
     makeChannel('EEG parietal', 250, 8),
     // 125 Hz * 2.5 sec = 312.5 samples, so this one has to be resampled
     makeChannel('EMG', 125, 35),
+    makeChannel('Motion', 50, 1),
   ]
   const options = { type: 'EDF+C', getAnnotation: () => annotation }
   const buffer = Buffer.from(makeEdf(channels, N_EPOCHS * EPOCH_LENGTH, options))
@@ -1131,6 +1132,257 @@ test('restore labels after closing the page without saving', async ({ page }) =>
   await expect(dialog).toBeHidden()
 })
 
+const testModel = fileURLToPath(new URL('../fixtures/model.pth', import.meta.url))
+const automaticButton = (page: Page) => page.getByRole('button', { name: 'Score automatically' })
+const scoreButton = (page: Page) => page.getByRole('button', { name: 'Score', exact: true })
+
+const getConfidence = (page: Page) =>
+  page.evaluate(() => {
+    const { confidence } = window.accusleepy.screen.state
+    return confidence && [...confidence]
+  })
+
+test('get the same scores as the desktop app', async ({ page }) => {
+  await page.goto('./?performance')
+  await page.getByRole('button', { name: 'Try a sample recording' }).click()
+  await automaticButton(page).click()
+  await expect(page.getByLabel('Minimum bout length')).toHaveValue('5')
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  await expect(page.locator('#warnings')).toBeHidden()
+
+  // created by scripts/make_expected_scores.py
+  const file = await readFile(new URL('../fixtures/sample_scores.csv', import.meta.url), 'utf8')
+  const expected = file
+    .trim()
+    .split('\n')
+    .slice(1)
+    .map((line) => line.split(',').map(Number))
+  expect((await getState(page)).labels).toEqual(expected.map(([label]) => label))
+  const confidence = (await getConfidence(page))!
+  expect(confidence).toHaveLength(expected.length)
+  const differences = expected.map(([, score], i) => Math.abs(score - confidence[i]))
+  expect(Math.max(...differences)).toBeLessThan(0.001)
+})
+
+test('score automatically', async ({ page }) => {
+  await disableFilePicker(page)
+  const downloads: string[] = []
+  page.on('request', (request) => {
+    if (/ort-wasm.*\.wasm/.test(request.url())) downloads.push(request.url())
+  })
+  await openRecording(page, recording, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  const { labels: original } = await getState(page)
+  // this is large, so it should only be downloaded when it's needed
+  expect(downloads).toEqual([])
+
+  // if that fails, scoring should try again
+  await page.route('**/ort-wasm*.wasm', (route) => route.abort())
+  await automaticButton(page).click()
+  const dialog = page.locator('#automatic')
+  const error = dialog.getByRole('alert')
+  await expect(error).toHaveText(/Check your internet connection/)
+  await expect(page.locator('#label-counts')).toHaveText('REM: 20, Wake: 20, NREM: 20')
+  await expect(page.getByLabel('Included model for 2.5-second epochs')).toBeChecked()
+  await page.unroute('**/ort-wasm*.wasm')
+
+  await page.getByLabel('Minimum bout length').fill('2')
+  await scoreButton(page).click()
+  await expect(error).toHaveText(/must be at least 2.5 seconds/)
+  await page.getByLabel('Minimum bout length').fill('2.5')
+  await scoreButton(page).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#message')).toHaveText(/Scoring is complete/)
+  await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
+  const { labels: scored } = await getState(page)
+  expect(scored).not.toEqual(original)
+  expect(scored.every((label) => [1, 2, 3].includes(label))).toBe(true)
+  const confidence = (await getConfidence(page))!
+  expect(confidence.every((score) => score > 1 / 3 - 1e-6 && score <= 1)).toBe(true)
+
+  // the plots have to make space for the confidence scores, then remove it
+  const getTop = async () => (await page.locator('#spectrogram-controls').boundingBox())!.y
+  const top = await getTop()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await getState(page)).labels).toEqual(original)
+  expect(await getConfidence(page)).toBeNull()
+  await expect.poll(getTop).toBeLessThan(top)
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await expect.poll(async () => (await getState(page)).labels).toEqual(scored)
+  await expect.poll(getTop).toBe(top)
+
+  const lines = (await readDownload(await save(page))).trim().split('\n')
+  expect(lines[0]).toBe('brain_state,confidence_score')
+  expect(lines.slice(1).map((line) => Number(line.split(',')[0]))).toEqual(scored)
+  expect(lines.slice(1).map((line) => Number(line.split(',')[1]))).toEqual(confidence)
+
+  // go back to the original labels, so that the calibration is the same
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await getState(page)).labels).toEqual(original)
+  await automaticButton(page).click()
+  await page.getByLabel('Include confidence scores').uncheck()
+  await scoreButton(page).click()
+  await expect(dialog).toBeHidden()
+  expect((await getState(page)).labels).toEqual(scored)
+  expect(await getConfidence(page)).toBeNull()
+  // the space bar shouldn't open the dialog again
+  await page.keyboard.press('Space')
+  await expect(dialog).toBeHidden()
+})
+
+test('only score undefined epochs, using a calibration file', async ({ page }) => {
+  await disableFilePicker(page)
+  await openRecording(page, recording, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Save calibration file' }).click()
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toBe('mouse_calibration.csv')
+  const contents = await readDownload(download)
+  expect(contents).toMatch(/^mixture_mean,mixture_sd\n/)
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  const { labels: scored } = await getState(page)
+
+  // without labels, a calibration file is needed
+  page.on('dialog', (dialog) => dialog.accept())
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  for (const _ of [0, 1]) {
+    await page.keyboard.press('3')
+    await page.keyboard.press('ArrowRight')
+  }
+  await automaticButton(page).click()
+  const error = page.locator('#automatic').getByRole('alert')
+  await scoreButton(page).click()
+  await expect(error).toHaveText(/At least 3 labeled epochs per brain state .* Only 0 'REM'/)
+
+  const calibrationFile = page.getByLabel('Choose a calibration file')
+  const makeFile = (text: string) => ({
+    name: 'calibration.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(text),
+  })
+  await calibrationFile.setInputFiles(makeFile('mixture_mean,mixture_sd\n1,2\n'))
+  await expect(error).toHaveText(/^calibration.csv: This file has 1 rows, but .* needs 184/)
+  await calibrationFile.setInputFiles(makeFile(contents.replace(/\n[^,]+,/, '\n,')))
+  await expect(error).toHaveText(/are missing or invalid/)
+  await calibrationFile.setInputFiles(makeFile(contents))
+  await expect(error).toBeHidden()
+  await expect(page.getByLabel('Calibration file', { exact: true })).toBeChecked()
+
+  await page.getByLabel('Only overwrite undefined epochs').check()
+  await page.getByLabel('Minimum bout length').fill('2.5')
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  const { labels } = await getState(page)
+  expect(labels.slice(0, 2)).toEqual([3, 3])
+  expect(labels).toHaveLength(scored.length)
+  expect(labels).not.toContain(-1)
+})
+
+test('open a classification model', async ({ page }) => {
+  // there isn't an included model for this epoch length
+  await openRecording(page, fixture, undefined, 200, 1)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  await expect(page.locator('#no-included-model')).toContainText('This recording uses 1 seconds')
+  await expect(page.getByLabel('Included model')).toBeHidden()
+  const dialog = page.locator('#automatic')
+  const error = dialog.getByRole('alert')
+  await scoreButton(page).click()
+  await expect(error).toHaveText('Choose a model file')
+  await page.getByLabel('Choose a model file').setInputFiles(testModel)
+  await expect(error).toHaveText(/needs an epoch length of 2.5 seconds/)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  await openRecording(page, recording, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  await page.getByLabel('Choose a model file').setInputFiles(makeLabels(1))
+  await expect(page.getByLabel('Model file', { exact: true })).toBeChecked()
+  await expect(error).toHaveText("This isn't a model file created by AccuSleePy")
+  await page.getByLabel('Choose a model file').setInputFiles(testModel)
+  await expect(error).toBeHidden()
+  await scoreButton(page).click()
+  await expect(dialog).toBeHidden()
+  expect(await getConfidence(page)).toHaveLength(N_EPOCHS)
+})
+
+test('score recordings with different sampling rates', async ({ page }) => {
+  await disableFilePicker(page)
+  // the spectrogram's frequencies depend on this, which can add another feature
+  await openRecording(page, recording, makeLabels(75), 200)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Save calibration file' }).click()
+  const calibration = await (await downloadPromise).path()
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  expect(await getConfidence(page)).toHaveLength(75)
+  await automaticButton(page).click()
+  await page.getByLabel('Choose a calibration file').setInputFiles(calibration)
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+
+  // EDF files can have an EEG with a very low sampling rate
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.goto('./?performance')
+  await page.locator('#recording').setInputFiles(makeEdfRecording())
+  await page.locator('#labels').setInputFiles(makeLabels(N_EPOCHS))
+  await page.getByLabel('EEG channel').selectOption({ label: 'Motion (50 Hz, uV)' })
+  await page.getByRole('button', { name: 'View recording' }).click()
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic-error')).toHaveText(/EEG sampling rate of at least 100 Hz/)
+})
+
+test('explain that an empty EEG cannot be scored', async ({ page }) => {
+  const lines = recording.buffer.toString().split('\n')
+  const contents = lines.map((line, i) => (i === 0 ? line : line.replace(/^[^,]+/, '0')))
+  const file = { ...recording, buffer: Buffer.from(contents.join('\n')) }
+  await openRecording(page, file, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic-error')).toHaveText(/^The EEG is empty/)
+})
+
+test('cancel automatic scoring', async ({ page }) => {
+  await openRecording(page, recording, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  const { labels } = await getState(page)
+  // wait until the dialog is closed before letting this finish
+  let finishDownload = () => {}
+  const canFinish = new Promise<void>((resolve) => {
+    finishDownload = resolve
+  })
+  await page.route('**/ort-wasm*.wasm', async (route) => {
+    await canFinish
+    await route.continue()
+  })
+  await automaticButton(page).click()
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic-progress')).toHaveText('Loading the model…')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  finishDownload()
+
+  await automaticButton(page).click()
+  await expect(page.locator('#automatic-progress')).toBeHidden()
+  await expect(page.locator('#model-status')).toBeHidden()
+  expect((await getState(page)).labels).toEqual(labels)
+  await expect(page.getByLabel('Minimum bout length')).toBeEnabled()
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  expect((await getState(page)).labels).not.toEqual(labels)
+})
+
 test('try the sample recording', async ({ page }) => {
   await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
@@ -1206,6 +1458,14 @@ for (const theme of ['light', 'dark']) {
     await expect(page.locator('#scoring')).toBeVisible()
     await check()
     await page.getByRole('button', { name: 'Options' }).click()
+    await check()
+    await page.keyboard.press('Escape')
+    await automaticButton(page).click()
+    await expect(page.locator('#model-status')).toBeHidden()
+    await check()
+    await page.getByLabel('Minimum bout length').fill('1')
+    await scoreButton(page).click()
+    await expect(page.locator('#automatic-error')).toBeVisible()
     await check()
     await page.keyboard.press('Escape')
     await page.keyboard.press('1')

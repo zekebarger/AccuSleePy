@@ -140,6 +140,7 @@
         <span class="buttons">
           <button type="button" id="undo" data-action="undo">Undo</button>
           <button type="button" id="redo" data-action="redo">Redo</button>
+          <button type="button" id="open-automatic">Score automatically</button>
           <button type="button" popovertarget="options">Options</button>
           <button type="button" data-guide>Guide</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
@@ -320,6 +321,70 @@
       </div>
     </dialog>
 
+    <dialog id="automatic" aria-labelledby="automatic-title">
+      <form novalidate autocomplete="off">
+        <h2 id="automatic-title">Score automatically</h2>
+        <fieldset id="automatic-fields">
+          <div id="model-options" role="radiogroup" aria-labelledby="model-title">
+            <h3 id="model-title">Model</h3>
+            <label id="included-model-option">
+              <input id="use-included-model" type="radio" name="model" />
+              Included model for <span class="current-epoch-length"></span>-second epochs
+            </label>
+            <p id="no-included-model">
+              Models are included for epoch lengths of 2.5, 4, 5, and 10 seconds. This recording uses
+              <span class="current-epoch-length"></span> seconds, so you need your own model. You can
+              train one with the desktop app.
+            </p>
+            <div class="file-option">
+              <label><input id="use-model-file" type="radio" name="model" /> Model file</label>
+              <input id="model-file" type="file" accept=".pth" aria-label="Choose a model file" />
+            </div>
+            <p id="model-status" role="status" hidden></p>
+          </div>
+          <div id="calibration-options" role="radiogroup" aria-labelledby="calibration-title">
+            <h3 id="calibration-title">Calibration</h3>
+            <p>
+              The model needs some labeled epochs from each subject. Label at least a few minutes of
+              each brain state, or use a calibration file from the same subject and equipment.
+            </p>
+            <label>
+              <input id="use-labels" type="radio" name="calibration" checked />
+              Current labels <small>(<span id="label-counts"></span>)</small>
+            </label>
+            <div class="file-option">
+              <label>
+                <input id="use-calibration-file" type="radio" name="calibration" /> Calibration file
+              </label>
+              <input
+                id="calibration-file"
+                type="file"
+                accept=".csv"
+                aria-label="Choose a calibration file"
+              />
+            </div>
+            <button type="button" id="save-calibration">Save calibration file</button>
+          </div>
+          <h3>Options</h3>
+          <label><input id="only-undefined" type="checkbox" /> Only overwrite undefined epochs</label>
+          <label><input id="include-confidence" type="checkbox" /> Include confidence scores</label>
+          <label>
+            Minimum bout length (sec)
+            <input id="min-bout-length" type="number" min="0" step="any" />
+          </label>
+        </fieldset>
+        <div id="automatic-progress" role="status" hidden>
+          <span></span>
+          <progress max="1" aria-label="Scoring progress"></progress>
+        </div>
+        <p id="automatic-error" role="alert" class="error" hidden></p>
+        <div class="buttons">
+          <button type="submit" class="primary">Score</button>
+          <button type="button" id="cancel-automatic">Cancel</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="settings" aria-labelledby="settings-title">
       <form novalidate>
         <header>
@@ -427,6 +492,37 @@
         least certain epochs are red. Point at them to see a score. If there are multiple epochs at
         that position, it’s the lowest one. The scores describe the original labels, so they don’t change
         when you edit a label.
+      </p>
+
+      <h3>Scoring automatically</h3>
+      <p>
+        A classification model can label the recording for you. This also happens on your computer.
+      </p>
+      <ol>
+        <li>
+          Label at least a few minutes of each brain state. These labels are used for calibration,
+          which adjusts for differences between subjects and recording equipment. More labels can
+          improve the accuracy.
+        </li>
+        <li>
+          Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
+          2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
+          model that you trained with the desktop app.
+        </li>
+        <li>
+          Check the results, starting with the epochs that have low confidence scores. If you don’t
+          like them, you can undo all of the changes at once.
+        </li>
+      </ol>
+      <p>
+        If you have other recordings of the same subject, made with the same equipment and epoch
+        length, save the calibration file and use it for those too. Then, you don’t have to label any
+        of their epochs first. Calibration files also work in the desktop app.
+      </p>
+      <p>
+        The new labels replace your existing ones, unless you choose to only overwrite undefined
+        epochs. Next, any bout shorter than the minimum length is changed to match the epochs around
+        it, if they’re the same on both sides. This can affect labels that you added.
       </p>
 
       <h3>Shortcuts</h3>

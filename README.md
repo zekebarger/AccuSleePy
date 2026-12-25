@@ -5,7 +5,7 @@
 
 ## Description
 
-AccuSleePy is set of graphical user  interfaces for scoring rodent sleep
+AccuSleePy is set of graphical user interfaces for scoring rodent sleep
 using EEG and EMG recordings.
 It offers the following improvements over the MATLAB version (AccuSleep):
 
@@ -30,7 +30,7 @@ Please contact zekebarger (at) gmail (dot) com with any questions or comments ab
 
 ## Installation
 
-If you just want to try the manual scoring interface, try the web version at [accusleep.info](https://accusleep.info). Otherwise, follow the instructions below.
+A web version is now available at [accusleep.info](https://accusleep.info). Some features are not yet implemented. If you want to train your own model or score recordings in batches, follow the instructions below to install the desktop version.
 
 - make sure you have python 3.11, 3.12, 3.13, or 3.14 (but not 3.14.1)
 - (recommended) create a new virtual environment (using
@@ -61,7 +61,8 @@ please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
 
 ## Changelog
 
-- 0.13.1: Start developing a web app for manual scoring, use less memory for long recordings, bugfixes
+- 0.14.0: Automatic scoring in the web app, more accurate confidence scores, bugfixes
+- 0.13.1: First version of web app, improve memory efficiency, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
 - 0.12.0-0.12.2: Bugfixes, more plot interactivity
 - 0.11.2: Simplify GUI editing

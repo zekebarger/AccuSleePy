@@ -14,16 +14,15 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from accusleepy.bouts import enforce_min_bout_length
 from accusleepy.brain_state_set import BrainStateSet
 from accusleepy.constants import (
     ANNOTATIONS_FILENAME,
     CALIBRATION_ANNOTATION_FILENAME,
     DEFAULT_MODEL_TYPE,
-    MIN_EPOCHS_PER_STATE,
+    MAX_EPOCHS_PER_IMG,
+    MIN_EPOCHS_PER_IMG,
     MIXTURE_MEAN_COL,
     MIXTURE_SD_COL,
-    UNDEFINED_LABEL,
 )
 from accusleepy.fileio import (
     EMGFilter,
@@ -34,14 +33,14 @@ from accusleepy.fileio import (
     load_recording,
     save_labels,
 )
+from accusleepy.inference import finalize_labels, get_mixture_values
 from accusleepy.models import SSANN
 from accusleepy.signal_processing import (
     create_eeg_emg_image,
     create_training_images,
-    get_mixture_values,
     resample_and_standardize,
 )
-from accusleepy.validation import check_label_validity
+from accusleepy.validation import check_label_counts, check_label_validity
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +143,15 @@ class TrainingService:
         :return: ServiceResult with status and messages
         """
         result = ServiceResult(success=True)
+
+        if not MIN_EPOCHS_PER_IMG <= epochs_per_img <= MAX_EPOCHS_PER_IMG:
+            return ServiceResult(
+                success=False,
+                error=(
+                    "Number of epochs per image must be between "
+                    f"{MIN_EPOCHS_PER_IMG} and {MAX_EPOCHS_PER_IMG}."
+                ),
+            )
 
         # Validate epochs_per_img for default model type
         if model_type == DEFAULT_MODEL_TYPE and epochs_per_img % 2 == 0:
@@ -432,15 +440,11 @@ def score_recording_list(
             emg_filter=emg_filter,
         )
 
-        # Overwrite as needed
-        if existing_labels is not None and only_overwrite_undefined:
-            labels[existing_labels != UNDEFINED_LABEL] = existing_labels[
-                existing_labels != UNDEFINED_LABEL
-            ]
-
-        # Enforce minimum bout length
-        labels = enforce_min_bout_length(
+        # Overwrite as needed, and enforce minimum bout length
+        labels = finalize_labels(
             labels=labels,
+            existing_labels=existing_labels,
+            only_overwrite_undefined=only_overwrite_undefined,
             epoch_length=epoch_length,
             min_bout_length=min_bout_length,
         )
@@ -541,19 +545,9 @@ def create_calibration(
     if label_error_message:
         return ServiceResult(success=False, error=label_error_message)
 
-    # Check that each scored brain state has sufficient observations
-    for brain_state in brain_state_set.brain_states:
-        if brain_state.is_scored:
-            count = np.sum(labels == brain_state.digit)
-            if count < MIN_EPOCHS_PER_STATE:
-                return ServiceResult(
-                    success=False,
-                    error=(
-                        f"At least {MIN_EPOCHS_PER_STATE} labeled epochs "
-                        f"per brain state are required for calibration. Only "
-                        f"{count} '{brain_state.name}' epoch(s) found."
-                    ),
-                )
+    label_count_error = check_label_counts(labels, brain_state_set)
+    if label_count_error:
+        return ServiceResult(success=False, error=label_count_error)
 
     # Create calibration file
     img = create_eeg_emg_image(eeg, emg, sampling_rate, epoch_length, emg_filter)

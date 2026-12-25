@@ -249,6 +249,32 @@ class TestTrainingService:
         assert result.success is False
         assert "odd number" in result.error.lower()
 
+    @pytest.mark.parametrize("epochs_per_img", [7, 17])
+    def test_epochs_per_img_out_of_range(
+        self,
+        valid_recording,
+        sample_brain_state_set,
+        sample_emg_filter,
+        hyperparameters,
+        epochs_per_img,
+    ):
+        """Image widths that the model can't use should fail right away."""
+        result = TrainingService().train_model(
+            recordings=[valid_recording],
+            epoch_length=5,
+            epochs_per_img=epochs_per_img,
+            model_type=DEFAULT_MODEL_TYPE,
+            calibrate=False,
+            calibration_fraction=0,
+            brain_state_set=sample_brain_state_set,
+            emg_filter=sample_emg_filter,
+            hyperparameters=hyperparameters,
+            model_filename="/tmp/test_model.pth",
+            delete_images=True,
+        )
+        assert result.success is False
+        assert "between 8 and 15" in result.error
+
     def test_invalid_recording_fails(
         self, sample_brain_state_set, sample_emg_filter, hyperparameters
     ):

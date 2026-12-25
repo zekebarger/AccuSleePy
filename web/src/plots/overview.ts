@@ -54,13 +54,14 @@ export class Overview {
   /** displays the confidence score that the mouse is over */
   readonly #score: HTMLElement
   readonly #brainStates: readonly BrainState[]
-  readonly #confidence: Float64Array | null
   readonly #emgPower: Float32Array
   readonly #emgRange: [number, number]
   readonly #epochLength: number
   /** the lowest confidence score in each column of its plot, or NaN if any are missing */
   #lowestConfidence = new Float64Array()
   #drawn: { range: EpochRange; labelVersion: number } | null = null
+  /** whether the buttons are positioned to leave space for confidence scores */
+  #hasConfidence = false
   /** position of the mouse, if it's over an epoch */
   #hover: { x: number; y: number } | null = null
   #selection: Selection | null = null
@@ -83,7 +84,6 @@ export class Overview {
     this.#score = score
     this.#spectrogram = new SpectrogramImage(recording.spectrogram, recording.frequencyRanges)
     this.#brainStates = brainStates
-    this.#confidence = recording.confidence
     this.#emgPower = recording.emgPower
     this.#emgRange = this.#emgPower.reduce<[number, number]>(
       ([min, max], value) => [Math.min(min, value), Math.max(max, value)],
@@ -95,7 +95,7 @@ export class Overview {
   get #layout() {
     const x = LEFT_MARGIN
     const width = Math.max(this.#canvas.width - LEFT_MARGIN - RIGHT_MARGIN, 1)
-    const confidenceHeight = this.#confidence ? CONFIDENCE_HEIGHT : 0
+    const confidenceHeight = this.#state.confidence ? CONFIDENCE_HEIGHT : 0
     // leave a small gap below the confidence scores
     const top = confidenceHeight > 0 ? confidenceHeight + 6 : 2
     const available = this.#canvas.height - MARKER_HEIGHT - TIME_AXIS_HEIGHT - top - 2
@@ -123,10 +123,15 @@ export class Overview {
   resize(): void {
     this.#canvas.resize()
     this.#overlay.resize()
+    this.#positionControls()
+    this.#drawn = null
+  }
+
+  #positionControls(): void {
     const { spectrogram } = this.#layout
     this.#controls.style.top = `${spectrogram.y + CONTROLS_MARGIN}px`
     this.#zoomControls.style.top = `${spectrogram.y + spectrogram.height / 2}px`
-    this.#drawn = null
+    this.#hasConfidence = this.#state.confidence !== null
   }
 
   /** Check whether a position on the canvas is on the spectrogram. */
@@ -185,7 +190,8 @@ export class Overview {
   }
 
   draw(): void {
-    const { overview: range, labelVersion } = this.#state
+    const { overview: range, labelVersion, confidence } = this.#state
+    if (this.#hasConfidence !== (confidence !== null)) this.#positionControls()
     // objects describing ranges are replaced instead of being modified
     if (this.#drawn?.range !== range || this.#drawn.labelVersion !== labelVersion) {
       this.#drawPlots(range)
@@ -235,7 +241,8 @@ export class Overview {
   }
 
   #drawConfidence(context: CanvasRenderingContext2D, { left, right }: EpochRange): void {
-    if (!this.#confidence) return
+    const { confidence } = this.#state
+    if (!confidence) return
     const { confidence: rect } = this.#layout
     const nEpochs = right - left + 1
     // Show the lowest score in each column, since those epochs need attention
@@ -244,7 +251,7 @@ export class Overview {
     for (let epoch = left; epoch <= right; epoch++) {
       const column = Math.floor(((epoch - left) * nColumns) / nEpochs)
       // if any scores are missing, the result is NaN
-      lowest[column] = Math.min(lowest[column], this.#confidence[epoch])
+      lowest[column] = Math.min(lowest[column], confidence[epoch])
     }
     this.#lowestConfidence = lowest
     // draw missing scores as 0
@@ -316,7 +323,7 @@ export class Overview {
     const lowest = this.#lowestConfidence
     const position = this.#hover
     const isVisible =
-      this.#confidence !== null &&
+      this.#state.confidence !== null &&
       position !== null &&
       position.y >= rect.y &&
       position.y <= rect.y + rect.height
