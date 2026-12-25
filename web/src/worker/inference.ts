@@ -7,7 +7,7 @@ import type { InferenceSession, Tensor } from 'onnxruntime-web/wasm'
 // This describes the layers of the model. It was created by scripts/make_model_graph.py.
 import graphURL from './ssann.onnx?url&inline'
 
-type Runtime = typeof import('onnxruntime-web/wasm')
+export type Runtime = typeof import('onnxruntime-web/wasm')
 
 export type Weight = [name: string, shape: number[], values: Float32Array]
 
@@ -19,7 +19,7 @@ interface Engine {
   session: InferenceSession
 }
 
-async function download(url: string): Promise<ArrayBuffer> {
+export async function download(url: string): Promise<ArrayBuffer> {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`HTTP status ${response.status}`)
   return response.arrayBuffer()

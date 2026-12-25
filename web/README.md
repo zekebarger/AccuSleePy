@@ -61,7 +61,9 @@ first hour of Mouse01, Day1 from the 4-hour recordings in the
 `scripts/make_test_model.py` creates the classification model used by the tests. Its
 weights are random, so its labels are meaningless. `scripts/make_expected_scores.py`
 scores the sample recording with the desktop app's code, and a browser test checks that
-the web app gets the same results.
+the web app gets the same results. `scripts/make_training_fixture.py` trains a model for a
+few steps with PyTorch, and a unit test checks that the web app does the same thing. Run
+`npm run format` after creating any of these files.
 
 To see how long it takes to load files and update the plots, add `?performance`
 to the URL.
@@ -84,6 +86,11 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.
+- `src/worker/training.ts` trains models, but nothing uses it yet. ONNX Runtime can't
+  calculate gradients in browsers, so `training_step.onnx` has a whole training step written
+  out as ordinary operations. It's created by `scripts/make_training_graph.py`, and also
+  depends on the layers. `accusleepy/training.py` creates the starting weights and calibrates
+  confidence scores, and `accusleepy/model_file.py` saves the result as a `.pth` file.
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
   The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks

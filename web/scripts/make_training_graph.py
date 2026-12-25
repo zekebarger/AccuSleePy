@@ -1,22 +1,30 @@
-"""Create an ONNX file that performs one training step for SSANN
+"""Create the ONNX file that the web app uses to train classification models
 
-Usage: python make_training_graph.py training_step.onnx
+Usage, from the root of the repository:
 
-This needs the onnx package, but not PyTorch. ONNX Runtime Web can't calculate
-gradients, so they're written out here using ordinary operations. The graph takes a
-batch of images and the state of the model, and returns the updated state.
+    poetry run python web/scripts/make_training_graph.py
+
+This needs the onnx package, which isn't one of the project's dependencies.
+
+The file performs one training step for SSANN (see accusleepy/models.py), and has to be
+created again if its layers change. ONNX Runtime Web can't calculate gradients, so
+they're written out here using ordinary operations. The graph takes a batch of images
+and the state of the model, and returns the updated state. The number of epochs per
+image and the number of brain states can vary.
 
 This matches train_ssann() in accusleepy/classification.py: cross-entropy loss with a
 weight for each class, and SGD with momentum. For each parameter "p", the velocity
 input is "p.velocity", and the outputs are "p.new" and "p.velocity.new".
 """
 
-import sys
+from pathlib import Path
 
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
+OUTPUT_FILE = Path(__file__).parents[1] / "src" / "worker" / "training_step.onnx"
+# number of channels produced by each convolution
 CHANNELS = [8, 16, 32]
 # default values in torch.nn.BatchNorm2d
 EPS = 1e-5
@@ -64,7 +72,7 @@ class Graph:
         return self.op("ReduceMean", x, self.ints(0, 2, 3), keepdims=1)
 
 
-def main(output_file):
+def main():
     g = Graph()
     one = g.constant(1)
     images = g.input("images", ["batch", 1, "height", "width"], TensorProto.UINT8)
@@ -225,8 +233,8 @@ def main(output_file):
         ir_version=10,
     )
     onnx.checker.check_model(model, full_check=True)
-    onnx.save(model, output_file)
+    onnx.save(model, OUTPUT_FILE)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()
