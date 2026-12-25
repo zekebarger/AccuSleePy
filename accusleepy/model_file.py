@@ -79,11 +79,15 @@ class _Unpickler(pickle.Unpickler):
         return np.frombuffer(self.archive.read(f"{self.folder}data/{key}"), dtype)
 
 
-def _get_weights(state_dict: dict) -> dict[str, np.ndarray]:
+def get_weights(state_dict: dict) -> dict[str, np.ndarray]:
     """Convert a model's parameters to inputs for the ONNX version
 
     Batch normalization is a linear function once training is complete, so it's
     combined with the convolution that comes before it.
+
+    :param state_dict: a model's parameters, with the same names as in SSANN or
+        ModelWithTemperature
+    :return: inputs for the ONNX version of the model
     """
     # models that use temperature scaling are wrapped in another one
     params = {key.removeprefix("model."): value for key, value in state_dict.items()}
@@ -127,7 +131,7 @@ def read_model_file(file: str | IO[bytes]) -> ModelFile:
             epochs_per_img=state_dict["epochs_per_img"],
             model_type=state_dict["model_type"],
             brain_states=state_dict[BRAIN_STATES_KEY],
-            weights=_get_weights(state_dict),
+            weights=get_weights(state_dict),
         )
     # a damaged or unrelated file could cause almost any kind of error
     except Exception as e:

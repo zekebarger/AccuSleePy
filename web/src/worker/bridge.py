@@ -15,6 +15,7 @@ from pyodide.ffi import to_js
 
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import (
+    DEFAULT_MODEL_TYPE,
     IMAGE_HEIGHT,
     MIXTURE_MEAN_COL,
     MIXTURE_SD_COL,
@@ -30,7 +31,7 @@ from accusleepy.inference import (
     interpret_model_output,
     mixture_z_score_img,
 )
-from accusleepy.model_file import read_model_file
+from accusleepy.model_file import get_weights, read_model_file, write_model_file
 from accusleepy.preprocessing import (
     clip_emg_power,
     emg_power_chunks,
@@ -39,6 +40,7 @@ from accusleepy.preprocessing import (
     resample_chunks,
     spectrogram_chunks,
 )
+from accusleepy.training import create_initial_parameters, find_temperature
 from accusleepy.validation import (
     LABEL_LENGTH_ERROR,
     check_label_counts,
@@ -55,7 +57,7 @@ SPECTROGRAM_COLOR_PERCENTILES = (2, 98)
 
 @dataclass
 class Recording:
-    """What automatic scoring needs to know about the recording that's open"""
+    """What automatic scoring and training need to know about a recording"""
 
     epoch_length: float
     brain_state_set: BrainStateSet
@@ -65,13 +67,29 @@ class Recording:
     emg_power: np.ndarray | None = None  # without clipping
 
 
-# this is replaced whenever a recording is opened
+# this is replaced whenever a recording is opened, or processed for training
 recording = None
 
 
 def make_reader(read):
     """Convert a JavaScript function to one that returns a numpy array"""
     return lambda start, stop: np.asarray(read(start, stop).to_py())
+
+
+def make_brain_state_set(brain_states):
+    """Convert brain states from the settings to a BrainStateSet"""
+    return BrainStateSet(
+        [BrainState(**state) for state in brain_states], UNDEFINED_LABEL
+    )
+
+
+def check_model_sampling_rate(eeg_sampling_rate):
+    """Make sure that the EEG contains every frequency that models use"""
+    if eeg_sampling_rate < 2 * UPPER_FREQ:
+        raise ValueError(
+            "Classification models need an EEG sampling rate of at least "
+            f"{2 * UPPER_FREQ} Hz."
+        )
 
 
 def plan_recording(
@@ -81,6 +99,7 @@ def plan_recording(
     emg_sampling_rate,
     epoch_length,
     config_json,
+    for_training,
 ):
     """Check the settings, and find the size the signals should have
 
@@ -105,11 +124,14 @@ def plan_recording(
         raise ValueError(
             f"The EEG sampling rate must be at least {MIN_EEG_SAMPLING_RATE} Hz."
         )
+    if for_training:
+        check_model_sampling_rate(new_eeg_rate)
     eeg_samples_per_epoch = round(new_eeg_rate * epoch_length)
     emg_samples_per_epoch = round(new_emg_rate * epoch_length)
     eeg_length = get_standardized_length(eeg_resampled, eeg_samples_per_epoch)
     n_epochs = eeg_length // eeg_samples_per_epoch
-    if n_epochs < config["epochs_to_show"]:
+    # this is for the plots. Training has its own requirement (see check_label_counts)
+    if n_epochs < config["epochs_to_show"] and not for_training:
         raise ValueError(
             f"The recording is too short. It must contain at least "
             f"{config['epochs_to_show']} epochs. Check the sampling rate and epoch length."
@@ -117,9 +139,7 @@ def plan_recording(
     emg_length = n_epochs * emg_samples_per_epoch
     recording = Recording(
         epoch_length,
-        BrainStateSet(
-            [BrainState(**state) for state in config["brain_states"]], UNDEFINED_LABEL
-        ),
+        make_brain_state_set(config["brain_states"]),
         new_eeg_rate,
     )
     return to_js(
@@ -235,6 +255,22 @@ def make_emg_power(read, n_samples, sampling_rate, epoch_length, config, on_prog
     return to_js(clip_emg_power(recording.emg_power).astype(np.float32))
 
 
+def describe_arrays(arrays):
+    """Convert a dictionary of arrays to a list of names, shapes, and values"""
+    return [
+        [name, list(values.shape), to_js(values.ravel())]
+        for name, values in arrays.items()
+    ]
+
+
+def read_arrays(arrays):
+    """Do the opposite of describe_arrays(), for data from JavaScript"""
+    return {
+        name: np.asarray(values).reshape(shape)
+        for name, shape, values in arrays.to_py()
+    }
+
+
 def read_model(contents):
     """Get the metadata and weights from a classification model file"""
     model = read_model_file(io.BytesIO(contents.to_py()))
@@ -244,11 +280,7 @@ def read_model(contents):
         "type": model.model_type,
         "brainStates": model.brain_states,
     }
-    weights = [
-        [name, list(values.shape), to_js(values.ravel())]
-        for name, values in model.weights.items()
-    ]
-    return to_js([json.dumps(info), IMAGE_HEIGHT, weights])
+    return to_js([json.dumps(info), IMAGE_HEIGHT, describe_arrays(model.weights)])
 
 
 def create_features():
@@ -257,11 +289,7 @@ def create_features():
     At some sampling rates, there's one more feature than usual (IMAGE_HEIGHT),
     since the frequencies in the spectrogram are slightly different. Models ignore it.
     """
-    if recording.eeg_sampling_rate < 2 * UPPER_FREQ:
-        raise ValueError(
-            "Automatic scoring needs an EEG sampling rate of at least "
-            f"{2 * UPPER_FREQ} Hz."
-        )
+    check_model_sampling_rate(recording.eeg_sampling_rate)
     return combine_eeg_emg_features(
         recording.spectrogram.T, recording.frequencies, recording.emg_power
     )
@@ -324,3 +352,79 @@ def create_labels(logits, existing_labels, only_overwrite_undefined, min_bout_le
         min_bout_length=min_bout_length,
     )
     return to_js([to_js(labels.astype(np.int8)), to_js(confidence.astype(np.float64))])
+
+
+def check_training_labels(labels):
+    """Make sure that a recording has enough labels to be used for training"""
+    message = check_label_counts(np.asarray(labels.to_py()), recording.brain_state_set)
+    if message:
+        raise ValueError(message)
+
+
+def create_training_image(labels, epochs_per_img):
+    """Create the input for training a model, using a recording's own labels
+
+    This returns the image, its height, the class of each epoch (or -1, if it shouldn't
+    be used), and whether any features never change.
+    """
+    global recording
+    brain_state_set = recording.brain_state_set
+    classes = brain_state_set.convert_digit_to_class(np.asarray(labels.to_py()))
+    img, had_zero_variance = mixture_z_score_img(
+        create_features(), brain_state_set=brain_state_set, labels=classes
+    )
+    img = format_img(img, epochs_per_img=epochs_per_img, add_padding=True)
+    # free the memory, since nothing else will be done with this recording
+    recording = None
+    classes = np.array([-1 if i is None else i for i in classes], dtype=np.int8)
+    return to_js(
+        [to_js(img.ravel()), img.shape[0], to_js(classes), bool(had_zero_variance)]
+    )
+
+
+def create_parameters(n_classes):
+    """Create a model that hasn't been trained"""
+    return to_js(
+        describe_arrays(create_initial_parameters(n_classes, np.random.default_rng()))
+    )
+
+
+def convert_parameters(parameters):
+    """Get the weights needed to run a model that was just trained"""
+    return to_js(describe_arrays(get_weights(read_arrays(parameters))))
+
+
+def calibrate_model(logits, classes, n_classes):
+    """Calibrate confidence scores, and compare the model's output to the labels
+
+    This returns the temperature, then the number of epochs that were labeled correctly
+    and the total number of epochs for each class.
+    """
+    logits = np.asarray(logits.to_py()).reshape(-1, n_classes)
+    classes = np.asarray(classes.to_py())
+    is_correct = np.argmax(logits, axis=1) == classes
+    return to_js(
+        [
+            find_temperature(logits, classes),
+            np.bincount(classes[is_correct], minlength=n_classes).tolist(),
+            np.bincount(classes, minlength=n_classes).tolist(),
+        ]
+    )
+
+
+def write_model(
+    parameters, temperature, n_steps, epoch_length, epochs_per_img, brain_states_json
+):
+    """Create the contents of a classification model file"""
+    file = io.BytesIO()
+    write_model_file(
+        file,
+        parameters=read_arrays(parameters),
+        temperature=temperature,
+        n_training_steps=n_steps,
+        epoch_length=epoch_length,
+        epochs_per_img=epochs_per_img,
+        model_type=DEFAULT_MODEL_TYPE,
+        brain_state_set=make_brain_state_set(json.loads(brain_states_json)),
+    )
+    return to_js(file.getvalue())

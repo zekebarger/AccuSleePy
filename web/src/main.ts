@@ -65,6 +65,7 @@ const worker = new Worker(new URL('./worker/worker.ts', import.meta.url), { type
 const send = (message: WorkerRequest) => worker.postMessage(message)
 const tasks = new TaskRunner(worker)
 send({ type: 'load', pyodideURL: new URL('pyodide/', document.baseURI).href })
+if (showPerformance) Object.assign(window, { accusleepyTasks: tasks })
 
 function showError(message: string): void {
   errorText.textContent = message

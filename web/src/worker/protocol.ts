@@ -1,4 +1,4 @@
-import type { WorkerConfig } from '../config'
+import type { BrainState, Hyperparameters, WorkerConfig } from '../config'
 import type { ModelInfo } from '../model'
 import type { ChannelChoice } from '../readers/edf'
 import type { DisplayScale } from '../signal'
@@ -32,7 +32,49 @@ export interface ScoringRequest {
   minBoutLength: number
 }
 
-/** Things the worker can do after a recording is open, with their inputs and outputs */
+/** Settings and files needed to use a recording to train a model */
+export interface ProcessingRequest extends OpenRequest {
+  labels: File
+  epochsPerImage: number
+}
+
+/** A recording that's ready to be used for training. It's about 1 MB for 4 hours. */
+export interface TrainingRecording {
+  /** output of format_img() in Python, by row. It includes padding. */
+  image: Uint8Array<ArrayBuffer>
+  /** number of rows in the image */
+  height: number
+  /** the class of each epoch, or -1 if it shouldn't be used */
+  classes: Int8Array<ArrayBuffer>
+  /** things the user should know about, that didn't prevent it from being processed */
+  warnings: string[]
+}
+
+export interface TrainingRequest {
+  recordings: TrainingRecording[]
+  epochLength: number
+  /** must be the same as when the recordings were processed */
+  epochsPerImage: number
+  brainStates: BrainState[]
+  hyperparameters: Hyperparameters
+  /** proportion of epochs to use for calibrating confidence scores, instead of training */
+  calibrationFraction: number
+}
+
+export interface TrainedModel {
+  /** contents of a .pth file */
+  file: Uint8Array<ArrayBuffer>
+  /**
+   * How often the model agreed with the labels in the calibration set, for each brain state
+   * that's scored. null if there wasn't a calibration set.
+   */
+  agreement: { correct: number; total: number }[] | null
+}
+
+/**
+ * Things the worker can do, with their inputs and outputs. All of them need a recording to be
+ * open, except for the ones related to training. Those would interfere with it.
+ */
 export interface Tasks {
   'open-model': { input: Blob; output: { id: number; info: ModelInfo } }
   'open-calibration': { input: File; output: Calibration }
@@ -42,6 +84,8 @@ export interface Tasks {
     input: ScoringRequest
     output: { labels: Int8Array<ArrayBuffer>; confidence: Float64Array<ArrayBuffer> }
   }
+  'process-recording': { input: ProcessingRequest; output: TrainingRecording }
+  train: { input: TrainingRequest; output: TrainedModel }
 }
 
 export type TaskName = keyof Tasks
@@ -51,6 +95,7 @@ export type WorkerRequest =
   | { type: 'load'; pyodideURL: string }
   | { type: 'open'; request: OpenRequest }
   | { type: 'task'; id: number; name: TaskName; input: Tasks[TaskName]['input'] }
+  | { type: 'cancel-task'; id: number }
 
 export type Stage = 'start' | 'read' | 'resample' | 'spectrogram' | 'emg'
 

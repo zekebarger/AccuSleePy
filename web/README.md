@@ -66,7 +66,7 @@ few steps with PyTorch, and a unit test checks that the web app does the same th
 `npm run format` after creating any of these files.
 
 To see how long it takes to load files and update the plots, add `?performance`
-to the URL.
+to the URL. This also lets the browser tests use the worker directly.
 
 ## Trained models
 
@@ -86,15 +86,19 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.
-- `src/worker/training.ts` trains models, but nothing uses it yet. ONNX Runtime can't
-  calculate gradients in browsers, so `training_step.onnx` has a whole training step written
-  out as ordinary operations. It's created by `scripts/make_training_graph.py`, and also
-  depends on the layers. `accusleepy/training.py` creates the starting weights and calibrates
-  confidence scores, and `accusleepy/model_file.py` saves the result as a `.pth` file.
+- `src/worker/training.ts` trains models. The worker can do this, but there's no interface
+  for it yet. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
+  a whole training step written out as ordinary operations. It's created by
+  `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
+  creates the starting weights and calibrates confidence scores, and
+  `accusleepy/model_file.py` saves the result as a `.pth` file.
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
   The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks
   that a model matches the recording and settings.
+- `src/worker/preparation.ts` reads a recording and gets it ready to be plotted or used for
+  training. Python only keeps track of one recording at a time, so training replaces the one
+  that's open. The two can't happen together, since closing a recording reloads the page.
 - `src/readers/` reads CSV, Parquet, and EDF files incrementally. The EEG and EMG can
   have different sampling rates in EDF files, and are never resampled to match.
 - `src/channels.ts` has the menus for choosing which channels in an EDF file to use.

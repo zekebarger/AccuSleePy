@@ -12,7 +12,7 @@ export type Runtime = typeof import('onnxruntime-web/wasm')
 export type Weight = [name: string, shape: number[], values: Float32Array]
 
 /** Number of epochs to process at once */
-const BATCH_SIZE = 256
+export const BATCH_SIZE = 256
 
 interface Engine {
   runtime: Runtime
@@ -70,6 +70,24 @@ export class ClassificationModel {
   }
 
   /**
+   * Run the model on a batch of images.
+   *
+   * @param images one after another, by row
+   * @param height number of rows in each image
+   * @returns the model's output: [image 0 class 0, image 0 class 1, ...]
+   */
+  async classify(images: Float32Array, height: number): Promise<Float32Array> {
+    const { runtime, session } = this.#engine
+    const width = this.#epochsPerImage
+    const size = images.length / (height * width)
+    const { logits } = await session.run({
+      images: new runtime.Tensor('float32', images, [size, 1, height, width]),
+      ...this.#weights,
+    })
+    return logits.data as Float32Array
+  }
+
+  /**
    * Run the model on every epoch in a recording.
    *
    * @param image output of format_img() in Python, by row. It includes padding, so it's wider
@@ -82,7 +100,6 @@ export class ClassificationModel {
     height: number,
     onProgress: (fraction: number) => void = () => {},
   ): Promise<Float32Array<ArrayBuffer>> {
-    const { runtime, session } = this.#engine
     const width = this.#epochsPerImage
     const imageWidth = image.length / height
     const nEpochs = imageWidth - width + 1
@@ -97,11 +114,10 @@ export class ClassificationModel {
           for (let column = 0; column < width; column++) batch[i++] = image[offset + column]
         }
       }
-      const images = new runtime.Tensor('float32', batch, [size, 1, height, width])
-      const { logits } = await session.run({ images, ...this.#weights })
-      const nClasses = logits.dims[1]
+      const logits = await this.classify(batch, height)
+      const nClasses = logits.length / size
       if (start === 0) output = new Float32Array(nEpochs * nClasses)
-      output.set(logits.data as Float32Array, start * nClasses)
+      output.set(logits, start * nClasses)
       onProgress((start + size) / nEpochs)
     }
     return output

@@ -2,21 +2,26 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { type Download, expect, type Page, test } from '@playwright/test'
+import type { Config } from '../../src/config'
 import type { ScoringScreen } from '../../src/scoring'
+import type { TaskRunner } from '../../src/worker/client'
 import { makeEdf } from '../edf'
 
-declare const window: Window & { accusleepy: { screen: ScoringScreen } }
+declare const window: Window & {
+  accusleepy: { screen: ScoringScreen }
+  accusleepyTasks: TaskRunner
+}
 
 const SAMPLING_RATE = 250
 const EPOCH_LENGTH = 2.5
 const N_EPOCHS = 60
 
 /** Create a recording with an amplitude that changes every 10 epochs. */
-function makeRecording(columns = 'eeg,emg'): string {
+function makeRecording(columns = 'eeg,emg', amplitudes = [20, 100]): string {
   const lines = [columns]
   for (let i = 0; i < SAMPLING_RATE * EPOCH_LENGTH * N_EPOCHS; i++) {
     const time = i / SAMPLING_RATE
-    const amplitude = Math.floor(time / EPOCH_LENGTH / 10) % 2 ? 100 : 20
+    const amplitude = amplitudes[Math.floor(time / EPOCH_LENGTH / 10) % amplitudes.length]
     const eeg = amplitude * Math.sin(2 * Math.PI * 6 * time) + 10 * Math.sin(i * i)
     const emg = amplitude * Math.sin(2 * Math.PI * 35 * time)
     lines.push(`${eeg.toFixed(4)},${emg.toFixed(4)}`)
@@ -1395,6 +1400,157 @@ test('cancel automatic scoring', async ({ page }) => {
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   expect((await getState(page)).labels).not.toEqual(labels)
+})
+
+// There isn't an interface for this yet, so use the worker directly
+test('train a model', async ({ page }) => {
+  await disableFilePicker(page)
+  await page.goto('./?performance')
+  const config: Config = JSON.parse(
+    await readFile(new URL('../../../accusleepy/default_config.json', import.meta.url), 'utf8'),
+  )
+  const labelText = makeLabels(N_EPOCHS).buffer.toString()
+  // each brain state has a different amplitude
+  const contents = makeRecording('eeg,emg', [20, 60, 180])
+  const files = {
+    recording: contents,
+    labels: labelText,
+    // the last label is missing, which can be corrected
+    shortLabels: labelText.slice(0, -2),
+    // there isn't any REM sleep
+    noREM: labelText.replaceAll('1', '2'),
+    wrongLength: `${labelText}1\n1\n`,
+  }
+  const result = await page.evaluate(
+    async ({ files, config, samplingRate, epochLength }) => {
+      const tasks = window.accusleepyTasks
+      const { brain_states: brainStates, emg_filter, epochs_to_show } = config
+      const epochsPerImage = 11
+      const process = (labels: string, rate = samplingRate, signal?: AbortSignal) =>
+        tasks.run(
+          'process-recording',
+          {
+            recording: new File([files.recording], 'mouse.csv'),
+            labels: new File([labels], 'labels.csv'),
+            samplingRate: rate,
+            channels: null,
+            epochLength,
+            config: { brain_states: brainStates, emg_filter, epochs_to_show },
+            epochsPerImage,
+          },
+          undefined,
+          signal,
+        )
+      const getError = (promise: Promise<unknown>) =>
+        promise.then(
+          () => 'no error',
+          (error: Error) => error.message,
+        )
+
+      // these are started at the same time, but can't be processed at the same time
+      const [first, second, ...errors] = await Promise.all([
+        process(files.labels),
+        process(files.shortLabels),
+        getError(process(files.noREM)),
+        getError(process(files.wrongLength)),
+        getError(process(files.labels, 90)),
+        getError(process(files.labels, samplingRate, AbortSignal.abort(new Error('canceled')))),
+      ])
+
+      const request = {
+        recordings: [first, second],
+        epochLength,
+        epochsPerImage,
+        brainStates,
+        hyperparameters: {
+          batch_size: 16,
+          learning_rate: 0.001,
+          momentum: 0.9,
+          training_epochs: 20,
+        },
+        calibrationFraction: 0.2,
+      }
+      // stop in the middle of a long process, and make sure that the worker is available
+      const controller = new AbortController()
+      let progressWhenCanceled = 0
+      const canceled = await getError(
+        tasks.run(
+          'train',
+          {
+            ...request,
+            hyperparameters: { ...request.hyperparameters, training_epochs: 1e6 },
+          },
+          (fraction) => {
+            progressWhenCanceled = fraction
+            controller.abort(new Error('canceled'))
+          },
+          controller.signal,
+        ),
+      )
+      let progress = 0
+      const calibrated = await tasks.run('train', request, (fraction) => {
+        progress = fraction
+      })
+      const uncalibrated = await tasks.run('train', { ...request, calibrationFraction: 0 })
+      return {
+        recordings: [first, second].map(({ image, height, classes, warnings }) => ({
+          width: image.length / height,
+          height,
+          classes: [...classes],
+          warnings,
+        })),
+        errors,
+        canceled,
+        progressWhenCanceled,
+        progress,
+        agreement: calibrated.agreement,
+        file: [...calibrated.file],
+        uncalibrated: { agreement: uncalibrated.agreement, size: uncalibrated.file.length },
+      }
+    },
+    { files, config, samplingRate: SAMPLING_RATE, epochLength: EPOCH_LENGTH },
+  )
+
+  const [first, second] = result.recordings
+  expect(first.width).toBe(N_EPOCHS + 10)
+  expect(first.classes).toEqual(Array.from({ length: N_EPOCHS }, (_, i) => Math.floor(i / 10) % 3))
+  expect(first.warnings).toEqual([])
+  expect(second.classes).toEqual([...first.classes.slice(0, -1), -1])
+  expect(second.warnings).toEqual([expect.stringContaining('correct its length')])
+  expect(result.errors).toEqual([
+    "At least 3 labeled epochs per brain state are required. Only 0 'REM' epoch(s) found.",
+    expect.stringContaining('The label file has 62 epochs, but the recording has 60'),
+    expect.stringContaining('EMG sampling rate must be higher than 100 Hz'),
+    'canceled',
+  ])
+  expect(result.canceled).toBe('canceled')
+  expect(result.progressWhenCanceled).toBeLessThan(0.001)
+  expect(result.progress).toBe(1)
+  const total = result.agreement!.reduce((sum, state) => sum + state.total, 0)
+  expect(result.agreement).toHaveLength(3)
+  expect(total).toBe(Math.round((2 * N_EPOCHS - 1) * 0.2))
+  expect(result.uncalibrated.agreement).toBeNull()
+  expect(result.uncalibrated.size).toBeGreaterThan(30_000)
+
+  // use the new model to score the same recording
+  const file = { ...recording, buffer: Buffer.from(contents) }
+  await openRecording(page, file, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  const { labels } = await getState(page)
+  await automaticButton(page).click()
+  await page.getByLabel('Choose a model file').setInputFiles({
+    name: 'model.pth',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(result.file),
+  })
+  await page.getByLabel('Minimum bout length').fill('2.5')
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic')).toBeHidden()
+  const { labels: scored } = await getState(page)
+  const nCorrect = scored.filter((label, i) => label === labels[i]).length
+  // training is random, so this won't always be perfect
+  expect(nCorrect).toBeGreaterThan(N_EPOCHS * 0.8)
+  expect(await getConfidence(page)).toHaveLength(N_EPOCHS)
 })
 
 test('try the sample recording', async ({ page }) => {
