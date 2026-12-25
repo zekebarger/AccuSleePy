@@ -216,6 +216,11 @@ const tasks: TaskHandlers = {
     return { labels, confidence }
   },
 
+  async 'prepare-training'() {
+    await Promise.all([requireBridge(), requireEngine()])
+    return null
+  },
+
   /** Convert a recording and its labels to images. Nothing else is kept. */
   'process-recording'(request, onProgress, signal) {
     const run: StageRunner = async (stage, action) => {

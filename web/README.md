@@ -1,6 +1,7 @@
 # AccuSleePy web app
 
-A browser-based interface for labeling recordings manually or automatically, hosted at
+A browser-based interface for labeling recordings manually or automatically, and training
+classification models, hosted at
 https://accusleep.info. The page is entirely static, and
 recordings never leave the user's computer.
 
@@ -66,7 +67,7 @@ few steps with PyTorch, and a unit test checks that the web app does the same th
 `npm run format` after creating any of these files.
 
 To see how long it takes to load files and update the plots, add `?performance`
-to the URL. This also lets the browser tests use the worker directly.
+to the URL. This also lets the browser tests see the app's state.
 
 ## Trained models
 
@@ -86,8 +87,11 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.
-- `src/worker/training.ts` trains models. The worker can do this, but there's no interface
-  for it yet. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
+- `src/training.ts` is the screen for training models. It keeps the list of recordings, and
+  the processed version of each one, so that nothing has to be processed twice.
+  `src/matching.ts` identifies files by their contents, matches recordings with label files, and
+  checks everything it can without reading the signals.
+- `src/worker/training.ts` trains models. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
   a whole training step written out as ordinary operations. It's created by
   `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
   creates the starting weights and calibrates confidence scores, and

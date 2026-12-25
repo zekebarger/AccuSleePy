@@ -9,6 +9,7 @@ import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
 import { connectSplitter } from './splitter'
 import { connectTheme } from './theme'
+import { TrainingScreen } from './training'
 import { TaskRunner } from './worker/client'
 import type {
   OpenRequest,
@@ -65,7 +66,6 @@ const worker = new Worker(new URL('./worker/worker.ts', import.meta.url), { type
 const send = (message: WorkerRequest) => worker.postMessage(message)
 const tasks = new TaskRunner(worker)
 send({ type: 'load', pyodideURL: new URL('pyodide/', document.baseURI).href })
-if (showPerformance) Object.assign(window, { accusleepyTasks: tasks })
 
 function showError(message: string): void {
   errorText.textContent = message
@@ -289,9 +289,12 @@ function connectDismissibleMessage(message: HTMLElement, key: string): void {
   }
 }
 
+/** Open the guide. A button can have the ID of the section to show first. */
 function openGuide(event: MouseEvent): void {
+  const section = (event.currentTarget as HTMLElement).dataset.guide
   openDialog(guide, event)
   guide.scrollTop = 0
+  if (section) getElement(section).scrollIntoView()
 }
 
 epochLengthInput.value = String(config.default_epoch_length)
@@ -301,8 +304,23 @@ const settings = new SettingsDialog(config, (newConfig) => {
     epochLengthInput.value = String(newConfig.default_epoch_length)
   }
   config = newConfig
+  trainingScreen.setConfig(newConfig)
 })
-getElement('open-settings').addEventListener('click', () => settings.open())
+for (const button of document.querySelectorAll('[data-settings]')) {
+  button.addEventListener('click', () => settings.open())
+}
+
+const training = getElement('training')
+const trainingScreen = new TrainingScreen(tasks, config, () => {
+  training.hidden = true
+  start.hidden = false
+})
+getElement('open-training').addEventListener('click', () => {
+  start.hidden = true
+  training.hidden = false
+  scrollTo(0, 0)
+  trainingScreen.open(samplingRateInput.value)
+})
 
 for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {
   button.addEventListener('click', openGuide)

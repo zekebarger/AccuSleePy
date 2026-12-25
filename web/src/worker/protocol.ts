@@ -84,6 +84,8 @@ export interface Tasks {
     input: ScoringRequest
     output: { labels: Int8Array<ArrayBuffer>; confidence: Float64Array<ArrayBuffer> }
   }
+  /** download everything that's needed for training, to find problems early */
+  'prepare-training': { input: null; output: null }
   'process-recording': { input: ProcessingRequest; output: TrainingRecording }
   train: { input: TrainingRequest; output: TrainedModel }
 }

@@ -107,7 +107,8 @@ export async function prepareSignals(
   if (labelFile) {
     const [checkedLabels, checkedConfidence, message] = bridge.check_labels(
       labelFile.labels,
-      labelFile.confidence ?? undefined,
+      // these don't affect training, so it doesn't matter if they're invalid
+      (forTraining ? null : labelFile.confidence) ?? undefined,
       eegLength,
       eegRate,
       epochLength,
