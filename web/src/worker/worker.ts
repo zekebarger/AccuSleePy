@@ -1,7 +1,9 @@
 // Reads and preprocesses recordings, so that the interface stays responsive.
+import type { ModelInfo } from '../model'
 import { readLabels } from '../readers/labels'
 import { readRecording } from '../readers/recording'
 import { ChunkedSignal, getDisplayScale } from '../signal'
+import { ClassificationModel, getEngine } from './inference'
 import type {
   FrequencyRange,
   OpenRequest,
@@ -11,7 +13,7 @@ import type {
   WorkerMessage,
   WorkerRequest,
 } from './protocol'
-import { type Bridge, describeError, loadBridge } from './python'
+import { type Bridge, describeError, loadBridge, parseModelInfo } from './python'
 
 declare const self: DedicatedWorkerGlobalScope
 
@@ -38,6 +40,16 @@ function getBridge(): Promise<Bridge> {
   )
   return promise
 }
+
+/** Get the Python functions, or explain why they aren't available. */
+const requireBridge = () =>
+  getBridge().catch((error) => {
+    throw new Error(
+      "Python couldn't be loaded. Check your internet connection and try again. " +
+        "If that doesn't help, reload the page.",
+      { cause: error },
+    )
+  })
 
 async function open(request: OpenRequest): Promise<PreparedRecording> {
   const { epochLength } = request
@@ -82,15 +94,7 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   if (recording.hasAnnotations && !labelFile) {
     warnings.push("This file contains annotations, which can't be imported as labels.")
   }
-  const bridge = await run('start', () =>
-    getBridge().catch((error) => {
-      throw new Error(
-        "Python couldn't be loaded. Check your internet connection and try again. " +
-          "If that doesn't help, reload the page.",
-        { cause: error },
-      )
-    }),
-  )
+  const bridge = await run('start', requireBridge)
 
   const originalRates = recording.samplingRates ?? {
     eeg: request.samplingRate,
@@ -205,11 +209,47 @@ async function open(request: OpenRequest): Promise<PreparedRecording> {
   }
 }
 
+/** Read a classification model, and make sure that it runs. */
+async function openModel(file: File): Promise<ModelInfo> {
+  // these can be downloaded at the same time
+  const enginePromise = getEngine().catch((error) => {
+    throw new Error(
+      "The software for automatic scoring couldn't be downloaded. Check your internet " +
+        'connection and try again.',
+      { cause: error },
+    )
+  })
+  const [contents, bridge, engine] = await Promise.all([
+    file.arrayBuffer(),
+    requireBridge(),
+    enginePromise,
+  ])
+  const [infoJSON, height, weights] = bridge.read_model(new Uint8Array(contents))
+  const info = parseModelInfo(infoJSON)
+  const model = new ClassificationModel(engine, info.epochsPerImage, weights)
+  // this fails if the sizes of the layers don't match
+  await model.run(new Uint8Array(height * info.epochsPerImage), height).catch((error) => {
+    throw new Error("This model can't be used, because its layers have unexpected sizes.", {
+      cause: error,
+    })
+  })
+  return info
+}
+
 self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
   if (data.type === 'load') {
     pyodideURL = data.pyodideURL
     // if this fails, the error is reported when we need it
     getBridge().catch(() => {})
+    return
+  }
+  if (data.type === 'open-model') {
+    try {
+      post({ type: 'model-opened', model: await openModel(data.file) })
+    } catch (error) {
+      console.error(error)
+      post({ type: 'model-error', message: describeError(error) })
+    }
     return
   }
   try {

@@ -64,6 +64,7 @@ def test_modules_for_web_app_have_few_dependencies():
 import sys
 for name in ("torch", "torchvision", "pandas", "PIL", "tqdm", "PySide6", "platformdirs"):
     sys.modules[name] = None
-import accusleepy.inference, accusleepy.preprocessing, accusleepy.validation
+import accusleepy.inference, accusleepy.model_file
+import accusleepy.preprocessing, accusleepy.validation
 """
     subprocess.run([sys.executable, "-c", script], check=True)

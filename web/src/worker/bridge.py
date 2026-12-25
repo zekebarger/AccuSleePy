@@ -5,6 +5,7 @@ Signals stay in JavaScript, since they might not fit in Python's memory. The
 return a Float32Array.
 """
 
+import io
 import json
 from types import SimpleNamespace
 
@@ -12,7 +13,12 @@ import numpy as np
 from pyodide.ffi import to_js
 
 from accusleepy.brain_state_set import BrainState, BrainStateSet
-from accusleepy.constants import SPECTROGRAM_UPPER_FREQ, UNDEFINED_LABEL
+from accusleepy.constants import (
+    IMAGE_HEIGHT,
+    SPECTROGRAM_UPPER_FREQ,
+    UNDEFINED_LABEL,
+)
+from accusleepy.model_file import read_model_file
 from accusleepy.preprocessing import (
     clip_emg_power,
     emg_power_chunks,
@@ -188,3 +194,19 @@ def make_emg_power(read, n_samples, sampling_rate, epoch_length, config, on_prog
         chunks.append(chunk)
         on_progress(sum(map(len, chunks)) / n_epochs)
     return to_js(clip_emg_power(np.concatenate(chunks)).astype(np.float32))
+
+
+def read_model(contents):
+    """Get the metadata and weights from a classification model file"""
+    model = read_model_file(io.BytesIO(contents.to_py()))
+    info = {
+        "epochLength": model.epoch_length,
+        "epochsPerImage": model.epochs_per_img,
+        "type": model.model_type,
+        "brainStates": model.brain_states,
+    }
+    weights = [
+        [name, list(values.shape), to_js(values.ravel())]
+        for name, values in model.weights.items()
+    ]
+    return to_js([json.dumps(info), IMAGE_HEIGHT, weights])

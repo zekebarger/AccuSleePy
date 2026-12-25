@@ -58,6 +58,9 @@ first hour of Mouse01, Day1 from the 4-hour recordings in the
 [public AccuSleep dataset](https://osf.io/py5eb/), created by
 `scripts/make_sample.py`. If you change it, update `SAMPLE` in `src/main.ts`.
 
+`scripts/make_test_model.py` creates the classification model used by the tests. Its
+weights are random, so its labels are meaningless.
+
 To see how long it takes to load files and update the plots, add `?performance`
 to the URL.
 
@@ -67,6 +70,12 @@ to the URL.
   run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
   and the modules it needs, which are copied into the page during the build).
   Signals are stored outside of Python, and passed in one chunk at a time.
+- `src/worker/inference.ts` runs classification models with ONNX Runtime, which is only
+  downloaded when someone opens a model. Users open the same `.pth` files as in the
+  desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
+  ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
+  `scripts/make_model_graph.py` and run it. The interface doesn't use any of this yet.
+- `src/model.ts` checks that a model matches the recording and settings.
 - `src/readers/` reads CSV, Parquet, and EDF files incrementally. The EEG and EMG can
   have different sampling rates in EDF files, and are never resampled to match.
 - `src/channels.ts` has the menus for choosing which channels in an EDF file to use.

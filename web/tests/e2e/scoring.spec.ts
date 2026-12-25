@@ -1131,6 +1131,59 @@ test('restore labels after closing the page without saving', async ({ page }) =>
   await expect(dialog).toBeHidden()
 })
 
+test('open a classification model', async ({ page }) => {
+  // there's no button for this yet, so send messages to the worker directly
+  await page.addInitScript(() => {
+    globalThis.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        Object.assign(window, { testWorker: this })
+      }
+    }
+  })
+  const downloads: string[] = []
+  page.on('request', (request) => {
+    if (/ort-wasm.*\.wasm/.test(request.url())) downloads.push(request.url())
+  })
+  const openModel = (contents: string) =>
+    page.evaluate(async (contents) => {
+      const { testWorker: worker } = window as unknown as { testWorker: Worker }
+      const bytes = Uint8Array.from(atob(contents), (character) => character.charCodeAt(0))
+      return new Promise((resolve) => {
+        worker.addEventListener('message', ({ data }) => {
+          if (data.type.startsWith('model-')) resolve(data)
+        })
+        worker.postMessage({ type: 'open-model', file: new File([bytes], 'model.pth') })
+      })
+    }, contents)
+
+  await openRecording(page)
+  await expect(page.locator('#scoring')).toBeVisible()
+  // this is large, so it should only be downloaded when it's needed
+  expect(downloads).toEqual([])
+
+  await page.route('**/ort-wasm*.wasm', (route) => route.abort())
+  const contents = await readFile(new URL('../fixtures/model.pth', import.meta.url), 'base64')
+  expect(await openModel(contents)).toMatchObject({
+    type: 'model-error',
+    message: expect.stringContaining('Check your internet connection'),
+  })
+  await page.unroute('**/ort-wasm*.wasm')
+  expect(await openModel(contents)).toMatchObject({
+    type: 'model-opened',
+    model: {
+      epochLength: 2.5,
+      epochsPerImage: 11,
+      type: 'default',
+      brainStates: [{ name: 'REM', digit: 1 }, { name: 'Wake' }, { name: 'NREM' }],
+    },
+  })
+  expect(await openModel(btoa('brain_state\n1\n'))).toEqual({
+    type: 'model-error',
+    message: "This isn't a model file created by AccuSleePy",
+  })
+})
+
 test('try the sample recording', async ({ page }) => {
   await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()

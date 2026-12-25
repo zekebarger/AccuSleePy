@@ -1,4 +1,5 @@
 import type { WorkerConfig } from '../config'
+import type { ModelInfo } from '../model'
 import type { ChannelChoice } from '../readers/edf'
 import type { DisplayScale } from '../signal'
 
@@ -16,7 +17,9 @@ export interface OpenRequest {
 
 /** Messages to the worker */
 export type WorkerRequest =
-  { type: 'load'; pyodideURL: string } | { type: 'open'; request: OpenRequest }
+  | { type: 'load'; pyodideURL: string }
+  | { type: 'open'; request: OpenRequest }
+  | { type: 'open-model'; file: File }
 
 export type Stage = 'start' | 'read' | 'resample' | 'spectrogram' | 'emg'
 
@@ -62,3 +65,5 @@ export type WorkerMessage =
   | { type: 'progress'; stage: Stage; fraction: number }
   | { type: 'opened'; recording: PreparedRecording }
   | { type: 'error'; message: string }
+  | { type: 'model-opened'; model: ModelInfo }
+  | { type: 'model-error'; message: string }

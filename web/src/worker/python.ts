@@ -1,9 +1,11 @@
 import { loadPyodide } from 'pyodide'
+import type { ModelInfo } from '../model'
 import bridgeSource from './bridge.py?raw'
+import type { Weight } from './inference'
 
 // Parts of the Python package to include. These only depend on numpy and scipy.
 const sources = import.meta.glob<string>(
-  '../../../accusleepy/{__init__,brain_state_set,constants,multitaper,preprocessing,validation}.py',
+  '../../../accusleepy/{__init__,brain_state_set,constants,model_file,multitaper,preprocessing,validation}.py',
   { query: '?raw', import: 'default', eager: true },
 )
 
@@ -62,7 +64,11 @@ export interface Bridge {
     config: string,
     onProgress: ProgressHandler,
   ): Floats
+  /** @returns metadata as JSON, the height of the model's input, and its weights */
+  read_model(contents: Uint8Array): [info: string, imageHeight: number, weights: Weight[]]
 }
+
+export const parseModelInfo = (info: string): ModelInfo => JSON.parse(info)
 
 /** Start Python and import everything we need. */
 export async function loadBridge(indexURL: string): Promise<Bridge> {
