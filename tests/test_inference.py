@@ -31,6 +31,19 @@ def test_combine_eeg_emg_features():
     np.testing.assert_allclose(img[100:103, 0], [20, 20.4, 20.8])
 
 
+def test_combine_eeg_emg_features_empty_eeg():
+    """Part of the EEG can be empty, but not all of it"""
+    f = np.arange(0, 64, 0.2)
+    spec = np.full((f.size, 4), np.e)
+    spec[:, 0] = 0
+
+    img = combine_eeg_emg_features(spec, f, np.zeros(4))
+
+    np.testing.assert_allclose(img[:-EMG_COPIES], 1)
+    with pytest.raises(ValueError, match="The EEG is empty"):
+        combine_eeg_emg_features(np.zeros((f.size, 4)), f, np.zeros(4))
+
+
 def test_create_model_input():
     """There is one image per epoch, with that epoch in the center"""
     epochs_per_img = 5

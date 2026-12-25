@@ -36,6 +36,7 @@ def combine_eeg_emg_features(
     :param f: spectrogram frequency axis
     :param emg_power: EMG power for each epoch
     :return: combined EEG + EMG image for a recording
+    :raises ValueError: if the EEG has no power at any frequency
     """
     f_lower_idx = sum(f < DOWNSAMPLING_START_FREQ)
     f_upper_idx = sum(f < UPPER_FREQ)
@@ -52,8 +53,10 @@ def combine_eeg_emg_features(
     # guard against zero-power bins (e.g., flatlined EEG segments) so that
     # -inf values don't propagate into the image
     if np.any(np.isneginf(modified_spectrogram)):
-        finite_min = np.min(modified_spectrogram[np.isfinite(modified_spectrogram)])
-        modified_spectrogram[np.isneginf(modified_spectrogram)] = finite_min
+        finite_values = modified_spectrogram[np.isfinite(modified_spectrogram)]
+        if finite_values.size == 0:
+            raise ValueError("The EEG is empty. It has no power at any frequency.")
+        modified_spectrogram[np.isneginf(modified_spectrogram)] = np.min(finite_values)
 
     return np.concatenate([modified_spectrogram, np.tile(emg_power, (EMG_COPIES, 1))])
 

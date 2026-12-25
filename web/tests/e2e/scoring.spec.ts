@@ -1185,7 +1185,6 @@ test('score automatically', async ({ page }) => {
   await expect(error).toHaveText(/Check your internet connection/)
   await expect(page.locator('#label-counts')).toHaveText('REM: 20, Wake: 20, NREM: 20')
   await expect(page.getByLabel('Included model for 2.5-second epochs')).toBeChecked()
-  await expect(page.getByLabel('Same calibration as last time')).toBeHidden()
   await page.unroute('**/ort-wasm*.wasm')
 
   await page.getByLabel('Minimum bout length').fill('2')
@@ -1218,9 +1217,10 @@ test('score automatically', async ({ page }) => {
   expect(lines.slice(1).map((line) => Number(line.split(',')[0]))).toEqual(scored)
   expect(lines.slice(1).map((line) => Number(line.split(',')[1]))).toEqual(confidence)
 
-  // keep using the original labels for calibration
+  // go back to the original labels, so that the calibration is the same
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await getState(page)).labels).toEqual(original)
   await automaticButton(page).click()
-  await expect(page.getByLabel('Same calibration as last time')).toBeChecked()
   await page.getByLabel('Include confidence scores').uncheck()
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
@@ -1340,6 +1340,17 @@ test('score recordings with different sampling rates', async ({ page }) => {
   await automaticButton(page).click()
   await scoreButton(page).click()
   await expect(page.locator('#automatic-error')).toHaveText(/EEG sampling rate of at least 100 Hz/)
+})
+
+test('explain that an empty EEG cannot be scored', async ({ page }) => {
+  const lines = recording.buffer.toString().split('\n')
+  const contents = lines.map((line, i) => (i === 0 ? line : line.replace(/^[^,]+/, '0')))
+  const file = { ...recording, buffer: Buffer.from(contents.join('\n')) }
+  await openRecording(page, file, makeLabels(N_EPOCHS))
+  await expect(page.locator('#scoring')).toBeVisible()
+  await automaticButton(page).click()
+  await scoreButton(page).click()
+  await expect(page.locator('#automatic-error')).toHaveText(/^The EEG is empty/)
 })
 
 test('cancel automatic scoring', async ({ page }) => {

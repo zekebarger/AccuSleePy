@@ -80,8 +80,6 @@ export class AutomaticScoringDialog {
   readonly #error = getElement('automatic-error')
   /** the model that was opened most recently, and where it came from */
   #model: ModelRequest | null = null
-  /** what was used last time, since the model's own labels shouldn't be used for calibration */
-  #lastCalibration: Calibration | null = null
   /** increases when scoring starts or is canceled, so that old results can be ignored */
   #run = 0
 
@@ -197,7 +195,6 @@ export class AutomaticScoringDialog {
   }
 
   async #getCalibration(): Promise<Calibration> {
-    if (isChecked('use-last-calibration') && this.#lastCalibration) return this.#lastCalibration
     if (isChecked('use-labels')) {
       return this.#tasks.run('create-calibration', this.#recording.getLabels())
     }
@@ -250,7 +247,6 @@ export class AutomaticScoringDialog {
         if (run === this.#run) this.#showProgress('Scoring…', fraction)
       })
       if (run !== this.#run) return
-      this.#rememberCalibration(calibration)
       this.#dialog.close()
       this.#onScored({
         labels: scores.labels,
@@ -261,15 +257,6 @@ export class AutomaticScoringDialog {
       if (run !== this.#run) return
       this.#stopProgress()
       this.#showError(error)
-    }
-  }
-
-  /** Suggest using the same calibration next time, instead of the labels that were just created. */
-  #rememberCalibration(calibration: Calibration): void {
-    this.#lastCalibration = calibration
-    getElement('last-calibration-option').hidden = false
-    if (isChecked('use-labels')) {
-      getElement<HTMLInputElement>('use-last-calibration').checked = true
     }
   }
 
