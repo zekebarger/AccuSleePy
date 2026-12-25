@@ -1,0 +1,67 @@
+"""Tests for accusleepy/inference.py"""
+
+import subprocess
+import sys
+
+import numpy as np
+
+from accusleepy.constants import EMG_COPIES, IMAGE_HEIGHT
+from accusleepy.inference import (
+    combine_eeg_emg_features,
+    create_model_input,
+    format_img,
+    interpret_model_output,
+)
+
+
+def test_combine_eeg_emg_features():
+    """The image has the size that models expect, with EMG power at the bottom"""
+    f = np.arange(0, 64, 0.2)
+    spec = np.exp(np.tile(f[:, None], (1, 4)))
+    emg_power = np.array([1.0, 2.0, 3.0, 4.0])
+
+    img = combine_eeg_emg_features(spec, f, emg_power)
+
+    assert img.shape == (IMAGE_HEIGHT, 4)
+    np.testing.assert_array_equal(img[-EMG_COPIES:], np.tile(emg_power, (9, 1)))
+    # every frequency is used up to 20 Hz, then every other one
+    np.testing.assert_allclose(img[:3, 0], [0, 0.2, 0.4], atol=1e-12)
+    np.testing.assert_allclose(img[100:103, 0], [20, 20.4, 20.8])
+
+
+def test_create_model_input():
+    """There is one image per epoch, with that epoch in the center"""
+    epochs_per_img = 5
+    img = np.random.default_rng(0).random((IMAGE_HEIGHT, 12))
+    formatted = format_img(img, epochs_per_img=epochs_per_img, add_padding=True)
+
+    images = create_model_input(formatted, epochs_per_img)
+
+    assert images.shape == (12, 1, IMAGE_HEIGHT, epochs_per_img)
+    assert images.dtype == np.float32
+    assert images.flags.c_contiguous
+    for i in range(12):
+        np.testing.assert_array_equal(
+            images[i, 0], formatted[:, i : i + epochs_per_img]
+        )
+
+
+def test_interpret_model_output(sample_brain_state_set):
+    """Labels are digits, not classes, and scores come from the highest logit"""
+    logits = np.array([[0.0, -1.0, -2.0], [-1.0, 1.0, 3.0]], dtype=np.float32)
+
+    labels, confidence_scores = interpret_model_output(logits, sample_brain_state_set)
+
+    np.testing.assert_array_equal(labels, [0, 2])
+    np.testing.assert_allclose(confidence_scores, [0.5, 0.95257413], rtol=1e-6)
+
+
+def test_modules_for_web_app_have_few_dependencies():
+    """The web app can import these modules with only numpy and scipy installed"""
+    script = """
+import sys
+for name in ("torch", "torchvision", "pandas", "PIL", "tqdm", "PySide6", "platformdirs"):
+    sys.modules[name] = None
+import accusleepy.inference, accusleepy.preprocessing, accusleepy.validation
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)

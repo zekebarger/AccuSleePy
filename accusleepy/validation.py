@@ -3,7 +3,7 @@
 import numpy as np
 
 from accusleepy.brain_state_set import BrainStateSet
-from accusleepy.constants import UNDEFINED_LABEL
+from accusleepy.constants import MIN_EPOCHS_PER_STATE, UNDEFINED_LABEL
 
 LABEL_LENGTH_ERROR = "label file length does not match recording length"
 
@@ -46,6 +46,27 @@ def check_label_validity(
     ):
         return "label file contains invalid confidence scores"
 
+    return None
+
+
+def check_label_counts(
+    labels: np.ndarray, brain_state_set: BrainStateSet
+) -> str | None:
+    """Check whether there are enough labels to create a calibration file
+
+    :param labels: brain state labels
+    :param brain_state_set: set of brain state options
+    :return: error message
+    """
+    for brain_state in brain_state_set.brain_states:
+        if brain_state.is_scored:
+            count = np.sum(labels == brain_state.digit)
+            if count < MIN_EPOCHS_PER_STATE:
+                return (
+                    f"At least {MIN_EPOCHS_PER_STATE} labeled epochs "
+                    f"per brain state are required for calibration. Only "
+                    f"{count} '{brain_state.name}' epoch(s) found."
+                )
     return None
 
 

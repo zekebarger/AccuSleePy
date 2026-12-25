@@ -20,7 +20,6 @@ from accusleepy.constants import (
     ANNOTATIONS_FILENAME,
     CALIBRATION_ANNOTATION_FILENAME,
     DEFAULT_MODEL_TYPE,
-    MIN_EPOCHS_PER_STATE,
     MIXTURE_MEAN_COL,
     MIXTURE_SD_COL,
     UNDEFINED_LABEL,
@@ -34,14 +33,14 @@ from accusleepy.fileio import (
     load_recording,
     save_labels,
 )
+from accusleepy.inference import get_mixture_values
 from accusleepy.models import SSANN
 from accusleepy.signal_processing import (
     create_eeg_emg_image,
     create_training_images,
-    get_mixture_values,
     resample_and_standardize,
 )
-from accusleepy.validation import check_label_validity
+from accusleepy.validation import check_label_counts, check_label_validity
 
 logger = logging.getLogger(__name__)
 
@@ -541,19 +540,9 @@ def create_calibration(
     if label_error_message:
         return ServiceResult(success=False, error=label_error_message)
 
-    # Check that each scored brain state has sufficient observations
-    for brain_state in brain_state_set.brain_states:
-        if brain_state.is_scored:
-            count = np.sum(labels == brain_state.digit)
-            if count < MIN_EPOCHS_PER_STATE:
-                return ServiceResult(
-                    success=False,
-                    error=(
-                        f"At least {MIN_EPOCHS_PER_STATE} labeled epochs "
-                        f"per brain state are required for calibration. Only "
-                        f"{count} '{brain_state.name}' epoch(s) found."
-                    ),
-                )
+    label_count_error = check_label_counts(labels, brain_state_set)
+    if label_count_error:
+        return ServiceResult(success=False, error=label_count_error)
 
     # Create calibration file
     img = create_eeg_emg_image(eeg, emg, sampling_rate, epoch_length, emg_filter)
