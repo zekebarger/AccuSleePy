@@ -51,6 +51,8 @@ export type WorkerConfig = Pick<Config, 'brain_states' | 'emg_filter' | 'epochs_
 export const UNDEFINED_LABEL = -1
 export const DEFAULT_CONFIG: Config = defaults
 export const MIN_EPOCHS_SHOWN = 3
+/** Labels needed for each scored brain state. This is also in accusleepy/constants.py. */
+export const MIN_EPOCHS_PER_STATE = 3
 export const MAX_FILTER_ORDER = 10
 
 const STORAGE_KEY = 'accusleepy.config'
