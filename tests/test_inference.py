@@ -47,13 +47,15 @@ def test_create_model_input():
 
 
 def test_interpret_model_output(sample_brain_state_set):
-    """Labels are digits, not classes, and scores come from the highest logit"""
-    logits = np.array([[0.0, -1.0, -2.0], [-1.0, 1.0, 3.0]], dtype=np.float32)
+    """Labels are digits, not classes, and scores are softmax probabilities"""
+    logits = np.array(
+        [[0.0, -1.0, -2.0], [-1.0, 1.0, 3.0], [200.0, 200.0, 0.0]], dtype=np.float32
+    )
 
     labels, confidence_scores = interpret_model_output(logits, sample_brain_state_set)
 
-    np.testing.assert_array_equal(labels, [0, 2])
-    np.testing.assert_allclose(confidence_scores, [0.5, 0.95257413], rtol=1e-6)
+    np.testing.assert_array_equal(labels, [0, 2, 0])
+    np.testing.assert_allclose(confidence_scores, [0.665241, 0.866813, 0.5], rtol=1e-5)
 
 
 def test_modules_for_web_app_have_few_dependencies():

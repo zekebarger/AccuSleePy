@@ -202,10 +202,15 @@ def interpret_model_output(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Convert the output of a model to labels and confidence scores
 
+    Each confidence score is the softmax probability of the chosen label, which
+    is what temperature scaling calibrates (see temperature_scaling.py).
+
     :param logits: model output, with shape (epochs, classes)
     :param brain_state_set: set of brain state options
     :return: brain state labels, confidence scores
     """
     labels = brain_state_set.convert_class_to_digit(np.argmax(logits, axis=1))
-    confidence_scores = 1 / (1 + np.e ** (-np.max(logits, axis=1)))
+    # subtracting the highest logit prevents overflow, and its own term becomes 1
+    relative_logits = logits - np.max(logits, axis=1, keepdims=True)
+    confidence_scores = 1 / np.sum(np.exp(relative_logits), axis=1)
     return labels, confidence_scores
