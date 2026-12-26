@@ -81,6 +81,7 @@ poetry run python -m accusleepy.window
 
 `tests/window/check.py` opens the window and checks that everything works in the system's web
 engine. It answers the file dialogs itself, and doesn't use your own settings.
+`.github/workflows/window.yml` runs it on Windows and Linux.
 
 ## Trained models
 

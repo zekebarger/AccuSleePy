@@ -1,10 +1,11 @@
-# Temporary: checks whether the native window works on Linux and Windows. Delete this before
-# merging the branch.
-name: Native window prototype
+# Checks that the native window works in the web engines that Linux and Windows use
+name: Native window
 
 on:
   push:
-    branches: [ "native-window-prototype" ]
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
 
 permissions:
   contents: read
