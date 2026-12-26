@@ -1,9 +1,9 @@
 # AccuSleePy web app
 
-A browser-based interface for labeling recordings manually or automatically, and training
-classification models, hosted at
-https://accusleep.info. The page is entirely static, and
-recordings never leave the user's computer.
+An interface for labeling recordings manually or automatically, and training classification
+models. It's used in two ways: the hosted app at https://accusleep.info, and the desktop app, which
+shows it in a [native window](#native-window). The hosted app is entirely static, and recordings
+never leave the user's computer.
 
 Current versions of Chrome, Firefox, and Safari are supported. Only Chrome (and
 others based on it, like Edge) can save to the same file repeatedly. The others
@@ -62,7 +62,7 @@ first hour of Mouse01, Day1 from the 4-hour recordings in the
 
 `scripts/make_test_model.py` creates the classification model used by the tests. Its
 weights are random, so its labels are meaningless. `scripts/make_expected_scores.py`
-scores the sample recording with the desktop app's code, and a browser test checks that
+scores the sample recording with `accusleepy/services.py`, which uses PyTorch, and a browser test checks that
 the web app gets the same results. `scripts/make_training_fixture.py` trains a model for a
 few steps with PyTorch, and a unit test checks that the web app does the same thing. Run
 `npm run format` after creating any of these files.
@@ -73,7 +73,7 @@ to the URL. This also lets the browser tests see the app's state.
 ## Native window
 
 The same page can be shown in a window, where Python opens and scores recordings and trains models,
-instead of Pyodide and ONNX Runtime. This will replace the Qt interface, but it isn't finished.
+instead of Pyodide and ONNX Runtime. This is the desktop app, which people install from PyPI.
 After `npm run build`, run this from the root of the repository:
 
 ```shell
@@ -114,7 +114,7 @@ GitHub doesn't include the page.
 
 `public/models` has a trained model for each epoch length in `INCLUDED_EPOCH_LENGTHS`
 (in `src/model.ts`), so that people can score recordings without training their own.
-They're the same as the ones available for the desktop app, but `ssann_2(5)s.pth` was
+They're the same as the ones at https://osf.io/py5eb/, but `ssann_2(5)s.pth` was
 renamed. They use 9 epochs at a time, and their brain states are REM, wake, and NREM.
 
 ## How it works
@@ -143,7 +143,7 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   them. It's the first screen in the native window. In the hosted app, it's only for training models.
   Closing a recording reloads the page, so in the native window, the list is kept in session storage.
 - `src/recordings.ts` is the list, and the panel with the details of the recording that's selected. In the
-  native window, it can open and save lists of recordings, including ones from the Qt interface. Lists also
+  native window, it can open and save lists of recordings, including ones from versions before 1.0.0. Lists also
   have the names of the channels to use in EDF files.
 - `src/training.ts` trains a model with the recordings in the list. It keeps the processed version of each
   one, so that nothing has to be processed twice. In the native window, Python keeps them.
@@ -157,7 +157,7 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
   creates the starting weights and calibrates confidence scores, and
   `accusleepy/model_file.py` saves the result as a `.pth` file. The native window trains models with
-  PyTorch instead, like the desktop app (`accusleepy/window/training.py`). Only the window can train
+  PyTorch instead (`accusleepy/window/training.py`). Only the window can train
   models for real-time scoring.
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
@@ -172,9 +172,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/state.ts` keeps track of the labels, their history, and which epochs are
   visible.
 - `src/shortcuts.ts` decides what each key does, and `src/scoring.ts` does it.
-- `src/config.ts` has the settings. They use the same format as the desktop app's
-  `config.json`, and are kept in the browser's local storage. The native window uses the Qt
-  interface's `config.json` instead.
+- `src/config.ts` has the settings. They're kept in the browser's local storage, or in
+  `config.json` for the native window. The format is the same, and hasn't changed since before 1.0.0.
 - `src/settings.ts` is the dialog for changing them. Each group of settings has an item in a list, and a
   panel. Errors from `src/config.ts` say which group they're about, so that the dialog can show it.
 - `src/updates.ts` shows a message in the native window if there's a new version. `accusleepy/window/updates.py` gets

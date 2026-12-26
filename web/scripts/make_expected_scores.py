@@ -1,4 +1,4 @@
-"""Score the sample recording with the desktop app's code, for the web app's tests
+"""Score the sample recording with PyTorch, for the web app's tests
 
 Usage, from the root of the repository:
 

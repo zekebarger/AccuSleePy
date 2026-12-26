@@ -1,4 +1,4 @@
-// Settings, in the same format as the desktop app's config.json
+// Settings, in the format of config.json (see accusleepy/fileio.py)
 import defaults from '../../accusleepy/default_config.json'
 import { isLocal, storeLocalConfig } from './local/server'
 import { getStorage } from './storage'
@@ -29,7 +29,7 @@ export interface Hyperparameters {
 }
 
 /**
- * The settings used by this app. Files from the desktop app contain others,
+ * The settings used by this app. Files from older versions contain others,
  * which are kept so that they can be exported.
  */
 export interface Config {
@@ -165,7 +165,7 @@ function parseHyperparameters(value: unknown): Hyperparameters {
     throw new ConfigError("The hyperparameters aren't in the expected format", 'training')
   const parameters = { ...DEFAULT_CONFIG.hyperparameters, ...value }
   const { batch_size, learning_rate, momentum, training_epochs } = parameters
-  // these are the same limits as in the desktop app
+  // these are the same limits as in versions before 1.0.0
   check(
     batch_size,
     Number.isInteger(batch_size) && batch_size >= 1 && batch_size <= 9999,
@@ -250,7 +250,7 @@ export function formatConfig(config: Config): string {
 
 /** Get the settings that were stored, or null if there aren't any. */
 function readStoredConfig(): string | null {
-  // the native window uses the same file as the Qt interface
+  // the native window uses config.json
   if (isLocal()) return globalThis.accusleepyConfig ?? null
   try {
     return getStorage().getItem(STORAGE_KEY)

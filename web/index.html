@@ -889,13 +889,17 @@
           Their sampling rates come from the file, and can be different. Files with gaps in them
           aren’t supported. Labels are saved to a separate CSV file, and the EDF file never changes. If it already
           contains labels or other annotations, they aren’t imported.
-          The desktop app can’t open EDF files.
         </li>
         <li>
           To continue from existing labels, also choose a label file. This is a CSV file with one row
           per epoch and a <code>brain_state</code> column. Undefined epochs are −1. It can also have a
-          <code>confidence_score</code> column. Files from the desktop app work here, and files saved
-          here work in the desktop app.
+          <code>confidence_score</code> column.
+          <span class="hosted-only">
+            Files from the desktop app work here, and files saved here work in the desktop app.
+          </span>
+          <span class="local-only">
+            Files from accusleep.info and older versions of AccuSleePy work too.
+          </span>
         </li>
         <li>
           The sampling rate and epoch length must be the ones used to create the label file, if there
@@ -931,7 +935,7 @@
         <li>
           Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
           2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
-          model that you trained here or with the desktop app.
+          model that you trained<span class="hosted-only"> here or with the desktop app</span>.
         </li>
         <li>
           Check the results, starting with the epochs that have low confidence scores. If you don’t
@@ -941,7 +945,8 @@
       <p>
         If you have other recordings of the same subject, made with the same equipment and epoch
         length, save the calibration file and use it for those too. Then, you don’t have to label any
-        of their epochs first. Calibration files also work in the desktop app.
+        of their epochs first.
+        <span class="hosted-only">Calibration files also work in the desktop app.</span>
       </p>
       <p>
         The new labels replace your existing ones, unless you choose to only overwrite undefined
@@ -1035,8 +1040,10 @@
           Some problems are only found after it starts. Those recordings are left out, and you’ll see why.
         </li>
         <li>
-          Save the model. It’s one file, which works here and in the desktop app.
-          <span class="hosted-only">It isn’t kept in this browser.</span>
+          Save the model.
+          <span class="hosted-only">
+            It’s one file, which works here and in the desktop app. It isn’t kept in this browser.
+          </span>
         </li>
       </ol>
       <p>
@@ -1118,23 +1125,34 @@
       </p>
 
       <h3>Saving</h3>
-      <p>
+      <div class="local-only">
+        <p>
+          Labels are saved to the label file that you chose. If you didn’t choose one, you’ll be asked
+          where to save them the first time. You’ll also be asked if that file has other columns, since
+          replacing it would delete them.
+        </p>
+        <p>
+          If the window closes before you save, open the same recording again, and you can restore your
+          labels.
+        </p>
+      </div>
+      <p class="hosted-only">
         In <strong>Chrome and Edge</strong>, you choose a file the first time you save. After that,
         saving updates the same file.
       </p>
-      <p>
+      <p class="hosted-only">
         <strong>Firefox and Safari</strong> don’t let pages change files, so you export your labels
         instead. Each time, a new copy appears in your downloads folder, and the file you opened stays
         the same. Extra copies have names like <code>labels (1).csv</code>, so check which is the
         newest. To replace the old file instead, ask your browser to let you choose where downloads go:
       </p>
-      <ul>
+      <ul class="hosted-only">
         <li>
           Firefox: in Settings, General, Downloads, choose “Always ask you where to save files”
         </li>
         <li>Safari: in Settings, General, set “File download location” to “Ask for each download”</li>
       </ul>
-      <p>
+      <p class="hosted-only">
         If the page closes before you save, or you cancel an export by accident, open the same
         recording in the same browser, and you can restore your labels.
       </p>
@@ -1164,16 +1182,21 @@
         to create new ones.
       </p>
 
-      <h3>Using settings from the desktop app</h3>
-      <p>Import <code>config.json</code> in the settings. The desktop app keeps it here:</p>
-      <ul>
-        <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
-        <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
-        <li>Linux: <code>~/.config/accusleepy</code></li>
-      </ul>
+      <div class="hosted-only">
+        <h3>Using settings from the desktop app</h3>
+        <p>
+          Export the settings in the desktop app, and import that file here. You can also import
+          <code>config.json</code>, which is where the desktop app keeps them:
+        </p>
+        <ul>
+          <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
+          <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
+          <li>Linux: <code>~/.config/accusleepy</code></li>
+        </ul>
 
-      <h3>Browsers</h3>
-      <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
+        <h3>Browsers</h3>
+        <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
+      </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

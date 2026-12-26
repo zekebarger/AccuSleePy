@@ -1,6 +1,6 @@
-"""Tests for the code that's shared by the web app and the desktop interface
+"""Tests for the code that's shared by the hosted app and the native window
 
-The results are compared with the functions that the Qt interface uses.
+The results are compared with the functions that process a whole recording at once.
 """
 
 import subprocess
@@ -104,8 +104,8 @@ def test_progress_and_ranges(signals):
     assert progress[-1] == 1
 
 
-def test_calibration_matches_desktop_app(session, signals):
-    """The Qt interface should calculate the same features and calibration"""
+def test_calibration_matches_inference(session, signals):
+    """create_eeg_emg_image() and get_mixture_values() should have the same results"""
     eeg, emg = signals
     image = create_eeg_emg_image(eeg, emg, SAMPLING_RATE, EPOCH_LENGTH, EMG_FILTER)
     classes = BRAIN_STATES.convert_digit_to_class(LABELS)

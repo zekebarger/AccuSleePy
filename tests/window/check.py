@@ -198,7 +198,7 @@ STATUSES = (
 
 
 def check_settings(window, folder):
-    """The settings should come from the same file as the Qt interface's"""
+    """The settings should come from config.json"""
     window.evaluate_js("document.querySelector('[data-settings]').click(), 0")
     field = "document.getElementById('default-epochs-shown')"
     shown = window.evaluate_js(f"{field}.value")

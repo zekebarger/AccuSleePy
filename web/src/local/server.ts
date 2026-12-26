@@ -91,5 +91,5 @@ function postNow(path: string, input: unknown): void {
 export const storeItem = (key: string, value: string | null): void =>
   postNow('store', { key, value })
 
-/** Replace the settings in config.json, which the Qt interface uses too. */
+/** Replace the settings in config.json. */
 export const storeLocalConfig = (text: string): void => postNow('store-config', { text })

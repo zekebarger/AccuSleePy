@@ -22,11 +22,11 @@ describe('settings', () => {
     expect(parseConfig(formatConfig(DEFAULT_CONFIG))).toEqual(DEFAULT_CONFIG)
   })
 
-  it('keep values that are only used by the desktop app', () => {
+  it('keep values that are only used by older versions', () => {
     expect(parse({ delete_training_images: false }).delete_training_images).toBe(false)
   })
 
-  it('use defaults for missing values, like the desktop app', () => {
+  it('use defaults for missing values', () => {
     const { brain_states, default_epoch_length } = DEFAULT_CONFIG
     const config = parseConfig(JSON.stringify({ brain_states, default_epoch_length: 4 }))
     expect(config).toEqual({ ...DEFAULT_CONFIG, default_epoch_length: 4 })

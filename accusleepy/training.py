@@ -2,8 +2,7 @@
 
 The web app can't use PyTorch, so each training step runs in ONNX Runtime instead (see
 web/scripts/make_training_graph.py). This module has the calculations that happen before
-and after those steps. The desktop app also uses find_temperature(), and the native window uses
-compare_to_labels() too. This module should only depend on numpy.
+and after those steps. The desktop app also uses find_temperature() and compare_to_labels(). This module should only depend on numpy.
 """
 
 import numpy as np

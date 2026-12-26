@@ -61,7 +61,7 @@ class ChosenFiles:
 
 
 class ConfigFile:
-    """The settings, which are shared with the Qt interface. The page validates them."""
+    """The settings. The page validates them, and load_config() can read them too."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -78,7 +78,7 @@ class ConfigFile:
 
         :param text: settings from the page, as JSON
         """
-        # The Qt interface uses the system's encoding, so this has to be ASCII
+        # load_config() uses the system's encoding, so this has to be ASCII
         contents = json.dumps(json.loads(text), indent=4) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_file(self.path, contents.encode("ascii"))

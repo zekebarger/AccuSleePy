@@ -287,7 +287,7 @@ def test_storage(client, server):
 
 
 def test_config(client, server, monkeypatch):
-    """The Qt interface should be able to use settings from the page, and the reverse"""
+    """load_config() should be able to use settings from the page"""
     path = server.config.path
     monkeypatch.setattr("accusleepy.fileio.get_user_config_path", lambda: str(path))
     settings = CONFIG | {"default_epoch_length": 4, "other": "é"}
@@ -603,7 +603,7 @@ def test_open_file_errors(client, recording, tmp_path):
 
 
 def test_score(client, recording, signals, model, monkeypatch):
-    """The labels should be the same as in the Qt app, even if they need several batches"""
+    """The labels should be the same as score_recording()'s, even if they need several batches"""
     monkeypatch.setattr("accusleepy.classification.SCORING_BATCH_SIZE", 7)
     client.open(recording)
     opened = client.run_task("open-model", {"id": client.choose(model)})
@@ -792,7 +792,7 @@ def test_train(client, training_folder, tmp_path, calibration_fraction):
     )
     output = client.run_task("train", request)
 
-    # the desktop app can use the model
+    # load_model() can open the file
     path = tmp_path / "trained.pth"
     path.write_bytes(output["file"].tobytes())
     model, *metadata = load_model(str(path))
@@ -953,8 +953,8 @@ def test_score_file(
     only_undefined,
     save_confidence,
 ):
-    """The label file should be the same as the Qt app's, including labels that were there before"""
-    paths = [tmp_path / "window.csv", tmp_path / "qt.csv"]
+    """The label file should be the same as score_recording_list()'s, including any older labels"""
+    paths = [tmp_path / "window.csv", tmp_path / "expected.csv"]
     for path in paths:
         columns = {"brain_state": [2] * 10 + [-1] * (N_EPOCHS - 10)}
         pd.DataFrame(columns).to_csv(path, index=False)
@@ -976,10 +976,10 @@ def test_score_file(
         EMGFilter(**CONFIG["emg_filter"]),
     )
     assert result.success and not result.warnings
-    window, qt = (pd.read_csv(path) for path in paths)
+    window, expected = (pd.read_csv(path) for path in paths)
     assert output["warnings"] == []
     np.testing.assert_array_equal(output["labels"], window["brain_state"])
-    pd.testing.assert_frame_equal(window, qt, atol=1e-3)
+    pd.testing.assert_frame_equal(window, expected, atol=1e-3)
     assert ("confidence_score" in window) == save_confidence
 
 
@@ -1081,7 +1081,7 @@ def make_calibration_file(client, training_folder, tmp_path):
 def test_create_calibration_file(
     client, training_folder, make_calibration_file, tmp_path
 ):
-    """It should be the same as the Qt interface's"""
+    """It should be the same as create_calibration()'s"""
     folder = training_folder / "Day1"
     assert make_calibration_file(folder / "labels.csv") == {"warnings": []}
     path = tmp_path / "expected.csv"
@@ -1149,7 +1149,7 @@ def test_label_files(client, server, recording, tmp_path):
 
 
 def test_recording_lists(client, server, training_folder, tmp_path):
-    """Open a list from the Qt interface, and save it in the same format"""
+    """Open a list from save_recording_list(), and save it in the same format"""
     folders = [training_folder / name for name in ("Day1", "Day2")]
     recordings = [
         Recording(

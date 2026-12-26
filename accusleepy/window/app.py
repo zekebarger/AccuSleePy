@@ -31,7 +31,7 @@ def find_page() -> Path:
 
 PAGE = find_page()
 DEFAULT_STORAGE = Path(user_data_dir("accusleepy")) / "window.json"
-# the Qt interface uses this too
+# versions before 1.0.0 used this too
 DEFAULT_CONFIG = Path(get_user_config_path())
 
 

@@ -273,7 +273,7 @@ class Server(ThreadingHTTPServer):
         return output
 
     def open_recording_list(self, request: dict) -> dict:
-        """Read a list of recordings from the Qt interface or save_recording_list()
+        """Read a list of recordings from save_recording_list(), or an older version
 
         Some of the files might not exist. In particular, label files don't have to.
         """
@@ -295,7 +295,7 @@ class Server(ThreadingHTTPServer):
             raise ValueError(
                 f"{path.name} isn't a list of recordings from AccuSleePy."
             ) from error
-        # the Qt interface always has at least one recording, even if it's empty
+        # lists from versions before 1.0.0 have at least one recording, even if it's empty
         used = [row for row in rows if row[0][0] is not None]
         paths = list(dict.fromkeys(p for row, *_ in used for p in row if p is not None))
         files = {p: self.describe_location(p) for p in paths}
@@ -316,7 +316,7 @@ class Server(ThreadingHTTPServer):
     def save_recording_list(self, request: dict) -> str | None:
         """Ask where to save a list of recordings
 
-        This is the same format as the Qt interface's, except that it has channels for EDF files.
+        The format is the same as before version 1.0.0, except that it has channels for EDF files.
 
         :return: name of the file, or None if the user canceled
         """

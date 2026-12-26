@@ -187,7 +187,7 @@ export class SettingsDialog {
 
   /** Get the settings in the form, or show what's wrong with them. */
   #read(): Config | null {
-    // the desktop app stores brain states in this order
+    // config.json has brain states in this order
     const rows = [...this.#rows].sort((a, b) => a.digit - b.digit)
     const brainStates = rows
       .filter(({ enabled }) => enabled.checked)

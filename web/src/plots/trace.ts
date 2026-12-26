@@ -18,8 +18,7 @@ export interface Columns {
  * Reduce a signal to the smallest and largest value in each pixel column.
  *
  * Drawing many more points than there are pixels takes time without changing
- * how the plot looks. This matches decimate_for_display() in the desktop app,
- * except that samples left over after dividing the signal into columns are
+ * how the plot looks. Samples left over after dividing the signal into columns are
  * spread out, instead of being removed from the end.
  *
  * @returns null if there are too few samples for this to be useful

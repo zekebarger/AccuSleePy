@@ -480,7 +480,7 @@ export class RecordingList {
     this.setCalibration(row, file)
   }
 
-  /** Replace the recordings with the ones in a list, which could be from the Qt interface. */
+  /** Replace the recordings with the ones in a list, which could be from an older version. */
   async #openList(file: LocalFile): Promise<void> {
     const { recordings, nEmpty } = await call<OpenedList>('open-recording-list', { id: file.id })
     const files = recordings.map(({ recording }) => recording)

@@ -160,8 +160,8 @@ def test_calibration(write):
     np.testing.assert_array_equal(sds, [0.5, np.nan])
 
 
-def test_same_as_qt(write):
-    """These should match the functions that the Qt interface uses"""
+def test_same_as_load_recording(write):
+    """Signals should match the ones from load_recording()"""
     from accusleepy.fileio import load_recording
 
     rng = np.random.default_rng(0)
