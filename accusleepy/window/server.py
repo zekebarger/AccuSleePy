@@ -705,13 +705,23 @@ class Handler(BaseHTTPRequestHandler):
 
         Each message has the size of its header (4 bytes), the header (as JSON), and then the
         values in the array. The header says how many bytes those need.
+
+        If part of a message might be missing, this raises a ConnectionError, since the page would
+        think that anything we sent afterwards belonged to it.
         """
         values = b"" if array is None else memoryview(np.ascontiguousarray(array))
         n_bytes = 0 if array is None else array.nbytes
         header = json.dumps({**message, "bytes": n_bytes}).encode()
-        self.wfile.write(struct.pack("<I", len(header)) + header)
-        if n_bytes > 0:
-            self.wfile.write(values.cast("B"))
+        try:
+            self.wfile.write(struct.pack("<I", len(header)) + header)
+            if n_bytes > 0:
+                self.wfile.write(values.cast("B"))
+        except ConnectionError:
+            raise
+        except OSError as error:
+            # this is rare, but macOS can run out of memory for connections, for example
+            logger.error("Couldn't send a response to the page", exc_info=error)
+            raise ConnectionAbortedError("The response is incomplete") from error
 
     def run_task(self, task: Callable, request) -> None:
         """Do a task, and send the page messages about our progress and then the output"""
@@ -745,7 +755,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             function()
         except ConnectionError:
-            # the page was reloaded, or the window closed
+            # the page was reloaded, the window closed, or part of a message couldn't be sent
             raise
         except Exception as error:
             self.send_message({"type": "error", "message": describe_error(error)})

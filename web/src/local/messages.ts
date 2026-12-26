@@ -29,6 +29,13 @@ export type TaskMessage =
   | { type: 'done'; output: object }
   | { type: 'error'; message: string }
 
+/** Python closed the connection before it was finished. */
+export class IncompleteResponseError extends Error {
+  constructor() {
+    super('The connection to Python was interrupted. Try again.')
+  }
+}
+
 /** Gets a specific number of bytes at a time from a stream. */
 class ByteReader {
   readonly #reader: ReadableStreamDefaultReader<Uint8Array>
@@ -48,7 +55,7 @@ class ByteReader {
       if (this.#remainder.length === 0) {
         const { done, value } = await this.#reader.read()
         if (done && position === 0) return null
-        if (done) throw new Error('The response from Python is incomplete')
+        if (done) throw new IncompleteResponseError()
         this.#remainder = value
       }
       const part = this.#remainder.subarray(0, length - position)
@@ -77,7 +84,7 @@ export async function* readMessages<Message = ServerMessage>(
   const decoder = new TextDecoder()
   const readOrFail = async (length: number) => {
     const bytes = await reader.read(length)
-    if (!bytes && length > 0) throw new Error('The response from Python is incomplete')
+    if (!bytes && length > 0) throw new IncompleteResponseError()
     return bytes!
   }
   try {
@@ -127,7 +134,7 @@ export async function receiveRecording(
       }
     }
   }
-  throw new Error('Python stopped before the recording was opened')
+  throw new IncompleteResponseError()
 }
 
 /** Wait for the output of a task. This throws an error if it fails. */
@@ -150,5 +157,5 @@ export async function receiveOutput<Output>(
         return { ...message.output, ...arrays } as Output
     }
   }
-  throw new Error('Python stopped before it was finished')
+  throw new IncompleteResponseError()
 }

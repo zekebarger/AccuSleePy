@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { formatInput, LocalBackend } from '../../src/local/backend'
-import { receiveOutput, receiveRecording } from '../../src/local/messages'
+import { IncompleteResponseError, receiveOutput, receiveRecording } from '../../src/local/messages'
 import { LocalServerStorage } from '../../src/storage'
 
 /** Create part of the response, in the same way as send_message() in Python. */
@@ -72,8 +72,11 @@ describe('receiveRecording', () => {
   test('notice if the response is incomplete', async () => {
     const parts = RESPONSE.slice(0, 4)
     const partial = [...parts, RESPONSE[4].slice(0, -3)]
-    await expect(receiveRecording(makeStream(parts, 9), () => {})).rejects.toThrow('stopped')
-    await expect(receiveRecording(makeStream(partial, 9), () => {})).rejects.toThrow('incomplete')
+    for (const response of [parts, partial]) {
+      await expect(receiveRecording(makeStream(response, 9), () => {})).rejects.toThrow(
+        IncompleteResponseError,
+      )
+    }
   })
 })
 
@@ -98,7 +101,7 @@ describe('tasks', () => {
     const failed = [parts[0], encode({ type: 'error', message: 'Not a model' })]
     await expect(receiveOutput(makeStream(failed, 9), () => {})).rejects.toThrow('Not a model')
     await expect(receiveOutput(makeStream(parts.slice(0, 2), 9), () => {})).rejects.toThrow(
-      'stopped',
+      IncompleteResponseError,
     )
   })
 
@@ -142,6 +145,39 @@ describe('requests', () => {
     expect(output).toEqual({ file, agreement: null })
     expect(fetch.mock.calls[0][0]).toBe('./api/task/train')
     expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual(request)
+  })
+
+  describe('open a recording', () => {
+    const request = { recording: { id: 'a' }, labels: null, config: {} } as never
+    const partial = [...RESPONSE.slice(0, 2), RESPONSE[2].slice(0, -3)]
+    const failed = [encode({ type: 'error', message: 'Too short' })]
+
+    /** Send these responses, in order, and then try to open a recording. */
+    function open(...responses: Uint8Array[][]) {
+      const fetch = vi.fn(async () => new Response(makeStream(responses.shift()!, 9)))
+      vi.stubGlobal('fetch', fetch)
+      return { fetch, result: new LocalBackend().open(request, () => {}) }
+    }
+
+    test('try again if the connection is interrupted', async () => {
+      const { fetch, result } = open(partial, RESPONSE)
+      const { eeg } = await result
+      // nothing is left from the first time
+      expect(eeg.blocks).toEqual([Float32Array.of(1, 2), Float32Array.of(3)])
+      expect(fetch).toHaveBeenCalledTimes(2)
+    })
+
+    test('only try twice', async () => {
+      const { fetch, result } = open(partial, partial)
+      await expect(result).rejects.toThrow('Try again')
+      expect(fetch).toHaveBeenCalledTimes(2)
+    })
+
+    test('don’t try again after other errors', async () => {
+      const { fetch, result } = open(failed)
+      await expect(result).rejects.toThrow('Too short')
+      expect(fetch).toHaveBeenCalledOnce()
+    })
   })
 
   test('cancel a task', async () => {

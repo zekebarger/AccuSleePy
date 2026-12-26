@@ -3,6 +3,7 @@
 These act like the page (see web/src/local). check.py tests both of them together.
 """
 
+import errno
 import http.client
 import json
 import struct
@@ -37,7 +38,7 @@ from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import ConfigFile, Storage, write_file
 from accusleepy.window.installation import Installation
 from accusleepy.window.scoring import model_lock
-from accusleepy.window.server import Server
+from accusleepy.window.server import Handler, Server
 from accusleepy.window.updates import Updates
 
 SAMPLING_RATE = 128
@@ -672,6 +673,41 @@ def test_scoring_errors(client, recording, tmp_path):
     path = write_model(tmp_path / "damaged.pth", **{"fc1.weight": weights})
     message = client.run_task("open-model", {"id": client.choose(path)})
     assert message.endswith("its layers have unexpected sizes.")
+
+
+def test_interrupted_response(client, server, recording, monkeypatch, caplog):
+    """If an array is only partly sent, nothing should be sent after it, like an error message"""
+    n_sent = 500
+
+    class Connection:
+        """Fails while sending the first array"""
+
+        def __init__(self, file):
+            self.file = file
+
+        def write(self, contents):
+            if not isinstance(contents, memoryview):
+                return self.file.write(contents)
+            self.file.write(contents[:n_sent])
+            raise OSError(errno.ENOBUFS, "No buffer space available")
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+    setup = Handler.setup
+
+    def set_up(handler):
+        setup(handler)
+        handler.wfile = Connection(handler.wfile)
+
+    monkeypatch.setattr(Handler, "setup", set_up)
+    messages, arrays = client.open(recording)
+    assert messages[-1]["type"] == "array"
+    assert messages[-1]["bytes"] > n_sent
+    assert arrays["eeg"][-1].nbytes == n_sent
+    # the reason isn't lost
+    assert "No buffer space available" in caplog.text
+    assert not server.open_lock.locked()
 
 
 def test_open_replaces_recording(client, recording, tmp_path):

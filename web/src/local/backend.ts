@@ -11,7 +11,7 @@ import {
 import type { SaveLocation } from '../save'
 import { BLOCK_SIZE } from '../signal'
 import type { PreparedRecording, Stage } from '../worker/protocol'
-import { receiveOutput, receiveRecording } from './messages'
+import { IncompleteResponseError, receiveOutput, receiveRecording } from './messages'
 import { getLocalFiles } from './page'
 import { call, getLocalLabelLocation, type LocalFile, post } from './server'
 
@@ -91,7 +91,14 @@ export class LocalBackend implements Backend {
       config: getOpenConfig(config),
       blockSize: BLOCK_SIZE,
     }
-    const response = await post('open', JSON.stringify(body))
-    return receiveRecording(response.body!, onProgress)
+    const send = async () => {
+      const response = await post('open', JSON.stringify(body))
+      return receiveRecording(response.body!, onProgress)
+    }
+    return send().catch((error) => {
+      // this is rare, and opening a recording doesn't change anything, so it's safe to try again
+      if (error instanceof IncompleteResponseError) return send()
+      throw error
+    })
   }
 }
