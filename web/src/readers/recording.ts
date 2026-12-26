@@ -1,10 +1,9 @@
-import { type DecodedArray, parquetMetadataAsync, parquetRead, parquetSchema } from 'hyparquet'
+import { type DecodedArray, parquetRead } from 'hyparquet'
 import { compressors } from 'hyparquet-compressors'
 import { ChunkedSignal } from '../signal'
-import { findColumn, readCsv } from './csv'
+import { SIGNAL_COLUMNS as COLUMNS, findColumn, readCsv } from './csv'
 import { type ChannelChoice, isEdf, readEdfRecording } from './edf'
-
-const COLUMNS = ['eeg', 'emg']
+import { isParquet, makeParquetBuffer, readParquetHeader } from './parquet'
 
 interface Signals {
   eeg: ChunkedSignal
@@ -37,19 +36,11 @@ function toFloat32(values: DecodedArray): Float32Array {
 }
 
 async function readParquetRecording(file: File, onProgress: ProgressHandler): Promise<Signals> {
-  const buffer = {
-    byteLength: file.size,
-    slice: (start: number, end?: number) => file.slice(start, end).arrayBuffer(),
-  }
-  const metadata = await parquetMetadataAsync(buffer).catch((error) => {
-    console.error(error)
-    throw new Error("This Parquet file can't be read. It might be damaged or incomplete.")
-  })
-  const names = parquetSchema(metadata).children.map((column) => column.element.name)
-  for (const column of COLUMNS) findColumn(names, column)
+  const buffer = makeParquetBuffer(file)
+  const { metadata, columns, nRows } = await readParquetHeader(file)
+  for (const column of COLUMNS) findColumn(columns, column)
 
   const signals = COLUMNS.map(() => new ChunkedSignal())
-  const nRows = Number(metadata.num_rows)
   let rowStart = 0
   // only keep one row group in memory at a time
   for (const rowGroup of metadata.row_groups) {
@@ -135,8 +126,7 @@ async function readFile(
   if (extension === 'edf' || (await isEdf(file))) {
     return readEdfRecording(file, channels, onProgress)
   }
-  const isParquet = (await file.slice(0, 4).text()) === 'PAR1'
-  const read = isParquet ? readParquetRecording : readCsvRecording
+  const read = (await isParquet(file)) ? readParquetRecording : readCsvRecording
   return {
     ...(await read(file, onProgress)),
     samplingRates: null,

@@ -301,6 +301,43 @@ class TestTrainingService:
         assert result.success is False
         assert "does not exist" in result.error.lower()
 
+    @pytest.mark.parametrize("calibration_fraction", [0, 0.15])
+    def test_no_usable_recordings(
+        self,
+        calibration_fraction,
+        valid_recording,
+        sample_brain_state_set,
+        sample_emg_filter,
+        hyperparameters,
+        tmp_path,
+    ):
+        """If every recording is skipped, report an error and delete the images"""
+        labels = np.array([0, 1, 2, 4] * 16)  # 4 isn't one of the brain states
+        label_file = tmp_path / "labels.csv"
+        np.savetxt(label_file, labels, fmt="%d", header="brain_state", comments="")
+        valid_recording.label_file = str(label_file)
+        image_dir = tmp_path / "images"
+        model_file = tmp_path / "model.pth"
+
+        result = TrainingService().train_model(
+            recordings=[valid_recording],
+            epoch_length=5,
+            epochs_per_img=9,
+            model_type=DEFAULT_MODEL_TYPE,
+            calibrate=calibration_fraction > 0,
+            calibration_fraction=calibration_fraction,
+            brain_state_set=sample_brain_state_set,
+            emg_filter=sample_emg_filter,
+            hyperparameters=hyperparameters,
+            model_filename=str(model_file),
+            temp_image_dir=str(image_dir),
+            delete_images=True,
+        )
+        assert result.success is False
+        assert result.error == "No recordings were valid!"
+        assert not image_dir.exists()
+        assert not model_file.exists()
+
 
 class TestScoreRecordingList:
     """Tests for score_recording_list function."""

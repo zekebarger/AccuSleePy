@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Label brain states in EEG and EMG recordings, without installing anything. Your files stay on your computer."
+      content="Label brain states in EEG and EMG recordings, manually or automatically, without installing anything. Your files stay on your computer."
     />
     <title>AccuSleePy</title>
     <script>
@@ -26,8 +26,8 @@
         <h2 id="welcome-title">AccuSleep now works in your browser!</h2>
         <p>
           You can score recordings manually or automatically, without installing anything. Your files
-          stay on your machine and I don’t collect any data. To train your own models or score
-          recordings in batches, use the
+          stay on your machine and I don’t collect any data. You can also train your own models. To
+          score recordings in batches, use the
           <a href="https://github.com/zekebarger/AccuSleePy">desktop app</a>.
         </p>
         <button type="button" id="dismiss-welcome" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
@@ -37,8 +37,9 @@
         <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
         <fieldset>
           <div class="buttons">
-            <button id="open-settings" type="button"><span aria-hidden="true">⚙️</span> Settings</button>
+            <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
             <button id="open-sample" type="button">Try a sample recording</button>
+            <button id="open-training" type="button">Train a model</button>
           </div>
           <label class="file">
             <span>Recording <small>EDF, or CSV/Parquet with “eeg” and “emg” columns</small></span>
@@ -113,6 +114,138 @@
           </svg>
         </button>
       </nav>
+    </main>
+
+    <main id="training" hidden>
+      <header>
+        <button type="button" id="close-training"><span aria-hidden="true">←</span> Back</button>
+        <h1>Train a model</h1>
+        <button type="button" data-guide="guide-training">Guide</button>
+      </header>
+      <form novalidate autocomplete="off">
+        <fieldset>
+          <div class="row">
+            <label>
+              Epoch length (sec)
+              <input id="training-epoch-length" type="number" min="0.1" step="any" />
+            </label>
+            <label>
+              Sampling rate (Hz)
+              <input id="training-sampling-rate" type="number" min="1" step="any" />
+            </label>
+          </div>
+          <p>
+            The model will score <span id="training-states"></span>.
+            <button type="button" class="link" data-settings>Change this in the settings</button>
+          </p>
+          <div class="buttons">
+            <label class="button">
+              Add files…
+              <input
+                id="add-files"
+                type="file"
+                accept=".csv,.parquet,.edf"
+                multiple
+                class="visually-hidden"
+              />
+            </label>
+            <label class="button">
+              Add folder…
+              <input id="add-folder" type="file" webkitdirectory class="visually-hidden" />
+            </label>
+            <span id="training-count" role="status"></span>
+            <button type="button" id="clear-training" hidden>Remove all</button>
+          </div>
+          <p id="training-empty">
+            Add recordings and their label files. If you add a folder, everything inside of it is
+            included. Your browser might call this “uploading”, but your files stay on your computer.
+          </p>
+          <p id="training-message" class="notice" role="status" hidden></p>
+          <div id="training-table" hidden>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Recording</th>
+                  <th scope="col">Sampling rate or channels</th>
+                  <th scope="col">Labels</th>
+                  <th scope="col">Status</th>
+                  <td></td>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <details>
+            <summary>More options</summary>
+            <label>
+              Epochs per image
+              <select id="epochs-per-image">
+                <option>9</option>
+                <option>11</option>
+                <option>13</option>
+                <option>15</option>
+              </select>
+              <small>How many epochs the model sees at once, centered on the one it’s scoring</small>
+            </label>
+            <label>
+              Calibrate confidence scores
+              <select id="calibration-fraction">
+                <option value="0">No</option>
+                <option value="0.1">With 10% of epochs</option>
+                <option value="0.15" selected>With 15% of epochs</option>
+                <option value="0.2">With 20% of epochs</option>
+                <option value="0.3">With 30% of epochs</option>
+                <option value="0.4">With 40% of epochs</option>
+                <option value="0.5">With 50% of epochs</option>
+              </select>
+              <small>These epochs aren’t used for training</small>
+            </label>
+          </details>
+          <div class="buttons">
+            <button type="submit" class="primary" id="start-training">Train</button>
+          </div>
+        </fieldset>
+        <div id="training-progress" hidden>
+          <span role="status"></span>
+          <progress max="1" aria-label="Training progress"></progress>
+          <button type="button" id="cancel-training">Cancel</button>
+          <small>Keep this tab visible. Training can be much slower if you switch to another one.</small>
+        </div>
+        <p id="training-error" role="alert" class="error" hidden></p>
+      </form>
+      <section id="training-result" aria-labelledby="training-result-title" hidden>
+        <h2 id="training-result-title" tabindex="-1">Your model is ready</h2>
+        <p id="training-summary"></p>
+        <ul id="training-problems"></ul>
+        <div id="training-agreement">
+          <p>
+            Some epochs were set aside instead of being used for training. This is how often the model
+            agreed with your labels in those epochs:
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Brain state</th>
+                <th scope="col">Agreement</th>
+                <th scope="col">Epochs</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p>
+            This is probably optimistic, because these epochs came from the same recordings. The best
+            test is to score a recording that wasn’t used for training.
+          </p>
+        </div>
+        <div class="buttons">
+          <button type="button" id="save-model" class="primary">Save model</button>
+          <span id="model-save-status" role="status"></span>
+        </div>
+        <p>
+          To use the model, save it, go back, and open a recording. Then, click “Score automatically”
+          and choose this model file. It also works in the desktop app.
+        </p>
+      </section>
     </main>
 
     <main id="scoring" hidden>
@@ -319,6 +452,15 @@
       </div>
     </dialog>
 
+    <dialog id="confirm-training" aria-labelledby="confirm-training-title">
+      <h2 id="confirm-training-title"></h2>
+      <p></p>
+      <div class="buttons">
+        <button type="button" class="primary"></button>
+        <button type="button"></button>
+      </div>
+    </dialog>
+
     <dialog id="automatic" aria-labelledby="automatic-title">
       <form novalidate autocomplete="off">
         <h2 id="automatic-title">Score automatically</h2>
@@ -331,8 +473,8 @@
             </label>
             <p id="no-included-model">
               Models are included for epoch lengths of 2.5, 4, 5, and 10 seconds. This recording uses
-              <span class="current-epoch-length"></span> seconds, so you need your own model. You can
-              train one with the desktop app.
+              <span class="current-epoch-length"></span> seconds, so you need your own model. To
+              train one, go back to the start page.
             </p>
             <div class="file-option">
               <label><input id="use-model-file" type="radio" name="model" /> Model file</label>
@@ -505,7 +647,7 @@
         <li>
           Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
           2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
-          model that you trained with the desktop app.
+          model that you trained here or with the desktop app.
         </li>
         <li>
           Check the results, starting with the epochs that have low confidence scores. If you don’t
@@ -521,6 +663,42 @@
         The new labels replace your existing ones, unless you choose to only overwrite undefined
         epochs. Next, any bout shorter than the minimum length is changed to match the epochs around
         it, if they’re the same on both sides. This can affect labels that you added.
+      </p>
+
+      <h3 id="guide-training">Training a model</h3>
+      <p>
+        You can train your own model if the included ones don’t work well for your recordings, or if
+        you use a different epoch length or different brain states. Click
+        <strong>Train a model</strong> on the start page.
+      </p>
+      <ol>
+        <li>
+          Add recordings, and a label file for each one. Every recording needs at least 3 epochs of
+          each brain state that’s scored, but many more are better. Use recordings from several
+          subjects, so that the model works for new ones.
+        </li>
+        <li>
+          Check the table. Label files are chosen automatically if they’re named like
+          <code>mouse_labels.csv</code> for a recording named <code>mouse.csv</code>, or if a folder
+          contains only one recording and one label file. When you choose a file yourself, the
+          file with the same name is chosen for other recordings that don’t have labels yet, unless
+          there are several recordings in the same folder.
+        </li>
+        <li>
+          Click <strong>Train</strong>. This can take several minutes. Keep the tab visible, since
+          some browsers slow down the ones that you can’t see. If you want to do something else, move
+          it to its own window, and don’t cover it completely. Recordings that can’t be used are left
+          out, and you’ll see why.
+        </li>
+        <li>
+          Save the model. It’s one file, which works here and in the desktop app. It isn’t kept in
+          this browser.
+        </li>
+      </ol>
+      <p>
+        The other settings for training, like the learning rate, can be changed by importing a
+        settings file from the desktop app. To train a model for real-time scoring, use the desktop
+        app.
       </p>
 
       <h3>Shortcuts</h3>
@@ -605,6 +783,27 @@
       <p>
         If the page closes before you save, or you cancel an export by accident, open the same
         recording in the same browser, and you can restore your labels.
+      </p>
+
+      <h3>Changing the settings</h3>
+      <p>Each brain state has:</p>
+      <ul>
+        <li>
+          <strong>Key:</strong> what you press to label an epoch, and the number in label files
+        </li>
+        <li>
+          <strong>Scored:</strong> whether models should give epochs this label. Turn this off for
+          labels that aren’t really brain states, like one for artifacts.
+        </li>
+        <li>
+          <strong>Frequency:</strong> about how much of the time a subject spends in this state, from 0
+          to 1. This is used for automatic scoring, and doesn’t have to be very accurate.
+        </li>
+      </ul>
+      <p>
+        The EMG filter is applied before calculating EMG power. If you change it or the brain states,
+        your existing models and calibration files might not work as expected, so you’ll probably want
+        to create new ones.
       </p>
 
       <h3>Using settings from the desktop app</h3>

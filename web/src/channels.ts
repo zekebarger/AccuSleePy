@@ -28,12 +28,22 @@ export function guessChannel(
   return channels.findIndex(({ label }) => PATTERNS[signal].test(label))
 }
 
-function loadNames(): Partial<ChannelNames> {
+/** Get the names of the channels that were used last time, if there are any. */
+export function loadChannelNames(): Partial<ChannelNames> {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') ?? {}
   } catch {
     // storage can be disabled
     return {}
+  }
+}
+
+/** Select channels with these names next time. */
+export function storeChannelNames(names: ChannelNames): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(names))
+  } catch (error) {
+    console.warn("Couldn't remember the channels:", error)
   }
 }
 
@@ -74,7 +84,7 @@ export class ChannelPicker {
     if (file !== this.#file) return this.ready
 
     this.#channels = channels
-    const names = loadNames()
+    const names = loadChannelNames()
     for (const signal of ['eeg', 'emg'] as const) {
       const menu = this.#menus[signal]
       const placeholder = new Option('Choose a channel', '')
@@ -102,14 +112,9 @@ export class ChannelPicker {
   remember(): void {
     const { choice } = this
     if (!choice || !this.#channels) return
-    const names: ChannelNames = {
+    storeChannelNames({
       eeg: this.#channels[choice.eeg].label,
       emg: this.#channels[choice.emg].label,
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(names))
-    } catch (error) {
-      console.warn("Couldn't remember the channels:", error)
-    }
+    })
   }
 }

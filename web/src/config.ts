@@ -17,9 +17,18 @@ export interface EmgFilter {
   bp_upper: number
 }
 
+/** Settings for training models */
+export interface Hyperparameters {
+  batch_size: number
+  learning_rate: number
+  momentum: number
+  /** number of times to go through the training data */
+  training_epochs: number
+}
+
 /**
- * The settings used by this app. Files from the desktop app contain others
- * (e.g., for training models), which are kept so that they can be exported.
+ * The settings used by this app. Files from the desktop app contain others,
+ * which are kept so that they can be exported.
  */
 export interface Config {
   brain_states: BrainState[]
@@ -32,6 +41,7 @@ export interface Config {
   save_confidence_setting: boolean
   /** seconds */
   default_min_bout_length: number
+  hyperparameters: Hyperparameters
   [other: string]: unknown
 }
 
@@ -41,6 +51,8 @@ export type WorkerConfig = Pick<Config, 'brain_states' | 'emg_filter' | 'epochs_
 export const UNDEFINED_LABEL = -1
 export const DEFAULT_CONFIG: Config = defaults
 export const MIN_EPOCHS_SHOWN = 3
+/** Labels needed for each scored brain state. This is also in accusleepy/constants.py. */
+export const MIN_EPOCHS_PER_STATE = 3
 export const MAX_FILTER_ORDER = 10
 
 const STORAGE_KEY = 'accusleepy.config'
@@ -122,6 +134,34 @@ function parseFilter(value: unknown): EmgFilter {
   }
 }
 
+function parseHyperparameters(value: unknown): Hyperparameters {
+  if (!isRecord(value)) throw new Error("The hyperparameters aren't in the expected format")
+  const parameters = { ...DEFAULT_CONFIG.hyperparameters, ...value }
+  const { batch_size, learning_rate, momentum, training_epochs } = parameters
+  // these are the same limits as in the desktop app
+  check(
+    batch_size,
+    Number.isInteger(batch_size) && batch_size >= 1 && batch_size <= 9999,
+    'The batch size must be a whole number from 1 to 9999',
+  )
+  check(
+    learning_rate,
+    typeof learning_rate === 'number' && learning_rate > 0 && learning_rate < 100,
+    'The learning rate must be between 0 and 100',
+  )
+  check(
+    momentum,
+    typeof momentum === 'number' && momentum >= 0 && momentum < 1,
+    'The momentum must be at least 0, and less than 1',
+  )
+  check(
+    training_epochs,
+    Number.isInteger(training_epochs) && training_epochs >= 1,
+    'The number of training epochs must be a whole number, and at least 1',
+  )
+  return parameters
+}
+
 /** Check settings, using defaults for any that are missing. */
 export function validateConfig(value: unknown): Config {
   if (!isRecord(value) || !('brain_states' in value)) {
@@ -155,6 +195,7 @@ export function validateConfig(value: unknown): Config {
       typeof minBoutLength === 'number' && Number.isFinite(minBoutLength) && minBoutLength >= 0,
       'The minimum bout length must be a number',
     ),
+    hyperparameters: parseHyperparameters(config.hyperparameters),
   }
 }
 

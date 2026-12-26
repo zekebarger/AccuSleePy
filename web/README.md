@@ -1,6 +1,7 @@
 # AccuSleePy web app
 
-A browser-based interface for labeling recordings manually or automatically, hosted at
+A browser-based interface for labeling recordings manually or automatically, and training
+classification models, hosted at
 https://accusleep.info. The page is entirely static, and
 recordings never leave the user's computer.
 
@@ -61,10 +62,12 @@ first hour of Mouse01, Day1 from the 4-hour recordings in the
 `scripts/make_test_model.py` creates the classification model used by the tests. Its
 weights are random, so its labels are meaningless. `scripts/make_expected_scores.py`
 scores the sample recording with the desktop app's code, and a browser test checks that
-the web app gets the same results.
+the web app gets the same results. `scripts/make_training_fixture.py` trains a model for a
+few steps with PyTorch, and a unit test checks that the web app does the same thing. Run
+`npm run format` after creating any of these files.
 
 To see how long it takes to load files and update the plots, add `?performance`
-to the URL.
+to the URL. This also lets the browser tests see the app's state.
 
 ## Trained models
 
@@ -84,10 +87,22 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.
+- `src/training.ts` is the screen for training models. It keeps the list of recordings, and
+  the processed version of each one, so that nothing has to be processed twice.
+  `src/matching.ts` identifies files by their contents, matches recordings with label files, and
+  checks everything it can without reading the signals.
+- `src/worker/training.ts` trains models. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
+  a whole training step written out as ordinary operations. It's created by
+  `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
+  creates the starting weights and calibrates confidence scores, and
+  `accusleepy/model_file.py` saves the result as a `.pth` file.
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
   The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks
   that a model matches the recording and settings.
+- `src/worker/preparation.ts` reads a recording and gets it ready to be plotted or used for
+  training. Python only keeps track of one recording at a time, so training replaces the one
+  that's open. The two can't happen together, since closing a recording reloads the page.
 - `src/readers/` reads CSV, Parquet, and EDF files incrementally. The EEG and EMG can
   have different sampling rates in EDF files, and are never resampled to match.
 - `src/channels.ts` has the menus for choosing which channels in an EDF file to use.

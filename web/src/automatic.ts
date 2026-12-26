@@ -1,8 +1,9 @@
 // The dialog for scoring a recording automatically
-import type { BrainState, Config } from './config'
+import type { Config } from './config'
 import { getElement, openDialog } from './dom'
 import { checkModel, getIncludedModelPath, INCLUDED_EPOCH_LENGTHS } from './model'
 import { formatCalibration } from './readers/calibration'
+import { countLabels, describeCounts } from './readers/labels'
 import { download } from './save'
 import type { TaskRunner } from './worker/client'
 import type { Calibration } from './worker/protocol'
@@ -40,17 +41,6 @@ interface RecordingInfo {
 }
 
 const isChecked = (id: string) => getElement<HTMLInputElement>(id).checked
-
-/** Describe how many epochs have each label that's needed for calibration. */
-export function describeLabelCounts(labels: Int8Array, brainStates: BrainState[]): string {
-  return brainStates
-    .filter((state) => state.is_scored)
-    .map(({ name, digit }) => {
-      const count = labels.reduce((total, label) => total + (label === digit ? 1 : 0), 0)
-      return `${name}: ${count.toLocaleString()}`
-    })
-    .join(', ')
-}
 
 async function fetchIncludedModel(epochLength: number): Promise<Blob> {
   try {
@@ -137,7 +127,8 @@ export class AutomaticScoringDialog {
 
   #open(event: MouseEvent): void {
     const { getLabels, config } = this.#recording
-    getElement('label-counts').textContent = describeLabelCounts(getLabels(), config.brain_states)
+    const counts = countLabels(getLabels(), config.brain_states)
+    getElement('label-counts').textContent = describeCounts(counts)
     this.#error.hidden = true
     openDialog(this.#dialog, event)
     this.#dialog.scrollTop = 0
