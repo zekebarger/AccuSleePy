@@ -1,0 +1,96 @@
+# Temporary: checks whether web/prototypes/window works on Linux and Windows. Delete this
+# when the prototype is finished.
+name: Native window prototype
+
+on:
+  push:
+    branches: [ "native-window-prototype" ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+
+    - name: Build the web app
+      working-directory: web
+      run: npm ci && npm run build
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: dist
+        path: web/dist
+
+  window:
+    needs: build
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: Windows
+          os: windows-latest
+          package: pywebview
+          command: python
+        # Some versions of Ubuntu prevent Qt's web engine from using its sandbox. If only this
+        # one fails, users would have the same problem.
+        - name: Linux
+          os: ubuntu-latest
+          package: pywebview[pyside6]
+          command: xvfb-run -a python
+          arguments: --gui qt
+        - name: Linux without the sandbox
+          os: ubuntu-latest
+          package: pywebview[pyside6]
+          command: xvfb-run -a python
+          arguments: --gui qt
+          disable-sandbox: "1"
+    env:
+      PYTHONPATH: .
+      PYTHONUTF8: "1"
+      QT_API: pyside6
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.13"
+
+    - uses: actions/download-artifact@v7
+      with:
+        name: dist
+        path: web/dist
+
+    - name: Install libraries for Qt
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb libegl1 libgl1 libnss3 libasound2t64 libxkbcommon-x11-0 \
+          libxkbfile1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+          libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcomposite1 libxdamage1 \
+          libxrandr2 libxtst6
+
+    - name: Install packages
+      run: pip install "${{ matrix.package }}" numpy scipy pandas pyarrow platformdirs
+
+    - name: Create a recording
+      run: python web/scripts/make_recording.py recording.parquet
+
+    - name: Check the window
+      run: |
+        if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
+        ${{ matrix.command }} web/prototypes/window/check.py recording.parquet ${{ matrix.arguments }}
