@@ -1,3 +1,4 @@
+import { chooseLocalSaveLocation, isLocal } from './local/server'
 import { formatLabels } from './readers/labels'
 
 interface SaveFilePickerOptions {
@@ -12,9 +13,31 @@ declare global {
   }
 }
 
-/** Check whether this browser lets us change a file, instead of downloading a new copy. */
+/** A file that the user chose to save to. It can be replaced repeatedly. */
+export interface SaveLocation {
+  name: string
+  write(contents: Blob | string): Promise<void>
+}
+
+/** Check whether we can change files, instead of downloading a new copy each time. */
 export function canOverwriteFiles(): boolean {
-  return typeof window.showSaveFilePicker === 'function'
+  return isLocal() || typeof window.showSaveFilePicker === 'function'
+}
+
+/** Ask where to save labels. This returns null if the user cancels. */
+async function chooseLabelLocation(suggestedName: string): Promise<SaveLocation | null> {
+  // some native windows have the browser's version too, but it doesn't work there
+  if (isLocal()) return chooseLocalSaveLocation(suggestedName)
+  try {
+    const handle = await window.showSaveFilePicker!({
+      suggestedName,
+      types: [{ description: 'Label file', accept: { 'text/csv': ['.csv'] } }],
+    })
+    return { name: handle.name, write: (contents) => overwrite(handle, contents) }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return null
+    throw error
+  }
 }
 
 /**
@@ -26,7 +49,7 @@ export function canOverwriteFiles(): boolean {
  */
 export class LabelSaver {
   readonly #suggestedName: string
-  #handle: FileSystemFileHandle | null = null
+  #location: SaveLocation | null = null
 
   constructor(suggestedName: string) {
     this.#suggestedName = suggestedName
@@ -34,39 +57,30 @@ export class LabelSaver {
 
   /** Name of the file that's updated by saving, or null if there isn't one */
   get filename(): string | null {
-    return this.#handle?.name ?? null
+    return this.#location?.name ?? null
   }
 
   /** @returns a description of what happened, or null if the user canceled */
   async save(labels: Int8Array, confidence: Float64Array | null): Promise<string | null> {
     const contents = formatLabels(labels, confidence)
-    if (!window.showSaveFilePicker) {
-      download(contents, this.#suggestedName, 'text/csv')
+    if (!canOverwriteFiles()) {
+      await download(contents, this.#suggestedName, 'text/csv')
       return 'Exported a new copy'
     }
-    if (!this.#handle) {
-      try {
-        this.#handle = await window.showSaveFilePicker({
-          suggestedName: this.#suggestedName,
-          types: [{ description: 'Label file', accept: { 'text/csv': ['.csv'] } }],
-        })
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return null
-        throw error
-      }
-    }
+    this.#location ??= await chooseLabelLocation(this.#suggestedName)
+    if (!this.#location) return null
     try {
-      await overwrite(this.#handle, contents)
+      await this.#location.write(contents)
     } catch (error) {
       // the file might be gone, so let the user choose another one next time
-      this.#handle = null
+      this.#location = null
       throw error
     }
-    return `Saved to ${this.#handle.name}`
+    return `Saved to ${this.#location.name}`
   }
 }
 
-async function overwrite(handle: FileSystemFileHandle, contents: string): Promise<void> {
+async function overwrite(handle: FileSystemFileHandle, contents: Blob | string): Promise<void> {
   const stream = await handle.createWritable()
   try {
     await stream.write(contents)
@@ -78,7 +92,13 @@ async function overwrite(handle: FileSystemFileHandle, contents: string): Promis
   }
 }
 
-export function download(contents: BlobPart, filename: string, type: string): void {
+/** Save a new file. The native window can't download files, so it asks where to put them. */
+export async function download(contents: BlobPart, filename: string, type: string): Promise<void> {
+  if (isLocal()) {
+    const location = await chooseLocalSaveLocation(filename)
+    await location?.write(new Blob([contents], { type }))
+    return
+  }
   const url = URL.createObjectURL(new Blob([contents], { type }))
   const link = document.createElement('a')
   link.href = url

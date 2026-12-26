@@ -21,6 +21,8 @@ dependencies = [
     "pyside6 (>=6.11.2,<7.0.0)",
     "pyarrow (>=25.0.1,<26.0.0)",
     "platformdirs (>=4.11.3,<5.0.0)",
+    "pywebview (>=6.2.1,<7.0.0) ; sys_platform != 'linux'",
+    "pywebview[pyside6] (>=6.2.1,<7.0.0) ; sys_platform == 'linux'",
 ]
 
 [tool.poetry.group.dev.dependencies]

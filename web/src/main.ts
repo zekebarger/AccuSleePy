@@ -1,23 +1,22 @@
 import './style.css'
 import { AutomaticScoringDialog } from './automatic'
+import type { AppOpenRequest, Backend } from './backend'
 import { ChannelPicker } from './channels'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
 import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
+import { LocalBackend } from './local/backend'
+import { connectLocalPage } from './local/page'
+import { isLocal } from './local/server'
 import { encodeConfidence, RecoveryStore } from './recovery'
 import { canOverwriteFiles } from './save'
 import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
 import { connectSplitter } from './splitter'
+import { getStorage } from './storage'
 import { connectTheme } from './theme'
 import { TrainingScreen } from './training'
-import { TaskRunner } from './worker/client'
-import type {
-  OpenRequest,
-  PreparedRecording,
-  Stage,
-  WorkerMessage,
-  WorkerRequest,
-} from './worker/protocol'
+import { WorkerBackend } from './worker/backend'
+import type { PreparedRecording, Stage } from './worker/protocol'
 
 const STAGE_NAMES: Record<Stage, string> = {
   read: 'Reading the recording',
@@ -27,13 +26,8 @@ const STAGE_NAMES: Record<Stage, string> = {
   emg: 'Processing the EMG',
 }
 
-/** Files in public/sample. See web/README.md for how they were made. */
-const SAMPLE = {
-  recording: 'sample.parquet',
-  labels: 'sample_labels.csv',
-  samplingRate: 256,
-  epochLength: 2.5,
-}
+/** Settings for the files in public/sample */
+const SAMPLE = { samplingRate: 256, epochLength: 2.5 }
 
 const start = getElement('start')
 const form = getElement<HTMLFormElement>('open')
@@ -54,18 +48,14 @@ const HINTS_KEY = 'accusleepy.hints-dismissed'
 
 /** Show measurements of how fast the app is, for testing. */
 const showPerformance = new URLSearchParams(location.search).has('performance')
-let loadTime = 0
 let openedAt = 0
 
-const channelPicker = new ChannelPicker()
-let config: Config = loadConfig()
-/** what we most recently asked the worker to open */
-let request: (OpenRequest & { config: Config }) | null = null
+const backend: Backend = isLocal() ? new LocalBackend() : new WorkerBackend(showError)
+const { tasks } = backend
+if (isLocal()) connectLocalPage([recordingInput, labelsInput], (error) => showError(error.message))
 
-const worker = new Worker(new URL('./worker/worker.ts', import.meta.url), { type: 'module' })
-const send = (message: WorkerRequest) => worker.postMessage(message)
-const tasks = new TaskRunner(worker)
-send({ type: 'load', pyodideURL: new URL('pyodide/', document.baseURI).href })
+const channelPicker = new ChannelPicker(backend)
+let config: Config = loadConfig()
 
 function showError(message: string): void {
   errorText.textContent = message
@@ -73,25 +63,6 @@ function showError(message: string): void {
   progress.hidden = true
   fieldset.disabled = false
 }
-
-worker.onmessage = ({ data }: MessageEvent<WorkerMessage>) => {
-  switch (data.type) {
-    case 'ready':
-      loadTime = data.milliseconds
-      break
-    case 'progress':
-      // we can't tell how much of Python has loaded
-      showProgress(`${STAGE_NAMES[data.stage]}…`, data.stage === 'start' ? null : data.fraction)
-      break
-    case 'opened':
-      showScoringScreen(data.recording)
-      break
-    case 'error':
-      showError(data.message)
-      break
-  }
-}
-worker.onerror = (event) => showError(event.message || 'The background process failed to start')
 
 /** @param fraction null if the duration is unknown */
 function showProgress(text: string, fraction: number | null): void {
@@ -108,28 +79,34 @@ function startOpening(): void {
   openedAt = performance.now()
 }
 
-function open(newRequest: OpenRequest & { config: Config }): void {
-  request = newRequest
-  const { brain_states, emg_filter, epochs_to_show } = newRequest.config
-  send({
-    type: 'open',
-    request: { ...newRequest, config: { brain_states, emg_filter, epochs_to_show } },
-  })
+async function open(request: AppOpenRequest): Promise<void> {
+  try {
+    const recording = await backend.open(request, (stage, fraction) =>
+      // we can't tell how much of Python has loaded
+      showProgress(`${STAGE_NAMES[stage]}…`, stage === 'start' ? null : fraction),
+    )
+    showScoringScreen(recording, request)
+  } catch (error) {
+    console.error(error)
+    showError(error instanceof Error ? error.message : String(error))
+  }
 }
 
-recordingInput.addEventListener('change', () => channelPicker.setFile(recordingInput.files?.[0]))
+recordingInput.addEventListener('change', () =>
+  channelPicker.setFile(backend.getFile(recordingInput)),
+)
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
   // the user might have to choose channels, if the recording was only just selected
   await channelPicker.ready
-  const recording = recordingInput.files?.[0]
+  const recording = backend.getFile(recordingInput)
   if (!recording || fieldset.disabled || !form.reportValidity()) return
   startOpening()
   channelPicker.remember()
-  open({
+  await open({
     recording,
-    labels: labelsInput.files?.[0] ?? null,
+    labels: backend.getFile(labelsInput) ?? null,
     samplingRate: samplingRateInput.valueAsNumber,
     channels: channelPicker.choice,
     epochLength: epochLengthInput.valueAsNumber,
@@ -137,21 +114,11 @@ form.addEventListener('submit', async (event) => {
   })
 })
 
-async function fetchSampleFile(name: string): Promise<File> {
-  const response = await fetch(new URL(`sample/${name}`, document.baseURI))
-  if (!response.ok) throw new Error(`HTTP status ${response.status}`)
-  // use the same date every time, so that unsaved labels can be restored
-  return new File([await response.blob()], name, { lastModified: 0 })
-}
-
 getElement('open-sample').addEventListener('click', async () => {
   startOpening()
   showProgress('Downloading the sample recording…', null)
   try {
-    const [recording, labels] = await Promise.all([
-      fetchSampleFile(SAMPLE.recording),
-      fetchSampleFile(SAMPLE.labels),
-    ])
+    const { recording, labels } = await backend.getSample()
     const { samplingRate, epochLength } = SAMPLE
     // the user's brain states might not match the ones in the sample
     const sampleConfig = {
@@ -159,7 +126,14 @@ getElement('open-sample').addEventListener('click', async () => {
       brain_states: DEFAULT_CONFIG.brain_states,
       emg_filter: DEFAULT_CONFIG.emg_filter,
     }
-    open({ recording, labels, samplingRate, channels: null, epochLength, config: sampleConfig })
+    await open({
+      recording,
+      labels,
+      samplingRate,
+      channels: null,
+      epochLength,
+      config: sampleConfig,
+    })
   } catch (error) {
     console.error(error)
     showError("The sample recording couldn't be downloaded. Check your internet connection.")
@@ -173,8 +147,7 @@ function showWarnings(messages: string[]): void {
   warnings.hidden = messages.length === 0
 }
 
-function showScoringScreen(recording: PreparedRecording): void {
-  if (!request) return
+function showScoringScreen(recording: PreparedRecording, request: AppOpenRequest): void {
   const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
   const name = file.name.replace(/\.[^.]*$/, '')
   const labelName = labelFile?.name ?? `${name}_labels.csv`
@@ -190,14 +163,16 @@ function showScoringScreen(recording: PreparedRecording): void {
   const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
   connectBackButton(screen)
   const getLabels = () => screen.state.labels
-  new AutomaticScoringDialog(
-    tasks,
-    { name, epochLength, config: openedConfig, getLabels },
-    ({ labels, confidence, warning }) => {
-      if (warning !== null) showWarnings([warning])
-      screen.applyScores(labels, confidence)
-    },
-  )
+  if (tasks) {
+    new AutomaticScoringDialog(
+      tasks,
+      { name, epochLength, config: openedConfig, getLabels },
+      ({ labels, confidence, warning }) => {
+        if (warning !== null) showWarnings([warning])
+        screen.applyScores(labels, confidence)
+      },
+    )
+  }
   offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
 }
@@ -276,13 +251,13 @@ function connectDismissibleMessage(message: HTMLElement, key: string): void {
     button.blur()
     message.hidden = true
     try {
-      localStorage.setItem(key, 'true')
+      getStorage().setItem(key, 'true')
     } catch (error) {
       console.warn("Couldn't remember that the message was dismissed:", error)
     }
   })
   try {
-    message.hidden = localStorage.getItem(key) !== null
+    message.hidden = getStorage().getItem(key) !== null
   } catch {
     // storage can be disabled
     message.hidden = false
@@ -304,22 +279,24 @@ const settings = new SettingsDialog(config, (newConfig) => {
     epochLengthInput.value = String(newConfig.default_epoch_length)
   }
   config = newConfig
-  trainingScreen.setConfig(newConfig)
+  trainingScreen?.setConfig(newConfig)
 })
 for (const button of document.querySelectorAll('[data-settings]')) {
   button.addEventListener('click', () => settings.open())
 }
 
 const training = getElement('training')
-const trainingScreen = new TrainingScreen(tasks, config, () => {
-  training.hidden = true
-  start.hidden = false
-})
+const trainingScreen =
+  tasks &&
+  new TrainingScreen(tasks, config, () => {
+    training.hidden = true
+    start.hidden = false
+  })
 getElement('open-training').addEventListener('click', () => {
   start.hidden = true
   training.hidden = false
   scrollTo(0, 0)
-  trainingScreen.open(samplingRateInput.value)
+  trainingScreen?.open(samplingRateInput.value)
 })
 
 for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {
@@ -350,13 +327,13 @@ function reportPerformance(screen: ScoringScreen, { timings }: PreparedRecording
   const stages = Object.entries(timings).map(([stage, time]) => `${stage} ${seconds(time)}`)
   element.hidden = false
   Object.assign(window, {
-    accusleepy: { screen, loadTime, openTime, timings },
+    accusleepy: { screen, loadTime: backend.loadTime, openTime, timings },
   })
   setInterval(() => {
     const { count, ...values } = screen.timer.statistics
     const updates = Object.entries(values).map(([name, time]) => `${name} ${time.toFixed(1)}`)
     element.textContent =
-      `Python loaded in ${seconds(loadTime)} | opened in ${seconds(openTime)}: ` +
+      `Python loaded in ${seconds(backend.loadTime)} | opened in ${seconds(openTime)}: ` +
       `${stages.join(', ')} | last ${count} updates (ms): ${updates.join(', ')}`
   }, 500)
 }

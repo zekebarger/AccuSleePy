@@ -6,6 +6,7 @@ of this (web/src/readers/edf.ts), which should accept the same files.
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -206,13 +207,17 @@ def _contain_text(annotations: np.ndarray) -> bool:
 
 
 def read_edf_recording(
-    filename: str, eeg_channel: int, emg_channel: int
+    filename: str,
+    eeg_channel: int,
+    emg_channel: int,
+    on_progress: Callable[[float], object] = lambda _: None,
 ) -> EdfRecording:
     """Read two signals from an EDF file
 
     :param filename: filename
     :param eeg_channel: position of the EEG in the header's list of channels
     :param emg_channel: position of the EMG in the header's list of channels
+    :param on_progress: called with the proportion that's done
     :return: signals, and other information about them
     """
     header = read_edf_header(filename)
@@ -269,6 +274,7 @@ def read_edf_recording(
             signal[first * size : (first + len(chunk)) * size] = (
                 channel.gain * stored.astype(np.float64) + channel.baseline
             ).ravel()
+        on_progress((first + len(chunk)) / header.n_records)
 
     warnings = []
     if header.n_missing_records > 0:

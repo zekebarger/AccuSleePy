@@ -1,0 +1,100 @@
+"""The native window"""
+
+import os
+import sys
+import threading
+from pathlib import Path
+
+# prefer the version of Qt that we depend on, if this is Linux and there are others
+os.environ.setdefault("QT_API", "pyside6")
+
+import webview
+from platformdirs import user_data_dir
+
+from accusleepy.window.files import Storage
+from accusleepy.window.server import Server
+
+# created by running "npm run build" in web/
+PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
+DEFAULT_STORAGE = Path(user_data_dir("accusleepy")) / "window.json"
+
+
+class App:
+    """The window and its server. This also shows the system's file dialogs for the server."""
+
+    def __init__(self, storage: Path = DEFAULT_STORAGE, page: Path = PAGE):
+        """Create the window, without showing it yet
+
+        :param storage: file for settings and unsaved labels
+        :param page: folder with the web app's page, after building it
+        """
+        if not (page / "index.html").is_file():
+            raise FileNotFoundError(
+                f'{page} is missing. Run "npm install" and "npm run build" in web/.'
+            )
+        self.server = Server(page, self, Storage(storage))
+        self.window = webview.create_window(
+            "AccuSleePy", self.server.url, width=1280, height=860
+        )
+        self.window.events.closing += self._on_closing
+        self.is_closing = False
+
+    def choose_files(
+        self, folder: str, extensions: list[str], multiple: bool
+    ) -> list[Path]:
+        patterns = ";".join(f"*{extension}" for extension in extensions)
+        paths = self.window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            directory=folder,
+            allow_multiple=multiple,
+            file_types=(f"Supported files ({patterns})",),
+        )
+        return [Path(path) for path in paths or []]
+
+    def choose_save_location(self, folder: str, suggested_name: str) -> Path | None:
+        paths = self.window.create_file_dialog(
+            webview.FileDialog.SAVE, directory=folder, save_filename=suggested_name
+        )
+        if not paths:
+            return None
+        # some platforms return a string
+        return Path(paths if isinstance(paths, str) else paths[0])
+
+    def _on_closing(self) -> bool:
+        """Ask before closing the window, if there's something to lose
+
+        The page can't answer while this function is running, so stay open until it does.
+        """
+        if not self.is_closing:
+            threading.Thread(target=self.close, daemon=True).start()
+        return self.is_closing
+
+    def close(self) -> None:
+        """Close the window, unless there are unsaved changes and the user wants to keep them"""
+        # the page already uses this event to warn about unsaved labels and models
+        has_changes = self.window.evaluate_js(
+            "!dispatchEvent(new Event('beforeunload', { cancelable: true }))"
+        )
+        if has_changes and not self.window.create_confirmation_dialog(
+            "Close without saving?", "Some of your changes haven't been saved."
+        ):
+            return
+        # store any changes to the labels, so they can be restored next time
+        self.window.evaluate_js("dispatchEvent(new Event('pagehide')), true")
+        self.is_closing = True
+        self.window.destroy()
+
+    def run(self, function=None, gui: str | None = None, debug: bool = False) -> None:
+        """Show the window, and wait until it closes
+
+        :param function: called in another thread after the window opens
+        :param gui: web engine to use, like "qt". By default, it depends on the platform.
+        :param debug: show the developer tools
+        """
+        if gui is None and sys.platform == "linux":
+            # the alternative is GTK, which isn't installed with this package
+            gui = "qt"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        webview.start(function, gui=gui, debug=debug)
+        self.server.shutdown()
+        self.server.server_close()

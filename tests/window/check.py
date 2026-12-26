@@ -1,6 +1,8 @@
-"""Check that the prototype works in this operating system's web engine
+"""Check that the window works in this operating system's web engine
 
-    python web/prototypes/window/check.py RECORDING [--gui qt]
+    python tests/window/check.py RECORDING [--gui qt]
+
+Run "npm run build" in web/ first. pytest doesn't run this, since it needs a display.
 
 The recording should have a sampling rate of 512 Hz and 2.5-second epochs. It's copied to a
 temporary folder first. This opens the window twice, and answers its dialogs automatically.
@@ -17,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from app import App
+from accusleepy.window.app import App
 
 parser = argparse.ArgumentParser()
 parser.add_argument("recording", type=Path)
@@ -103,8 +105,7 @@ def check_server(server):
         "server: other files are hidden (encoded)",
         status("/%2e%2e/package.json") == 404,
     )
-    check("server: unknown file", status("/files/abc") == 404)
-    other_site = status("/storage", method="POST", origin="https://example.com")
+    other_site = status("/api/store", method="POST", origin="https://example.com")
     check("server: refused from another site", other_site == 403)
 
 
@@ -127,6 +128,12 @@ def first_run(app, folder):
     check("the page has a secure context", window.evaluate_js("isSecureContext"))
     check_server(app.server)
 
+    hidden = [
+        window.evaluate_js(f"document.getElementById('{name}').offsetParent === null")
+        for name in ("welcome", "open-training", "open-automatic")
+    ]
+    check("features that aren't available are hidden", all(hidden), str(hidden))
+
     # open a recording
     window.evaluate_js("document.getElementById('recording').click(), 0")
     size = recording.stat().st_size / 1e6
@@ -134,13 +141,13 @@ def first_run(app, folder):
     check(
         "recording was chosen with our dialog",
         True,
-        f"{size:.0f} MB in {seconds:.2f} s",
+        f"{size:.0f} MB, {seconds:.2f} s",
     )
     window.evaluate_js("""document.getElementById('sampling-rate').value = 512
       document.getElementById('epoch-length').value = 2.5
       document.querySelector('#open [type=submit]').click(), 0""")
     seconds = wait(window, "!document.getElementById('scoring').hidden", 200)
-    check("recording was opened", True, f"{seconds:.1f} s, including Python")
+    check("recording was opened", True, f"{seconds:.1f} s")
 
     # label, undo, and save it
     status = "document.getElementById('save-status').textContent"
@@ -185,9 +192,9 @@ def first_run(app, folder):
 
     window.create_confirmation_dialog = refuse
     press(window, "1", 18, command=False)
-    window.evaluate_js("localStorage.setItem('check', 'kept'), 0")
+    window.evaluate_js("document.querySelector('.theme').click(), 0")
     time.sleep(1.5)
-    check("closing is delayed", app.on_closing() is False)
+    check("closing is delayed", app._on_closing() is False)
     check("closing asks about unsaved changes", lambda: len(questions) == 1)
     check("the window stays open if the user cancels", not app.is_closing)
     if sys.platform == "darwin" and options.gui is None:
@@ -203,8 +210,17 @@ def second_run(app, folder):
     window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
     wait(window, "!!document.getElementById('open')")
     check(
-        "storage is kept", window.evaluate_js("localStorage.getItem('check')") == "kept"
+        "the settings are kept",
+        window.evaluate_js("document.documentElement.dataset.theme") == "dark",
     )
+    # this comes with the page
+    window.evaluate_js("document.getElementById('open-sample').click(), 0")
+    wait(window, "!document.getElementById('scoring').hidden")
+    name = window.evaluate_js("document.getElementById('label-name').textContent")
+    check("the sample recording can be opened", name == "sample_labels.csv", name)
+    window.evaluate_js("document.getElementById('close-recording').click(), 0")
+    wait(window, "document.getElementById('scoring').hidden")
+
     window.evaluate_js("document.getElementById('recording').click(), 0")
     wait(window, "document.getElementById('recording').files.length === 1")
     window.evaluate_js("""document.getElementById('sampling-rate').value = 512

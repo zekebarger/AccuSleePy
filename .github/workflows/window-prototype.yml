@@ -1,5 +1,5 @@
-# Temporary: checks whether web/prototypes/window works on Linux and Windows. Delete this
-# when the prototype is finished.
+# Temporary: checks whether the native window works on Linux and Windows. Delete this before
+# merging the branch.
 name: Native window prototype
 
 on:
@@ -93,4 +93,4 @@ jobs:
     - name: Check the window
       run: |
         if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
-        ${{ matrix.command }} web/prototypes/window/check.py recording.parquet ${{ matrix.arguments }}
+        ${{ matrix.command }} tests/window/check.py recording.parquet ${{ matrix.arguments }}
