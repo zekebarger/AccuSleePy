@@ -109,9 +109,6 @@ export async function prepareSignals(
       labelFile.labels,
       // these don't affect training, so it doesn't matter if they're invalid
       (forTraining ? null : labelFile.confidence) ?? undefined,
-      eegLength,
-      eegRate,
-      epochLength,
     )
     labels = checkedLabels
     confidence = checkedConfidence ?? null
@@ -144,24 +141,11 @@ export async function prepareSignals(
     warnings,
     makeSpectrogram: () =>
       run('spectrogram', (onProgress) =>
-        bridge.make_spectrogram(
-          (start, stop) => eeg.read(start, stop),
-          eegLength,
-          eegRate,
-          epochLength,
-          onProgress,
-        ),
+        bridge.make_spectrogram((start, stop) => eeg.read(start, stop), onProgress),
       ),
     makeEmgPower: () =>
       run('emg', (onProgress) =>
-        bridge.make_emg_power(
-          (start, stop) => emg.read(start, stop),
-          emgLength,
-          emgRate,
-          epochLength,
-          config,
-          onProgress,
-        ),
+        bridge.make_emg_power((start, stop) => emg.read(start, stop), onProgress),
       ),
   }
 }

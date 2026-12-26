@@ -5,7 +5,7 @@ import type { Weight } from './inference'
 
 // Parts of the Python package to include. These only depend on numpy and scipy.
 const sources = import.meta.glob<string>(
-  '../../../accusleepy/{__init__,bouts,brain_state_set,constants,inference,model_file,multitaper,preprocessing,training,validation}.py',
+  '../../../accusleepy/{__init__,bouts,brain_state_set,constants,inference,model_file,multitaper,preprocessing,session,training,validation}.py',
   { query: '?raw', import: 'default', eager: true },
 )
 
@@ -41,9 +41,6 @@ export interface Bridge {
   check_labels(
     labels: Float64Array,
     confidence: Float64Array | undefined,
-    nSamples: number,
-    samplingRate: number,
-    epochLength: number,
   ): [
     labels: Int8Array<ArrayBuffer>,
     confidence: Float64Array<ArrayBuffer> | undefined,
@@ -51,19 +48,9 @@ export interface Bridge {
   ]
   make_spectrogram(
     read: Reader,
-    nSamples: number,
-    samplingRate: number,
-    epochLength: number,
     onProgress: ProgressHandler,
   ): [spectrogram: Floats, ranges: [base: FrequencyRangeTuple, all: FrequencyRangeTuple]]
-  make_emg_power(
-    read: Reader,
-    nSamples: number,
-    samplingRate: number,
-    epochLength: number,
-    config: string,
-    onProgress: ProgressHandler,
-  ): Floats
+  make_emg_power(read: Reader, onProgress: ProgressHandler): Floats
   /** @returns metadata as JSON, the height of the model's input, and its weights */
   read_model(contents: Uint8Array): [info: string, imageHeight: number, weights: Weight[]]
   create_calibration(
