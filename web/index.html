@@ -209,6 +209,7 @@
           <span role="status"></span>
           <progress max="1" aria-label="Training progress"></progress>
           <button type="button" id="cancel-training">Cancel</button>
+          <small>Keep this tab visible. Training can be much slower if you switch to another one.</small>
         </div>
         <p id="training-error" role="alert" class="error" hidden></p>
       </form>
@@ -684,8 +685,10 @@
           there are several recordings in the same folder.
         </li>
         <li>
-          Click <strong>Train</strong>. This can take several minutes. Recordings that can’t be used
-          are left out, and you’ll see why.
+          Click <strong>Train</strong>. This can take several minutes. Keep the tab visible, since
+          some browsers slow down the ones that you can’t see. If you want to do something else, move
+          it to its own window, and don’t cover it completely. Recordings that can’t be used are left
+          out, and you’ll see why.
         </li>
         <li>
           Save the model. It’s one file, which works here and in the desktop app. It isn’t kept in
