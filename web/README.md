@@ -57,7 +57,7 @@ The script's `--help` has the command for the 48-hour stress test.
 The sample recording in `public/sample`, which visitors can try, is real. It's the
 first hour of Mouse01, Day1 from the 4-hour recordings in the
 [public AccuSleep dataset](https://osf.io/py5eb/), created by
-`scripts/make_sample.py`. If you change it, update `SAMPLE` in `src/main.ts`.
+`scripts/make_sample.py`. If you change its settings, update `SAMPLE` in `src/main.ts`.
 
 `scripts/make_test_model.py` creates the classification model used by the tests. Its
 weights are random, so its labels are meaningless. `scripts/make_expected_scores.py`
@@ -69,6 +69,19 @@ few steps with PyTorch, and a unit test checks that the web app does the same th
 To see how long it takes to load files and update the plots, add `?performance`
 to the URL. This also lets the browser tests see the app's state.
 
+## Native window
+
+The same page can be shown in a window, where Python opens and processes recordings instead of
+Pyodide. This will replace the Qt interface, but it isn't finished: automatic scoring and training
+are hidden there. After `npm run build`, run this from the root of the repository:
+
+```shell
+poetry run python -m accusleepy.window
+```
+
+`tests/window/check.py` opens the window and checks that everything works in the system's web
+engine. It answers the file dialogs itself.
+
 ## Trained models
 
 `public/models` has a trained model for each epoch length in `INCLUDED_EPOCH_LENGTHS`
@@ -78,6 +91,13 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 
 ## How it works
 
+- `src/backend.ts` describes what the page needs to open recordings. There are two versions:
+  `src/worker/backend.ts` uses the web worker, and `src/local/backend.ts` uses Python on the same
+  computer, when the page is in the native window.
+- `src/local/` is the page's half of the native window, and `accusleepy/window/` is the other half.
+  Python shows the file dialogs, and the page refers to files by ID, so it never sees where they are.
+  Signals are sent in blocks, and Python frees them afterwards. Its server only accepts requests from
+  the window.
 - `src/worker/` runs in a web worker. It reads the files, then uses Pyodide to
   run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
   and the modules it needs, which are copied into the page during the build).
@@ -113,6 +133,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   `config.json`, and are kept in the browser's local storage.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
+- `src/storage.ts` chooses where to keep all of this. The native window can't use local storage, so
+  Python keeps it in a file.
 - The user guide is in `index.html`.
 - `src/plots/` draws everything on canvases. Moving between epochs and changing
   labels never involves Python.

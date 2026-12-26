@@ -48,6 +48,11 @@
   display: none !important;
 }
 
+/* things that aren't available in the native window yet, or don't make sense there */
+[data-local] .hosted-only {
+  display: none !important;
+}
+
 body {
   margin: 0;
 }

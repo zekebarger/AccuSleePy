@@ -1,5 +1,6 @@
 // Settings, in the same format as the desktop app's config.json
 import defaults from '../../accusleepy/default_config.json'
+import { getStorage } from './storage'
 
 export interface BrainState {
   name: string
@@ -216,7 +217,7 @@ export function formatConfig(config: Config): string {
 /** Get the settings stored in this browser, or the defaults. */
 export function loadConfig(): Config {
   try {
-    const text = localStorage.getItem(STORAGE_KEY)
+    const text = getStorage().getItem(STORAGE_KEY)
     if (text !== null) return parseConfig(text)
   } catch (error) {
     // storage can be disabled, and stored settings might not be valid any more
@@ -227,5 +228,5 @@ export function loadConfig(): Config {
 
 /** Store settings in this browser. This throws an error if storage is disabled. */
 export function storeConfig(config: Config): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
+  getStorage().setItem(STORAGE_KEY, JSON.stringify(config))
 }

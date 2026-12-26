@@ -200,7 +200,7 @@ export class AutomaticScoringDialog {
     this.#error.hidden = true
     try {
       const contents = formatCalibration(await this.#getCalibration())
-      download(contents, `${this.#recording.name}_calibration.csv`, 'text/csv')
+      await download(contents, `${this.#recording.name}_calibration.csv`, 'text/csv')
     } catch (error) {
       this.#showError(error)
     }

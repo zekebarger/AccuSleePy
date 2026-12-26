@@ -618,6 +618,10 @@ test('adjust the plots', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   // measurements below the plots could change the size of the plots
   await page.addStyleTag({ content: '#performance { display: none }' })
+  // the plots are resized in the next frame
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
   /** Remember what a canvas looks like. */
   const remember = (id: string) =>
     page.locator(id).evaluate((canvas: HTMLCanvasElement) => {

@@ -3,10 +3,13 @@ import type { ModelInfo } from '../model'
 import type { ChannelChoice } from '../readers/edf'
 import type { DisplayScale } from '../signal'
 
-/** Settings and files needed to open a recording */
-export interface OpenRequest {
-  recording: File
-  labels: File | null
+/**
+ * Settings and files needed to open a recording. In the native window, the files stay outside of
+ * the page (see local/server.ts).
+ */
+export interface OpenRequest<FileType = File> {
+  recording: FileType
+  labels: FileType | null
   /** ignored if the recording is an EDF file, since those contain the sampling rate */
   samplingRate: number
   /** only for EDF files */

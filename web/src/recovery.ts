@@ -1,5 +1,6 @@
 // Keeps a copy of unsaved labels in the browser, in case it closes unexpectedly
 import { UNDEFINED_LABEL } from './config'
+import { getStorage, type KeyValueStorage } from './storage'
 
 const PREFIX = 'accusleepy.recovery.'
 /** Number of recordings to keep labels for */
@@ -72,7 +73,7 @@ function parseEntry(text: string | null): Entry | null {
 }
 
 /** Delete the oldest entries, if there are too many. */
-function removeOldEntries(storage: Storage): void {
+function removeOldEntries(storage: KeyValueStorage): void {
   const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!)
   const entries = keys
     .filter((key) => key.startsWith(PREFIX))
@@ -109,7 +110,7 @@ export class RecoveryStore {
   /** Find labels that weren't saved last time. */
   find(): RecoveredLabels | null {
     try {
-      const entry = parseEntry(localStorage.getItem(this.#key))
+      const entry = parseEntry(getStorage().getItem(this.#key))
       if (entry?.labels.length !== this.#nEpochs) return null
       const { time, confidence } = entry
       return {
@@ -152,8 +153,8 @@ export class RecoveryStore {
         labels: encodeLabels(stored.labels),
         confidence: encodeConfidence(stored.confidence),
       }
-      localStorage.setItem(this.#key, JSON.stringify(entry))
-      removeOldEntries(localStorage)
+      getStorage().setItem(this.#key, JSON.stringify(entry))
+      removeOldEntries(getStorage())
     } catch (error) {
       // the user will still be warned before closing the page
       console.warn("Couldn't store unsaved labels:", error)
@@ -162,7 +163,7 @@ export class RecoveryStore {
 
   clear(): void {
     try {
-      localStorage.removeItem(this.#key)
+      getStorage().removeItem(this.#key)
     } catch (error) {
       console.warn("Couldn't delete stored labels:", error)
     }

@@ -11,7 +11,8 @@
     <script>
       // Set the theme before anything is displayed. The rest of this is in theme.ts.
       try {
-        if (localStorage.getItem('accusleepy.theme') === 'dark') {
+        // the native window has its own storage (see storage.ts)
+        if ((window.accusleepyItems ?? localStorage)['accusleepy.theme'] === 'dark') {
           document.documentElement.dataset.theme = 'dark'
         }
       } catch {
@@ -22,7 +23,7 @@
   </head>
   <body>
     <main id="start">
-      <section id="welcome" aria-labelledby="welcome-title" hidden>
+      <section id="welcome" class="hosted-only" aria-labelledby="welcome-title" hidden>
         <h2 id="welcome-title">AccuSleep now works in your browser!</h2>
         <p>
           You can score recordings manually or automatically, without installing anything. Your files
@@ -39,7 +40,7 @@
           <div class="buttons">
             <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
             <button id="open-sample" type="button">Try a sample recording</button>
-            <button id="open-training" type="button">Train a model</button>
+            <button id="open-training" type="button" class="hosted-only">Train a model</button>
           </div>
           <label class="file">
             <span>Recording <small>EDF, or CSV/Parquet with “eeg” and “emg” columns</small></span>
@@ -271,7 +272,7 @@
         <span class="buttons">
           <button type="button" id="undo" data-action="undo">Undo</button>
           <button type="button" id="redo" data-action="redo">Redo</button>
-          <button type="button" id="open-automatic">Score automatically</button>
+          <button type="button" id="open-automatic" class="hosted-only">Score automatically</button>
           <button type="button" popovertarget="options">Options</button>
           <button type="button" data-guide>Guide</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
