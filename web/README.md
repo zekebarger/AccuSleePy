@@ -26,6 +26,7 @@ The first run downloads numpy and scipy for [Pyodide](https://pyodide.org)
 |---|---|
 | `npm run dev` | Start a development server |
 | `npm run build` | Check types and create the static site in `dist/` |
+| `npm run build:package` | Do the same thing, and copy the page into the Python package |
 | `npm run lint` | Check for common mistakes and formatting |
 | `npm run format` | Fix formatting |
 | `npm test` | Run the unit tests |
@@ -81,7 +82,24 @@ poetry run python -m accusleepy.window
 
 `tests/window/check.py` opens the window and checks that everything works in the system's web
 engine. It answers the file dialogs itself, and doesn't use your own settings.
-`.github/workflows/window.yml` runs it on Windows and Linux.
+`.github/workflows/window.yml` runs it on macOS, Windows, and Linux, with the package installed instead
+of using the repository.
+
+### Building the package
+
+The wheel needs the page, which isn't committed. From the root of the repository:
+
+```shell
+(cd web && npm install && npm run build:package)
+poetry build
+python web/scripts/check_package.py dist
+```
+
+This copies `dist/` to `accusleepy/window/page`, without the parts that only the hosted app uses, like
+Pyodide. The copy is only for building the package. In the repository, the window always uses `web/dist`.
+`check_package.py` fails if the page is missing. `.github/workflows/build.yml` does all of this for pull
+requests and releases, and saves the wheel so that it can be tried. Installing AccuSleePy directly from
+GitHub doesn't include the page.
 
 ## Trained models
 

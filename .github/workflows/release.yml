@@ -13,27 +13,7 @@ permissions:
 
 jobs:
   release-build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Install poetry
-        run: pipx install poetry
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Build release distributions
-        run: |
-          poetry build
-
-      - name: Upload distributions
-        uses: actions/upload-artifact@v6
-        with:
-          name: release-dists
-          path: dist/
+    uses: ./.github/workflows/build.yml
 
   pypi-publish:
     runs-on: ubuntu-latest
@@ -54,7 +34,7 @@ jobs:
       - name: Retrieve release distributions
         uses: actions/download-artifact@v7
         with:
-          name: release-dists
+          name: package
           path: dist/
 
       - name: Publish release distributions to PyPI

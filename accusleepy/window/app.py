@@ -16,8 +16,19 @@ from accusleepy.fileio import get_user_config_path
 from accusleepy.window.files import ConfigFile, Storage
 from accusleepy.window.server import Server
 
-# created by running "npm run build" in web/
-PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
+
+def find_page() -> Path:
+    """Get the folder with the web app's page, which might not exist yet
+
+    In a copy of the repository, this is always the latest build. The package has its own copy.
+    """
+    web = Path(__file__).resolve().parents[2] / "web"
+    if (web / "vite.config.ts").is_file():
+        return web / "dist"
+    return Path(__file__).resolve().parent / "page"
+
+
+PAGE = find_page()
 DEFAULT_STORAGE = Path(user_data_dir("accusleepy")) / "window.json"
 # the Qt interface uses this too
 DEFAULT_CONFIG = Path(get_user_config_path())
@@ -40,7 +51,9 @@ class App:
         """
         if not (page / "index.html").is_file():
             raise FileNotFoundError(
-                f'{page} is missing. Run "npm install" and "npm run build" in web/.'
+                f"{page} is missing. If this is a copy of the repository, run "
+                '"npm install" and "npm run build" in web/. Otherwise, install AccuSleePy '
+                "from PyPI, since installing it from GitHub doesn't include this."
             )
         self.server = Server(page, self, Storage(storage), ConfigFile(config))
         self.window = webview.create_window(

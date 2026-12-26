@@ -25,6 +25,11 @@ dependencies = [
     "pywebview[pyside6] (>=6.2.1,<7.0.0) ; sys_platform == 'linux'",
 ]
 
+[tool.poetry]
+# The window's page, created by running "npm run build:package" in web/. Files that are ignored by
+# git are left out unless they're listed here.
+include = [{ path = "accusleepy/window/page/**/*", format = ["sdist", "wheel"] }]
+
 [tool.poetry.group.dev.dependencies]
 pre-commit = ">=4.6.2,<5.0.0"
 pytest = ">=9.1.1,<10.0.0"

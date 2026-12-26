@@ -1,4 +1,4 @@
-# Checks that the native window works in the web engines that Linux and Windows use
+# Installs the package on each system, and checks that the native window works in its web engine
 name: Native window
 
 on:
@@ -12,24 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v6
-
-    - uses: actions/setup-node@v6
-      with:
-        node-version: 24
-        cache: npm
-        cache-dependency-path: web/package-lock.json
-
-    - name: Build the web app
-      working-directory: web
-      run: npm ci && npm run build
-
-    - uses: actions/upload-artifact@v6
-      with:
-        name: dist
-        path: web/dist
+    uses: ./.github/workflows/build.yml
 
   window:
     needs: build
@@ -40,25 +23,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
+        - name: macOS
+          os: macos-latest
+          command: python
         - name: Windows
           os: windows-latest
-          package: pywebview
           command: python
         # Some versions of Ubuntu prevent Qt's web engine from using its sandbox. If only this
         # one fails, users would have the same problem.
         - name: Linux
           os: ubuntu-latest
-          package: pywebview[pyside6]
           command: xvfb-run -a python
           arguments: --gui qt
         - name: Linux without the sandbox
           os: ubuntu-latest
-          package: pywebview[pyside6]
           command: xvfb-run -a python
           arguments: --gui qt
           disable-sandbox: "1"
     env:
-      PYTHONPATH: .
       PYTHONUTF8: "1"
       QT_API: pyside6
     defaults:
@@ -73,8 +55,8 @@ jobs:
 
     - uses: actions/download-artifact@v7
       with:
-        name: dist
-        path: web/dist
+        name: package
+        path: dist
 
     - name: Install libraries for Qt
       if: runner.os == 'Linux'
@@ -85,10 +67,8 @@ jobs:
           libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcomposite1 libxdamage1 \
           libxrandr2 libxtst6
 
-    - name: Install packages
-      run: >
-        pip install "${{ matrix.package }}" numpy scipy pandas pyarrow platformdirs torch
-        torchvision tqdm --extra-index-url https://download.pytorch.org/whl/cpu
+    - name: Install the package
+      run: pip install dist/*.whl --extra-index-url https://download.pytorch.org/whl/cpu
 
     - name: Create a recording
       run: python web/scripts/make_recording.py recording.parquet
@@ -96,4 +76,4 @@ jobs:
     - name: Check the window
       run: |
         if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
-        ${{ matrix.command }} tests/window/check.py recording.parquet ${{ matrix.arguments }}
+        ${{ matrix.command }} tests/window/check.py recording.parquet --installed ${{ matrix.arguments }}

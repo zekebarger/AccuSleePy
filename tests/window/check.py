@@ -2,7 +2,8 @@
 
     python tests/window/check.py RECORDING [--gui qt]
 
-Run "npm run build" in web/ first. pytest doesn't run this, since it needs a display.
+Run "npm run build" in web/ first. To check an installed package instead of the repository, add
+--installed, and use the Python environment that it's installed in. pytest doesn't run this, since it needs a display.
 
 The recording should have a sampling rate of 512 Hz and 2.5-second epochs. It's copied to a
 temporary folder first. This opens the window twice, and answers its dialogs automatically.
@@ -37,12 +38,13 @@ from accusleepy.fileio import (
 from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
-from accusleepy.window.app import App
+from accusleepy.window.app import PAGE, App
 from accusleepy.window.scoring import model_lock
 
 parser = argparse.ArgumentParser()
 parser.add_argument("recording", type=Path)
 parser.add_argument("--gui")
+parser.add_argument("--installed", action="store_true")
 parser.add_argument("--restarted-in", type=Path)
 options = parser.parse_args()
 failures = []
@@ -734,6 +736,12 @@ def run(folder, function):
     timer.start()
     app.run(run_safely, gui=options.gui)
 
+
+if options.installed:
+    package = Path(accusleepy.__file__).resolve().parent
+    is_installed = package.parent.name == "site-packages"
+    check("the installed package is used", is_installed, package)
+    check("its own page is used", package / "window" / "page" == PAGE, PAGE)
 
 if options.restarted_in:
     run(options.restarted_in, second_run)
