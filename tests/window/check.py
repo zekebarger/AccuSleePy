@@ -91,20 +91,71 @@ def press(window, key, code, command=True):
     time.sleep(0.4)
 
 
-def drop(window, *paths):
-    """Drop files on the page, without the part that happens in the operating system"""
-    # pywebview gets these from the system right before the page gets the event
+def drag_with_devtools(window, paths):
+    """Drag files to the page in WebView2, which Windows uses
+
+    WebView2 can only find files that really exist, so the page can't create them itself.
+    """
+    from System import Action, Func, Object, String
+    from System.Threading.Tasks import Task
+    from webview.platforms.winforms import BrowserView
+
+    browser = BrowserView.instances[window.uid].browser
+    files = [str(path) for path in paths]
+    data = {"items": [], "files": files, "dragOperationsMask": 1}
+
+    def send(kind):
+        errors = []
+        finished = threading.Event()
+
+        def finish(task):
+            if task.IsFaulted:
+                errors.append(str(task.Exception))
+            finished.set()
+
+        def start():
+            event = {"type": kind, "x": 400, "y": 300, "data": data}
+            return browser.webview.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                "Input.dispatchDragEvent", json.dumps(event)
+            ).ContinueWith(
+                Action[Task[String]](finish), browser.syncContextTaskScheduler
+            )
+
+        browser.webview.Invoke(Func[Object](start))
+        if not finished.wait(10) or errors:
+            check(f"{kind} was sent", False, str(errors))
+
+    for kind in ("dragEnter", "dragOver", "drop"):
+        send(kind)
+
+
+def drag_with_script(window, paths):
+    """Create events in the page, and act like the operating system, which gives pywebview the paths"""
     _dnd_state["paths"] += [(path.name, str(path)) for path in paths]
     names = json.dumps([path.name for path in paths])
-    effect = window.evaluate_js(f"""(() => {{
-      const files = new DataTransfer()
-      for (const name of {names}) files.items.add(new File(['a'], name))
-      const options = {{ dataTransfer: files, bubbles: true, cancelable: true }}
-      const wasCanceled = ['dragover', 'drop'].map(
-        (type) => !document.body.dispatchEvent(new DragEvent(type, options)))
-      return wasCanceled.join()
+    window.evaluate_js(f"""(() => {{
+      const dataTransfer = new DataTransfer()
+      for (const name of {names}) dataTransfer.items.add(new File(['a'], name))
+      const options = {{ dataTransfer, bubbles: true, cancelable: true }}
+      for (const type of ['dragover', 'drop']) {{
+        document.body.dispatchEvent(new DragEvent(type, options))
+      }}
     }})()""")
-    check("dropped files don't replace the page", effect == "true,true", str(effect))
+
+
+def drop(window, *paths):
+    """Drop files on the page"""
+    # the page's own listeners run before these
+    window.evaluate_js("""window.prevented = {}
+      for (const type of ['dragover', 'drop']) {
+        const listener = (event) => { prevented[type] = event.defaultPrevented }
+        addEventListener(type, listener, { once: true })
+      }""")
+    (drag_with_devtools if sys.platform == "win32" else drag_with_script)(window, paths)
+    check(
+        "dropped files don't replace the page",
+        lambda: window.evaluate_js("!!(prevented.dragover && prevented.drop)"),
+    )
 
 
 def check_settings(window, folder):
