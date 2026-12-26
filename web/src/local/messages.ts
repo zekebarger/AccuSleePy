@@ -19,7 +19,7 @@ export type ServerMessage =
   | { type: 'error'; message: string }
 
 /** Types of arrays in the output of a task, with their names in numpy */
-const ARRAY_TYPES = { int8: Int8Array, float64: Float64Array }
+const ARRAY_TYPES = { int8: Int8Array, uint8: Uint8Array, float64: Float64Array }
 
 /** Messages about a task */
 export type TaskMessage =
@@ -135,7 +135,7 @@ export async function receiveOutput<Output>(
   stream: ReadableStream<Uint8Array>,
   onProgress: (fraction: number) => void,
 ): Promise<Output> {
-  const arrays: Record<string, Int8Array | Float64Array> = {}
+  const arrays: Record<string, InstanceType<(typeof ARRAY_TYPES)[keyof typeof ARRAY_TYPES]>> = {}
   for await (const message of readMessages<TaskMessage>(stream)) {
     switch (message.type) {
       case 'progress':

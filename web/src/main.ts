@@ -41,6 +41,7 @@ const progressBar = progress.querySelector('progress')!
 const progressText = progress.querySelector('span')!
 const errorText = getElement('error')
 const guide = getElement<HTMLDialogElement>('guide')
+const training = getElement('training')
 
 /** Keys in local storage that are set after the user dismisses these messages */
 const WELCOME_KEY = 'accusleepy.welcome-dismissed'
@@ -52,10 +53,17 @@ let openedAt = 0
 
 const backend: Backend = isLocal() ? new LocalBackend() : new WorkerBackend(showError)
 if (isLocal()) {
-  const fileInputs = ['recording', 'labels', 'model-file', 'calibration-file']
+  const fileInputs = [
+    'recording',
+    'labels',
+    'model-file',
+    'calibration-file',
+    'add-files',
+    'add-folder',
+  ]
   connectLocalPage(
     fileInputs.map((id) => getElement<HTMLInputElement>(id)),
-    (error) => showError(error.message),
+    (error) => (training.hidden ? showError : showTrainingError)(error.message),
   )
 }
 
@@ -67,6 +75,10 @@ function showError(message: string): void {
   errorText.hidden = false
   progress.hidden = true
   fieldset.disabled = false
+}
+
+function showTrainingError(message: string): void {
+  trainingScreen.showError(message)
 }
 
 /** @param fraction null if the duration is unknown */
@@ -282,24 +294,21 @@ const settings = new SettingsDialog(config, (newConfig) => {
     epochLengthInput.value = String(newConfig.default_epoch_length)
   }
   config = newConfig
-  trainingScreen?.setConfig(newConfig)
+  trainingScreen.setConfig(newConfig)
 })
 for (const button of document.querySelectorAll('[data-settings]')) {
   button.addEventListener('click', () => settings.open())
 }
 
-const training = getElement('training')
-const trainingScreen =
-  backend.training &&
-  new TrainingScreen(backend.training, config, () => {
-    training.hidden = true
-    start.hidden = false
-  })
+const trainingScreen = new TrainingScreen(backend, config, () => {
+  training.hidden = true
+  start.hidden = false
+})
 getElement('open-training').addEventListener('click', () => {
   start.hidden = true
   training.hidden = false
   scrollTo(0, 0)
-  trainingScreen?.open(samplingRateInput.value)
+  trainingScreen.open(samplingRateInput.value)
 })
 
 for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {

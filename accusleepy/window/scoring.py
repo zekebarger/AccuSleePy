@@ -16,7 +16,7 @@ from accusleepy.recording_reader import read_calibration
 from accusleepy.session import RecordingSession
 
 # only run one model at a time
-_model_lock = threading.Lock()
+model_lock = threading.Lock()
 
 
 class AutomaticScoring:
@@ -43,7 +43,7 @@ class AutomaticScoring:
         try:
             model = load_model(str(path))[0]
             image = np.zeros((IMAGE_HEIGHT, info.epochs_per_img), dtype=np.uint8)
-            with _model_lock:
+            with model_lock:
                 run_model(model, image, info.epochs_per_img)
         except RuntimeError as error:
             raise ValueError(
@@ -86,7 +86,7 @@ class AutomaticScoring:
             np.array(calibration["sds"], dtype=np.float64),
             epochs_per_img,
         )
-        with _model_lock:
+        with model_lock:
             logits = run_model(model, image, epochs_per_img, on_progress)
         labels, confidence = self._session.create_labels(
             logits,

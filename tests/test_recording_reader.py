@@ -10,6 +10,8 @@ import pytest
 
 import accusleepy.recording_reader
 from accusleepy.recording_reader import (
+    RecordingSummary,
+    identify_file,
     read_calibration,
     read_labels,
     read_recording,
@@ -167,3 +169,58 @@ def test_same_as_qt(write):
     path = write(signals.to_csv(index=False))
     recording = read_recording(path)
     check_signals(recording, *load_recording(str(path)))
+
+
+# these are the same cases as in web/tests/unit/matching.test.ts
+def test_identify_recordings(write, write_parquet):
+    assert identify_file(write("time,eeg,emg\n0,1,2\n")) == RecordingSummary()
+    path = write_parquet({"eeg": EEG, "emg": EMG})
+    assert identify_file(path) == RecordingSummary(n_samples=4)
+    # the extension can be wrong
+    assert identify_file(path.rename(path.with_name("a.CSV"))).n_samples == 4
+
+
+@pytest.mark.parametrize(
+    "contents", ["brain_state\n1\n", "brain_state,confidence_score\r\n1,1"]
+)
+def test_identify_labels(write, contents):
+    assert identify_file(write(contents)) == "labels"
+
+
+@pytest.mark.parametrize(
+    ("name", "contents"),
+    [
+        ("calibration.csv", "mixture_mean,mixture_sd\n1,2\n"),
+        ("empty.csv", ""),
+        ("notes.txt", "brain_state\n1\n"),
+        # macOS creates these on some external drives
+        ("._recording.edf", "\0\x05\x16\x07\0\x02\0\0Mac OS X"),
+        ("._recording.csv", b"\0\x05\x16\x07\0\x02\0\0Mac OS X\xff\xfe\n\0\n"),
+    ],
+)
+def test_identify_other_files(write, name, contents):
+    assert identify_file(write(contents, name)) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "contents", "message"),
+    [
+        ("a.csv", "EEG,EMG\n1,2\n", "must be lowercase"),
+        ("a.csv", '"eeg";"emg"\n1;2\n', "separated by commas"),
+        ("a.csv", "eeg,other\n1,2\n", 'no "emg" column'),
+        ("a.parquet", "PAR1 but not really", "damaged or incomplete"),
+        ("a.edf", "0       but not really", "damaged or incomplete"),
+    ],
+)
+def test_identify_unusable_recordings(write, name, contents, message):
+    assert message in identify_file(write(contents, name)).problem
+
+
+def test_identify_large_csv(write, monkeypatch):
+    """Only the beginning of the file should be read"""
+
+    def fail(*_):
+        raise AssertionError
+
+    monkeypatch.setattr(accusleepy.recording_reader, "_csv_chunks", fail)
+    assert identify_file(write("eeg,emg\n" + "1,2\n" * 10)) == RecordingSummary()

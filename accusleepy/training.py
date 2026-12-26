@@ -2,8 +2,8 @@
 
 The web app can't use PyTorch, so each training step runs in ONNX Runtime instead (see
 web/scripts/make_training_graph.py). This module has the calculations that happen before
-and after those steps. The desktop app also uses find_temperature(). This module should
-only depend on numpy.
+and after those steps. The desktop app also uses find_temperature(), and the native window uses
+compare_to_labels() too. This module should only depend on numpy.
 """
 
 import numpy as np
@@ -92,3 +92,21 @@ def find_temperature(logits: np.ndarray, labels: np.ndarray) -> float:
         else:
             high = middle
     return (low + high) / 2
+
+
+def compare_to_labels(
+    logits: np.ndarray, labels: np.ndarray
+) -> tuple[list[int], list[int]]:
+    """Count how often a model agrees with the labels in the calibration set
+
+    :param logits: model output for each epoch in the calibration set
+    :param labels: labels for the same epochs, in "class" format
+    :return: for each class, the number of epochs that the model labeled correctly, and
+        the total number of epochs
+    """
+    n_classes = logits.shape[1]
+    is_correct = np.argmax(logits, axis=1) == labels
+    return (
+        np.bincount(labels[is_correct], minlength=n_classes).tolist(),
+        np.bincount(labels, minlength=n_classes).tolist(),
+    )

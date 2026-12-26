@@ -36,8 +36,8 @@ export interface ScoringRequest {
 }
 
 /** Settings and files needed to use a recording to train a model */
-export interface ProcessingRequest extends OpenRequest {
-  labels: File
+export interface ProcessingRequest<FileType = File> extends OpenRequest<FileType> {
+  labels: FileType
   epochsPerImage: number
 }
 
@@ -53,8 +53,8 @@ export interface TrainingRecording {
   warnings: string[]
 }
 
-export interface TrainingRequest {
-  recordings: TrainingRecording[]
+export interface TrainingRequest<RecordingType = TrainingRecording> {
+  recordings: RecordingType[]
   epochLength: number
   /** must be the same as when the recordings were processed */
   epochsPerImage: number
@@ -78,10 +78,10 @@ export interface TrainedModel {
  * Things the worker can do, with their inputs and outputs. All of them need a recording to be
  * open, except for the ones related to training. Those would interfere with it.
  *
- * In the native window, Python does the ones for automatic scoring (see
- * accusleepy/window/server.py).
+ * In the native window, Python does these instead (see accusleepy/window/server.py). It has its own
+ * types of files and processed recordings.
  */
-export interface Tasks<FileType = File> {
+export interface Tasks<FileType = File, RecordingType = TrainingRecording> {
   'open-model': { input: Blob | FileType; output: { id: number; info: ModelInfo } }
   'open-calibration': { input: FileType; output: Calibration }
   /** the input is the current labels */
@@ -92,8 +92,8 @@ export interface Tasks<FileType = File> {
   }
   /** download everything that's needed for training, to find problems early */
   'prepare-training': { input: null; output: null }
-  'process-recording': { input: ProcessingRequest; output: TrainingRecording }
-  train: { input: TrainingRequest; output: TrainedModel }
+  'process-recording': { input: ProcessingRequest<FileType>; output: RecordingType }
+  train: { input: TrainingRequest<RecordingType>; output: TrainedModel }
 }
 
 export type TaskName = keyof Tasks

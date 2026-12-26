@@ -7,6 +7,7 @@ in web/src/local.
 import json
 import logging
 import mimetypes
+import os
 import secrets
 import struct
 import sys
@@ -25,8 +26,14 @@ import numpy as np
 
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import UNDEFINED_LABEL
-from accusleepy.edf import is_edf, read_edf_header
-from accusleepy.fileio import EMGFilter
+from accusleepy.edf import EdfHeader, is_edf, read_edf_header
+from accusleepy.fileio import EMGFilter, Hyperparameters
+from accusleepy.recording_reader import (
+    RECORDING_EXTENSIONS,
+    RecordingSummary,
+    identify_file,
+    read_labels,
+)
 from accusleepy.window.files import ChosenFiles, Storage, write_file
 from accusleepy.window.opening import (
     PROGRESS_INTERVAL,
@@ -35,6 +42,7 @@ from accusleepy.window.opening import (
     open_recording,
 )
 from accusleepy.window.scoring import AutomaticScoring
+from accusleepy.window.training import ModelTraining, TrainingRequest
 
 COOKIE = "accusleepy_token"
 # Windows can have the wrong types for these in its registry
@@ -53,6 +61,24 @@ INCLUDED_MODELS = {length: f"ssann_{length}s.pth" for length in (2.5, 4, 5, 10)}
 logger = logging.getLogger(__name__)
 
 
+def _describe_channels(header: EdfHeader) -> list[dict]:
+    """Convert channels to ChannelInfo objects (see web/src/backend.ts)"""
+    return [
+        {
+            "label": channel.label,
+            "unit": channel.unit,
+            "samplingRate": channel.sampling_rate,
+        }
+        for channel in header.channels
+    ]
+
+
+def _parse_brain_states(brain_states: list[dict]) -> BrainStateSet:
+    return BrainStateSet(
+        [BrainState(**state) for state in brain_states], UNDEFINED_LABEL
+    )
+
+
 class Dialogs(Protocol):
     """The system's file dialogs"""
 
@@ -60,6 +86,9 @@ class Dialogs(Protocol):
         self, folder: str, extensions: list[str], multiple: bool
     ) -> list[Path]:
         """Ask which files to open. The result is empty if the user cancels."""
+
+    def choose_folder(self, folder: str) -> Path | None:
+        """Ask which folder to open. The result is None if the user cancels."""
 
     def choose_save_location(self, folder: str, suggested_name: str) -> Path | None:
         """Ask where to save a file. The result is None if the user cancels."""
@@ -88,6 +117,7 @@ class Server(ThreadingHTTPServer):
         self.open_lock = threading.Lock()
         # for the recording that's open, if there is one
         self.scoring: AutomaticScoring | None = None
+        self.training = ModelTraining()
         self.token = secrets.token_urlsafe(32)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
@@ -126,6 +156,26 @@ class Server(ThreadingHTTPServer):
             self.folder = str(paths[0].parent)
         return [self.describe_file(path) for path in paths]
 
+    def choose_folder(self, _: dict) -> list[dict] | None:
+        """Find files in a folder that might be recordings or labels, and say where each one is
+
+        Those locations are relative, and start with the name of the folder.
+        """
+        root = self.dialogs.choose_folder(self.folder)
+        if root is None:
+            return None
+        self.folder = str(root)
+        files = []
+        for location, _, names in os.walk(root):
+            folder = Path(location)
+            parts = (root.name or str(root), *folder.relative_to(root).parts)
+            for name in names:
+                path = folder / name
+                if path.suffix.lower() in RECORDING_EXTENSIONS and path.is_file():
+                    file = self.describe_file(path)
+                    files.append(file | {"folder": "/".join(parts)})
+        return files
+
     def choose_save_location(self, request: dict) -> dict | None:
         # start in the folder of the last file that was opened
         path = self.dialogs.choose_save_location(
@@ -152,14 +202,31 @@ class Server(ThreadingHTTPServer):
         filename = str(self.files[request["id"]])
         if not is_edf(filename):
             return None
-        return [
-            {
-                "label": channel.label,
-                "unit": channel.unit,
-                "samplingRate": channel.sampling_rate,
-            }
-            for channel in read_edf_header(filename).channels
-        ]
+        return _describe_channels(read_edf_header(filename))
+
+    def identify_files(self, request: dict) -> list[dict | str | None]:
+        """Find out what each file is (see identifyFile() in web/src/matching.ts)"""
+        return [self.identify_file(self.files[file_id]) for file_id in request["ids"]]
+
+    def identify_file(self, path: Path) -> dict | str | None:
+        try:
+            contents = identify_file(path)
+        except Exception:
+            logger.warning("Couldn't read %s", path, exc_info=True)
+            return None
+        if not isinstance(contents, RecordingSummary):
+            return contents
+        header = contents.edf
+        return {
+            "edf": header
+            and {
+                "channels": _describe_channels(header),
+                "nRecords": header.n_records,
+                "recordDuration": header.record_duration,
+            },
+            "nSamples": contents.n_samples,
+            "problem": contents.problem,
+        }
 
     def store(self, request: dict) -> None:
         self.storage.set(request["key"], request["value"])
@@ -195,6 +262,33 @@ class Server(ThreadingHTTPServer):
     def score(self, request: dict, on_progress: Callable) -> dict:
         return self.get_scoring().score(request, on_progress)
 
+    def read_labels(self, file: dict, _: Callable) -> dict:
+        return {"labels": read_labels(self.files[file["id"]])[0]}
+
+    def prepare_training(self, *_) -> dict:
+        self.training.prepare()
+        return {}
+
+    def process_recording(self, request: dict, on_progress: Callable) -> dict:
+        files = {name: request[name]["id"] for name in ("recording", "labels")}
+        with self.open_lock:
+            return self.training.process(
+                self.parse_open_request(request | files),
+                request["epochsPerImage"],
+                on_progress,
+            )
+
+    def train(self, request: dict, on_progress: Callable) -> dict:
+        parsed = TrainingRequest(
+            recording_ids=[recording["id"] for recording in request["recordings"]],
+            epoch_length=request["epochLength"],
+            epochs_per_img=request["epochsPerImage"],
+            brain_state_set=_parse_brain_states(request["brainStates"]),
+            hyperparameters=Hyperparameters(**request["hyperparameters"]),
+            calibration_fraction=request["calibrationFraction"],
+        )
+        return self.training.train(parsed, on_progress)
+
     def parse_open_request(self, request: dict) -> OpenRequest:
         config = request["config"]
         channels = request["channels"]
@@ -204,31 +298,36 @@ class Server(ThreadingHTTPServer):
             sampling_rate=request["samplingRate"],
             channels=(channels["eeg"], channels["emg"]) if channels else None,
             epoch_length=request["epochLength"],
-            brain_state_set=BrainStateSet(
-                [BrainState(**state) for state in config["brain_states"]],
-                UNDEFINED_LABEL,
-            ),
+            brain_state_set=_parse_brain_states(config["brain_states"]),
             emg_filter=EMGFilter(**config["emg_filter"]),
             epochs_to_show=config["epochs_to_show"],
-            block_size=request["blockSize"],
+            # training doesn't use this
+            block_size=request.get("blockSize", 0),
         )
 
 
 ACTIONS = {
     "/api/choose-files": Server.choose_files,
+    "/api/choose-folder": Server.choose_folder,
     "/api/choose-save-location": Server.choose_save_location,
     "/api/sample": Server.get_sample,
     "/api/included-model": Server.get_included_model,
     "/api/channels": Server.read_channels,
+    "/api/identify-files": Server.identify_files,
     "/api/store": Server.store,
     "/api/open-link": Server.open_link,
 }
-# these have the same names as in web/src/worker/protocol.ts
+# These have the same names as in web/src/worker/protocol.ts, except for read-labels. The hosted app
+# doesn't need the worker for that.
 TASKS = {
     "/api/task/open-model": Server.open_model,
     "/api/task/open-calibration": Server.open_calibration,
     "/api/task/create-calibration": Server.create_calibration,
     "/api/task/score": Server.score,
+    "/api/task/read-labels": Server.read_labels,
+    "/api/task/prepare-training": Server.prepare_training,
+    "/api/task/process-recording": Server.process_recording,
+    "/api/task/train": Server.train,
 }
 OPEN_PATH = "/api/open"
 SAVE_PATH = "/api/save/"
@@ -297,6 +396,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = unquote(url.path).lstrip("/")
         if name == "":
+            # the page loses its list of recordings when it's reloaded
+            self.server.training = ModelTraining()
             self.respond(self.make_page(), "text/html; charset=utf-8")
             return
         path = (self.server.page / name).resolve()

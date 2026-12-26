@@ -1,22 +1,23 @@
 // The screen for training a classification model
+import type { AppTrainingRecording, Backend, ChosenFile } from './backend'
 import { describeChannel, guessChannel, loadChannelNames, storeChannelNames } from './channels'
 import type { Config } from './config'
 import { getElement } from './dom'
+import { isLocal } from './local/server'
 import {
   type AddedFile,
   type AddedRecording,
   checkLabels,
   countEpochs,
-  findFiles,
   getPath,
   isSameFile,
   matchLabels,
+  sortFiles,
 } from './matching'
 import type { ChannelChoice } from './readers/edf'
-import { countLabels, describeCounts, readLabels } from './readers/labels'
+import { countLabels, describeCounts } from './readers/labels'
 import { download } from './save'
-import type { TaskRunner } from './worker/client'
-import type { TrainedModel, TrainingRecording } from './worker/protocol'
+import type { TrainedModel } from './worker/protocol'
 
 const SIGNALS = ['eeg', 'emg'] as const
 
@@ -37,7 +38,7 @@ interface ProcessingOptions {
 interface ProcessingResult {
   options: string
   labels: AddedFile
-  output: TrainingRecording | null
+  output: AppTrainingRecording | null
   /** why it couldn't be processed */
   error: string | null
 }
@@ -91,7 +92,7 @@ export function formatPercent(count: number, total: number): string {
 }
 
 export class TrainingScreen {
-  readonly #tasks: TaskRunner
+  readonly #backend: Backend
   readonly #onClose: () => void
   readonly #form = getElement('training').querySelector('form')!
   readonly #fieldset = this.#form.querySelector('fieldset')!
@@ -118,8 +119,8 @@ export class TrainingScreen {
   #controller: AbortController | null = null
   #model: { file: TrainedModel['file']; name: string; saved: boolean } | null = null
 
-  constructor(tasks: TaskRunner, config: Config, onClose: () => void) {
-    this.#tasks = tasks
+  constructor(backend: Backend, config: Config, onClose: () => void) {
+    this.#backend = backend
     this.#config = config
     this.#onClose = onClose
     // Firefox can remember what was in the form before the page was reloaded
@@ -129,10 +130,12 @@ export class TrainingScreen {
     for (const id of ['add-files', 'add-folder']) {
       const input = getElement<HTMLInputElement>(id)
       input.addEventListener('change', () => {
-        const files = [...(input.files ?? [])]
+        const files = backend.getFiles(input)
         // allow the same files to be chosen again
         input.value = ''
-        if (files.length > 0) void this.#add(files)
+        const isFolder = input.webkitdirectory
+        if (files.length === 0 && !isFolder) return
+        this.#add(files, isFolder).catch((error) => this.showError(getMessage(error)))
       })
     }
     // this includes the menus and fields in the table
@@ -148,7 +151,7 @@ export class TrainingScreen {
       this.#updateTable()
     })
     getElement('cancel-training').addEventListener('click', () => this.#controller?.abort())
-    getElement('save-model').addEventListener('click', () => this.#save())
+    getElement('save-model').addEventListener('click', () => void this.#save())
     getElement('close-training').addEventListener('click', () => void this.#close())
     window.addEventListener('beforeunload', (event) => {
       if (this.#controller || this.#hasUnsavedModel) event.preventDefault()
@@ -222,10 +225,14 @@ export class TrainingScreen {
   }
 
   /** Add recordings and label files to the table. */
-  async #add(files: File[]): Promise<void> {
+  async #add(files: ChosenFile[], isFolder: boolean): Promise<void> {
+    this.#error.hidden = true
     this.#showMessage('Looking for recordings…')
     const batch = this.#nBatches++
-    const { recordings, labels, unrecognized } = await findFiles(files, batch)
+    const contents = await this.#backend
+      .identifyFiles(files.map(({ file }) => file))
+      .finally(() => this.#showMessage(null))
+    const { recordings, labels, unrecognized } = sortFiles(files, contents, batch)
     this.#labelFiles.push(...labels)
     for (const recording of recordings) {
       const row = this.#createRow(recording)
@@ -254,7 +261,6 @@ export class TrainingScreen {
     for (const row of this.#rows) row.labels ??= matchLabels(row.recording, all, this.#labelFiles)
 
     this.#updateTable()
-    const isFolder = files.some((file) => file.webkitRelativePath !== '')
     if (isFolder) {
       const found = recordings.length + labels.length > 0
       this.#showMessage(found ? null : 'There aren’t any recordings or label files in that folder.')
@@ -463,9 +469,10 @@ export class TrainingScreen {
     const contents = this.#labelContents.get(file)
     if (contents !== undefined) return contents
     this.#labelContents.set(file, null)
-    readLabels(file.file)
+    this.#backend
+      .readLabels(file.file)
       .then(
-        ({ labels }): LabelContents => ({ labels }),
+        (labels): LabelContents => ({ labels }),
         (error): LabelContents => ({ error: `Label file: ${getMessage(error)}` }),
       )
       .then((result) => {
@@ -499,6 +506,11 @@ export class TrainingScreen {
         : 'Train'
   }
 
+  showError(message: string): void {
+    this.#error.textContent = message
+    this.#error.hidden = false
+  }
+
   #showMessage(text: string | null): void {
     this.#message.textContent = text
     this.#message.hidden = !text
@@ -528,8 +540,7 @@ export class TrainingScreen {
       await this.#train(controller.signal)
     } catch (error) {
       if (!controller.signal.aborted) {
-        this.#error.textContent = getMessage(error)
-        this.#error.hidden = false
+        this.showError(getMessage(error))
       }
     } finally {
       this.#controller = null
@@ -552,7 +563,7 @@ export class TrainingScreen {
 
     // if this fails, it isn't because of one of the recordings
     this.#showProgress('Loading the software for training…', null)
-    await this.#tasks.run('prepare-training', null, undefined, signal)
+    await this.#backend.tasks.run('prepare-training', null, undefined, signal)
     for (const [i, row] of rows.entries()) {
       if (this.#getResult(row)) continue
       const text = `Processing recording ${i + 1} of ${rows.length}: ${getPath(row.recording)}`
@@ -570,7 +581,7 @@ export class TrainingScreen {
     }
     this.#showProgress('Training…', 0)
     const start = performance.now()
-    const model = await this.#tasks.run(
+    const model = await this.#backend.tasks.run(
       'train',
       {
         recordings,
@@ -613,7 +624,12 @@ export class TrainingScreen {
         labels: labels.file,
         config: { brain_states, emg_filter, epochs_to_show },
       }
-      result.output = await this.#tasks.run('process-recording', request, onProgress, signal)
+      result.output = await this.#backend.tasks.run(
+        'process-recording',
+        request,
+        onProgress,
+        signal,
+      )
     } catch (error) {
       signal.throwIfAborted()
       result.error = getMessage(error)
@@ -685,10 +701,18 @@ export class TrainingScreen {
     this.#resultSection.hidden = true
   }
 
-  #save(): void {
-    if (!this.#model) return
-    download(this.#model.file, this.#model.name, 'application/octet-stream')
-    this.#model.saved = true
-    this.#saveStatus.textContent = 'Saved to your downloads folder'
+  async #save(): Promise<void> {
+    const model = this.#model
+    if (!model) return
+    try {
+      const name = await download(model.file, model.name, 'application/octet-stream')
+      if (name === null) return
+      model.saved = true
+      this.#saveStatus.textContent = isLocal()
+        ? `Saved to ${name}`
+        : 'Saved to your downloads folder'
+    } catch (error) {
+      this.#saveStatus.textContent = `The model couldn’t be saved: ${getMessage(error)}`
+    }
   }
 }

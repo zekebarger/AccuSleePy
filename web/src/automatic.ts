@@ -1,5 +1,5 @@
 // The dialog for scoring a recording automatically
-import type { AppFile, Backend, ScoringTaskRunner } from './backend'
+import type { AppFile, AppTaskRunner, Backend } from './backend'
 import type { Config } from './config'
 import { getElement, openDialog } from './dom'
 import { checkModel, INCLUDED_EPOCH_LENGTHS } from './model'
@@ -44,7 +44,7 @@ const isChecked = (id: string) => getElement<HTMLInputElement>(id).checked
 
 export class AutomaticScoringDialog {
   readonly #backend: Backend
-  readonly #tasks: ScoringTaskRunner
+  readonly #tasks: AppTaskRunner
   readonly #recording: RecordingInfo
   readonly #onScored: (scores: AutomaticScores) => void
   readonly #dialog = getElement<HTMLDialogElement>('automatic')
@@ -67,7 +67,7 @@ export class AutomaticScoringDialog {
     onScored: (scores: AutomaticScores) => void,
   ) {
     this.#backend = backend
-    this.#tasks = backend.scoring
+    this.#tasks = backend.tasks
     this.#recording = recording
     this.#onScored = onScored
     const { config, epochLength } = recording

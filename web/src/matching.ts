@@ -1,15 +1,13 @@
 // Finds recordings and label files among the ones that the user added, decides which ones go
 // together, and checks everything that can be checked without reading any signals
+import type { AppFile, ChosenFile, FileContents, RecordingSummary } from './backend'
 import { type BrainState, MIN_EPOCHS_PER_STATE, UNDEFINED_LABEL } from './config'
 import { findColumn, readCsvHeader, SIGNAL_COLUMNS } from './readers/csv'
-import { type EdfHeader, isEdf, readEdfHeader } from './readers/edf'
+import { isEdf, readEdfHeader } from './readers/edf'
 import { countLabels, LABEL_COLUMN } from './readers/labels'
 import { isParquet, readParquetHeader } from './readers/parquet'
 
-export interface AddedFile {
-  file: File
-  /** path relative to a folder that the user added, or '' if they chose individual files */
-  folder: string
+export interface AddedFile extends ChosenFile {
   /**
    * Files with the same value are in the same folder. The path isn't enough, since the user could
    * add two different folders that have the same name.
@@ -17,16 +15,7 @@ export interface AddedFile {
   group: string
 }
 
-export interface AddedRecording extends AddedFile {
-  /** null if it isn't an EDF file */
-  edf: EdfHeader | null
-  /** samples in each signal. null if it's an EDF file, or if we'd have to read all of it. */
-  nSamples: number | null
-  /** why the file can't be used, if we already know */
-  problem: string | null
-}
-
-type Contents = Pick<AddedRecording, 'edf' | 'nSamples' | 'problem'>
+export interface AddedRecording extends AddedFile, RecordingSummary {}
 
 const getMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -49,12 +38,12 @@ function checkColumns(names: string[]): string | null {
 /**
  * Find out what a file is from its contents, since names aren't reliable.
  *
- * @returns information about a recording, "labels", or null if it's something else
+ * The native window uses identify_file() in accusleepy/recording_reader.py instead.
  */
-export async function identifyFile(file: File): Promise<Contents | 'labels' | null> {
+export async function identifyFile(file: File): Promise<FileContents> {
   // don't read every file in a folder
   if (!/\.(csv|parquet|edf)$/i.test(file.name)) return null
-  const contents: Contents = { edf: null, nSamples: null, problem: null }
+  const contents: RecordingSummary = { edf: null, nSamples: null, problem: null }
   if (await isEdf(file)) {
     try {
       return { ...contents, edf: await readEdfHeader(file) }
@@ -83,25 +72,17 @@ export const getPath = ({ folder, file }: AddedFile) =>
  * Find the recordings and label files that the user added.
  *
  * @param files individual files, or everything in a folder
+ * @param contents what each file is
  * @param batch a different value each time the user adds files
  */
-export async function findFiles(files: File[], batch: number) {
+export function sortFiles(files: ChosenFile[], contents: FileContents[], batch: number) {
   const recordings: AddedRecording[] = []
   const labels: AddedFile[] = []
-  const unrecognized: File[] = []
-  const identities = await Promise.all(
-    files.map((file) =>
-      identifyFile(file).catch((error) => {
-        console.warn(`Couldn't read ${file.name}:`, error)
-        return null
-      }),
-    ),
-  )
-  files.forEach((file, i) => {
-    // this is empty if the user chose individual files. Those are usually from one folder.
-    const folder = file.webkitRelativePath.split('/').slice(0, -1).join('/')
+  const unrecognized: AppFile[] = []
+  files.forEach(({ file, folder }, i) => {
+    // if there isn't a folder, they were chosen individually. Those are usually from one folder.
     const added: AddedFile = { file, folder, group: `${batch}/${folder}` }
-    const identity = identities[i]
+    const identity = contents[i]
     if (identity === 'labels') labels.push(added)
     else if (identity) recordings.push({ ...added, ...identity })
     else unrecognized.push(file)

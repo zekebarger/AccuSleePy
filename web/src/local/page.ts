@@ -11,11 +11,14 @@ const selections = new WeakMap<HTMLInputElement, LocalFile[]>()
  */
 function replaceFileDialog(input: HTMLInputElement, onError: (error: Error) => void): void {
   const choose = async () => {
-    const files = await call<LocalFile[]>('choose-files', {
-      extensions: input.accept.split(','),
-      multiple: input.multiple,
-    })
-    if (files.length === 0) return
+    const files = input.webkitdirectory
+      ? await call<LocalFile[] | null>('choose-folder')
+      : await call<LocalFile[]>('choose-files', {
+          extensions: input.accept.split(','),
+          multiple: input.multiple,
+        })
+    // a folder can be empty, but otherwise, this means that the user canceled
+    if (!files || (files.length === 0 && !input.webkitdirectory)) return
     selections.set(input, files)
     const transfer = new DataTransfer()
     for (const { name, lastModified } of files) {
@@ -38,9 +41,9 @@ function replaceFileDialog(input: HTMLInputElement, onError: (error: Error) => v
   })
 }
 
-/** Get the file that was chosen with an input that uses our dialog. */
-export const getLocalFile = (input: HTMLInputElement): LocalFile | undefined =>
-  input.files?.length ? selections.get(input)?.[0] : undefined
+/** Get the files that were chosen with an input that uses our dialog. */
+export const getLocalFiles = (input: HTMLInputElement): LocalFile[] =>
+  input.files?.length ? (selections.get(input) ?? []) : []
 
 /**
  * Prepare the page to be used in the native window.

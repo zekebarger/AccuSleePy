@@ -1,13 +1,17 @@
 import {
   type AppFile,
   type AppOpenRequest,
+  type AppTaskRunner,
   type Backend,
   type ChannelInfo,
+  type ChosenFile,
+  type FileContents,
   getOpenConfig,
-  type ScoringTaskRunner,
 } from '../backend'
+import { identifyFile } from '../matching'
 import { getIncludedModelPath } from '../model'
 import { isEdf, readEdfHeader } from '../readers/edf'
+import { readLabels } from '../readers/labels'
 import { TaskRunner } from './client'
 import type {
   OpenRequest,
@@ -31,9 +35,8 @@ async function fetchSampleFile(name: string): Promise<File> {
 /** Uses Pyodide in a web worker, so nothing has to be installed */
 export class WorkerBackend implements Backend {
   readonly #worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-  readonly training = new TaskRunner(this.#worker)
-  // files are always in the page here
-  readonly scoring = this.training as ScoringTaskRunner
+  // files and processed recordings are always in the page here
+  readonly tasks = new TaskRunner(this.#worker) as AppTaskRunner
   loadTime = 0
   /** what to do with messages about the recording that's being opened */
   #opening: {
@@ -71,6 +74,29 @@ export class WorkerBackend implements Backend {
 
   getFile(input: HTMLInputElement): File | undefined {
     return input.files?.[0]
+  }
+
+  getFiles(input: HTMLInputElement): ChosenFile[] {
+    return [...(input.files ?? [])].map((file) => ({
+      file,
+      // this is empty if the user chose individual files
+      folder: file.webkitRelativePath.split('/').slice(0, -1).join('/'),
+    }))
+  }
+
+  identifyFiles(files: AppFile[]): Promise<FileContents[]> {
+    return Promise.all(
+      files.map((file) =>
+        identifyFile(file as File).catch((error) => {
+          console.warn(`Couldn't read ${file.name}:`, error)
+          return null
+        }),
+      ),
+    )
+  }
+
+  async readLabels(file: AppFile): Promise<Float64Array> {
+    return (await readLabels(file as File)).labels
   }
 
   async readChannels(file: AppFile): Promise<ChannelInfo[] | null> {

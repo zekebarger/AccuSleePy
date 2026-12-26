@@ -51,6 +51,12 @@ class App:
         )
         return [Path(path) for path in paths or []]
 
+    def choose_folder(self, folder: str) -> Path | None:
+        paths = self.window.create_file_dialog(
+            webview.FileDialog.FOLDER, directory=folder
+        )
+        return Path(paths[0]) if paths else None
+
     def choose_save_location(self, folder: str, suggested_name: str) -> Path | None:
         paths = self.window.create_file_dialog(
             webview.FileDialog.SAVE, directory=folder, save_filename=suggested_name

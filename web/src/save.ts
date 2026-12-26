@@ -92,12 +92,20 @@ async function overwrite(handle: FileSystemFileHandle, contents: Blob | string):
   }
 }
 
-/** Save a new file. The native window can't download files, so it asks where to put them. */
-export async function download(contents: BlobPart, filename: string, type: string): Promise<void> {
+/**
+ * Save a new file. The native window can't download files, so it asks where to put them.
+ *
+ * @returns the file's name, or null if the user canceled. Browsers don't tell us about that.
+ */
+export async function download(
+  contents: BlobPart,
+  filename: string,
+  type: string,
+): Promise<string | null> {
   if (isLocal()) {
     const location = await chooseLocalSaveLocation(filename)
     await location?.write(new Blob([contents], { type }))
-    return
+    return location?.name ?? null
   }
   const url = URL.createObjectURL(new Blob([contents], { type }))
   const link = document.createElement('a')
@@ -106,4 +114,5 @@ export async function download(contents: BlobPart, filename: string, type: strin
   link.click()
   // some browsers need the URL to exist for a while after the click
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  return filename
 }

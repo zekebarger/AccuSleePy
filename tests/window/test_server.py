@@ -6,6 +6,7 @@ These act like the page (see web/src/local). check.py tests both of them togethe
 import http.client
 import json
 import struct
+import time
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
 from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import Storage, write_file
+from accusleepy.window.scoring import model_lock
 from accusleepy.window.server import Server
 
 SAMPLING_RATE = 128
@@ -41,6 +43,7 @@ DTYPES = {
     "confidence": np.float64,
     "means": np.float64,
     "sds": np.float64,
+    "file": np.uint8,
 }
 BRAIN_STATE_SET = BrainStateSet(
     [BrainState(**state) for state in CONFIG["brain_states"]], UNDEFINED_LABEL
@@ -54,12 +57,17 @@ class FakeDialogs:
 
     def __init__(self):
         self.files: list[Path] = []
+        self.folder: Path | None = None
         self.save_location: Path | None = None
         self.calls = []
 
     def choose_files(self, *args):
         self.calls.append(args)
         return self.files
+
+    def choose_folder(self, *args):
+        self.calls.append(args)
+        return self.folder
 
     def choose_save_location(self, *args):
         self.calls.append(args)
@@ -513,3 +521,203 @@ def test_included_model(client, server):
         _, file = client.call("included-model", {"epochLength": length})
         assert file["name"] == name
     assert client.call("included-model", {"epochLength": "../a"})[0] == 500
+
+
+@pytest.fixture
+def training_folder(tmp_path):
+    """Recordings where the brain states are easy to tell apart, and other files"""
+    rng = np.random.default_rng(0)
+    folder = tmp_path / "data"
+    labels = np.resize([1, 1, 1, 2, 2], N_EPOCHS * 4)
+    for name in ("Day1", "Day2"):
+        (folder / name).mkdir(parents=True)
+        eeg, emg = rng.normal(size=(2, labels.size, SAMPLING_RATE * EPOCH_LENGTH))
+        emg *= np.where(labels == 1, 0.1, 10)[:, None]
+        columns = {"eeg": eeg.ravel(), "emg": emg.ravel()}
+        pd.DataFrame(columns).to_parquet(folder / name / "recording.parquet")
+        pd.DataFrame({"brain_state": labels}).to_csv(
+            folder / name / "labels.csv", index=False
+        )
+    (folder / "notes.txt").write_text("abc")
+    (folder / "Day1" / "calibration.csv").write_text("mixture_mean,mixture_sd\n1,2\n")
+    return folder
+
+
+def process(client, recording, labels, **options):
+    """Get a recording ready for training"""
+    request = {
+        "recording": {"id": client.choose(recording)},
+        "labels": {"id": client.choose(labels)},
+        "samplingRate": SAMPLING_RATE,
+        "channels": None,
+        "epochLength": EPOCH_LENGTH,
+        "epochsPerImage": 9,
+        "config": CONFIG,
+        **options,
+    }
+    return client.run_task("process-recording", request)
+
+
+def make_training_request(recordings, training_epochs=20, **options):
+    return {
+        "recordings": recordings,
+        "epochLength": EPOCH_LENGTH,
+        "epochsPerImage": 9,
+        "brainStates": CONFIG["brain_states"],
+        "hyperparameters": {
+            "batch_size": 16,
+            "learning_rate": 1e-3,
+            "momentum": 0.9,
+            "training_epochs": training_epochs,
+        },
+        "calibrationFraction": 0.25,
+        **options,
+    }
+
+
+def test_choose_folder(client, server, training_folder):
+    """List the files that might be useful, without revealing where the folder is"""
+    assert client.call("choose-folder") == (200, None)
+    server.dialogs.folder = training_folder
+    _, files = client.call("choose-folder")
+    assert str(training_folder.parent) not in json.dumps(files)
+    assert sorted((file["folder"], file["name"]) for file in files) == [
+        ("data/Day1", "calibration.csv"),
+        ("data/Day1", "labels.csv"),
+        ("data/Day1", "recording.parquet"),
+        ("data/Day2", "labels.csv"),
+        ("data/Day2", "recording.parquet"),
+    ]
+    # the next dialog should start in the same folder
+    client.call("choose-folder")
+    assert server.dialogs.calls[-1] == (str(training_folder),)
+
+    empty = training_folder / "empty"
+    empty.mkdir()
+    server.dialogs.folder = empty
+    assert client.call("choose-folder") == (200, [])
+
+
+def test_identify_files(client, training_folder):
+    folder = training_folder / "Day1"
+    names = ("recording.parquet", "labels.csv", "calibration.csv")
+    ids = [client.choose(folder / name) for name in names]
+    # files can be deleted after they're chosen
+    extra = folder / "extra.csv"
+    extra.write_text("eeg,emg\n1,2\n")
+    ids.append(client.choose(extra))
+    extra.unlink()
+    n_samples = N_EPOCHS * 4 * SAMPLING_RATE * EPOCH_LENGTH
+    recording = {"edf": None, "nSamples": n_samples, "problem": None}
+    expected = [recording, "labels", None, None]
+    assert client.call("identify-files", {"ids": ids}) == (200, expected)
+
+
+def test_read_labels(client, tmp_path):
+    path = tmp_path / "labels.csv"
+    path.write_text("brain_state\n1\nabc\n2.5\n")
+    # the page checks whether these are valid
+    request = {"id": client.choose(path)}
+    messages, _ = client.get_messages("task/read-labels", request)
+    assert messages[0]["format"] == "float64"
+    _, contents = client.request("POST", "/api/task/read-labels", json.dumps(request))
+    assert np.array([1, np.nan, 2.5]).tobytes() in contents
+
+
+@pytest.mark.parametrize("calibration_fraction", [0, 0.25])
+def test_train(client, training_folder, tmp_path, calibration_fraction):
+    assert client.run_task("prepare-training", None) == {}
+    recordings = []
+    for name in ("Day1", "Day2"):
+        folder = training_folder / name
+        output = process(client, folder / "recording.parquet", folder / "labels.csv")
+        assert output["warnings"] == []
+        recordings.append(output)
+    request = make_training_request(
+        recordings, calibrationFraction=calibration_fraction
+    )
+    output = client.run_task("train", request)
+
+    # the desktop app can use the model
+    path = tmp_path / "trained.pth"
+    path.write_bytes(output["file"].tobytes())
+    model, *metadata = load_model(str(path))
+    assert metadata == [EPOCH_LENGTH, 9, "default", CONFIG["brain_states"]]
+    assert hasattr(model, "temperature") == (calibration_fraction > 0)
+    if calibration_fraction == 0:
+        assert output["agreement"] is None
+    else:
+        n_images = 2 * N_EPOCHS * 4
+        assert sum(a["total"] for a in output["agreement"]) == n_images // 4
+        correct = sum(a["correct"] for a in output["agreement"])
+        assert correct > 0.9 * n_images // 4
+
+    # so can the window, and the labels are easy to predict
+    folder = training_folder / "Day2"
+    client.open(folder / "recording.parquet")
+    labels = pd.read_csv(folder / "labels.csv")["brain_state"].to_numpy()
+    calibration = client.run_task("create-calibration", labels.tolist())
+    scoring_request = {
+        "modelId": client.run_task("open-model", {"id": client.choose(path)})["id"],
+        "calibration": {k: v.tolist() for k, v in calibration.items()},
+        "labels": [-1] * labels.size,
+        "onlyOverwriteUndefined": False,
+        "minBoutLength": EPOCH_LENGTH,
+    }
+    scored = client.run_task("score", scoring_request)
+    assert np.mean(scored["labels"] == labels) > 0.9
+
+
+def test_processing_problems(client, training_folder, tmp_path):
+    folder = training_folder / "Day1"
+    recording = folder / "recording.parquet"
+    labels = tmp_path / "labels.csv"
+    # labels can be one epoch too short, and invalid confidence scores don't matter
+    n_epochs = N_EPOCHS * 4
+    columns = {"brain_state": [1, 2, 2] * (n_epochs // 3), "confidence_score": 5}
+    pd.DataFrame(columns).head(-1).to_csv(labels, index=False)
+    output = process(client, recording, labels)
+    assert len(output["warnings"]) == 1
+
+    pd.DataFrame({"brain_state": [1] * n_epochs}).to_csv(labels, index=False)
+    assert "Only 0 'Wake' epoch(s) found" in process(client, recording, labels)
+    message = process(client, recording, folder / "labels.csv", epochLength=8)
+    assert message.startswith("The label file has 120 epochs, but the recording has 60")
+    message = process(client, recording, recording)
+    assert message.startswith("Label file: ")
+
+
+def test_training_problems(client, training_folder):
+    folder = training_folder / "Day1"
+    recording = process(client, folder / "recording.parquet", folder / "labels.csv")
+    request = make_training_request([recording])
+    request["hyperparameters"]["learning_rate"] = 1e30
+    message = client.run_task("train", request)
+    assert message.startswith("Training failed, since the model became unstable")
+    # reloading the page removes everything
+    client.request("GET", "/")
+    assert "IndexError" in client.run_task("train", make_training_request([recording]))
+
+
+def test_cancel_training(client, server, training_folder):
+    """Training stops if the page closes the connection"""
+    folder = training_folder / "Day1"
+    recording = process(client, folder / "recording.parquet", folder / "labels.csv")
+    # this would take hours
+    request = make_training_request([recording], training_epochs=10**6)
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+    headers = {
+        "Host": server.host,
+        "Cookie": f"accusleepy_token={server.token}",
+        "Origin": server.origin,
+    }
+    connection.request("POST", "/api/task/train", json.dumps(request), headers)
+    response = connection.getresponse()
+    assert response.read(4)
+    assert model_lock.locked()
+    response.close()
+    connection.close()
+    start = time.monotonic()
+    while model_lock.locked() and time.monotonic() - start < 10:
+        time.sleep(0.01)
+    assert not model_lock.locked()

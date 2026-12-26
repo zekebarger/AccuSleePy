@@ -5,11 +5,11 @@ import {
   type AddedFile,
   checkLabels,
   countEpochs,
-  findFiles,
   getPath,
   identifyFile,
   isSameFile,
   matchLabels,
+  sortFiles,
 } from '../../src/matching'
 import { makeEdf } from '../edf'
 
@@ -97,16 +97,19 @@ describe('identifying files', () => {
   })
 
   it('finds everything in a folder', async () => {
-    const { recordings, labels, unrecognized } = await findFiles(
-      [
-        makeFile('data/Mouse10/recording.csv', RECORDING),
-        makeFile('data/Mouse2/recording.csv', RECORDING),
-        makeFile('data/Mouse2/labels.csv', LABELS),
-        makeFile('data/notes.csv', 'text\n'),
-        makeFile('mouse.csv', RECORDING),
-      ],
-      3,
-    )
+    const files = [
+      makeFile('data/Mouse10/recording.csv', RECORDING),
+      makeFile('data/Mouse2/recording.csv', RECORDING),
+      makeFile('data/Mouse2/labels.csv', LABELS),
+      makeFile('data/notes.csv', 'text\n'),
+      makeFile('mouse.csv', RECORDING),
+    ]
+    const chosen = files.map((file) => ({
+      file,
+      folder: file.webkitRelativePath.split('/').slice(0, -1).join('/'),
+    }))
+    const contents = await Promise.all(files.map(identifyFile))
+    const { recordings, labels, unrecognized } = sortFiles(chosen, contents, 3)
     expect(recordings.map(getPath)).toEqual([
       'data/Mouse2/recording.csv',
       'data/Mouse10/recording.csv',

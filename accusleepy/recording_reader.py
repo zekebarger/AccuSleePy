@@ -5,9 +5,11 @@ Python there. Both should accept the same files, and describe problems in the sa
 """
 
 import os
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -15,12 +17,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 import accusleepy.constants as c
-from accusleepy.edf import is_edf, read_edf_recording
+from accusleepy.edf import EdfHeader, is_edf, read_edf_header, read_edf_recording
 
 RECORDING_EXTENSIONS = (".csv", ".parquet", ".edf")
 SIGNAL_COLUMNS = (c.EEG_COL, c.EMG_COL)
 # number of rows to process at once
 CHUNK_ROWS = 2**20
+DAMAGED_PARQUET = "This Parquet file can't be read. It might be damaged or incomplete."
 
 ProgressHandler = Callable[[float], object]
 
@@ -37,6 +40,16 @@ class RecordingData:
     has_annotations: bool = False
     # problems that didn't prevent the file from being read
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RecordingSummary:
+    """What we can find out about a recording without reading its signals"""
+
+    edf: EdfHeader | None = None  # None if it isn't an EDF file
+    # samples in each signal. None if it's an EDF file, or if we'd have to read all of it.
+    n_samples: int | None = None
+    problem: str | None = None  # why it can't be used, if we already know
 
 
 def _find_column(names: list[str], name: str) -> int:
@@ -119,6 +132,12 @@ def _is_number(column_type: pa.DataType) -> bool:
     )
 
 
+def _is_parquet(path: Path) -> bool:
+    """Check the contents of a file, since it might have the wrong extension"""
+    with open(path, "rb") as f:
+        return f.read(4) == b"PAR1"
+
+
 def _read_parquet_recording(path: Path, on_progress: ProgressHandler) -> RecordingData:
     with open(path, "rb") as f:
         try:
@@ -142,9 +161,7 @@ def _read_parquet_recording(path: Path, on_progress: ProgressHandler) -> Recordi
                 on_progress(stop / n_rows)
         # pyarrow also uses OSError for damaged files
         except (pa.ArrowException, OSError) as error:
-            raise ValueError(
-                "This Parquet file can't be read. It might be damaged or incomplete."
-            ) from error
+            raise ValueError(DAMAGED_PARQUET) from error
     return RecordingData(*signals.values())
 
 
@@ -199,9 +216,7 @@ def read_recording(
     if extension == ".edf" or is_edf(str(path)):
         recording = _read_edf(path, channels, on_progress)
     else:
-        with open(path, "rb") as f:
-            is_parquet = f.read(4) == b"PAR1"
-        read = _read_parquet_recording if is_parquet else _read_csv_recording
+        read = _read_parquet_recording if _is_parquet(path) else _read_csv_recording
         recording = read(path, on_progress)
     if recording.eeg.size == 0:
         raise ValueError("The recording is empty")
@@ -244,3 +259,59 @@ def read_labels(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
         columns.append(names.index(c.CONFIDENCE_SCORE_COL))
     labels, *confidence = _read_columns(path, columns)
     return labels, confidence[0] if confidence else None
+
+
+def _has_column(names: list[str], columns: tuple[str, ...]) -> bool:
+    """Look for columns, even if they'll cause an error later because of how they're formatted"""
+    found = {
+        part
+        for name in names
+        for part in re.split(r"[;\t]", name.lower().replace('"', ""))
+    }
+    return not found.isdisjoint(columns)
+
+
+def _check_columns(names: list[str]) -> str | None:
+    """Describe a problem with the columns in a recording, if there is one"""
+    try:
+        for name in SIGNAL_COLUMNS:
+            _find_column(names, name)
+    except ValueError as error:
+        return str(error)
+    return None
+
+
+def identify_file(path: Path) -> RecordingSummary | Literal["labels"] | None:
+    """Find out what a file is from its contents, since names aren't reliable
+
+    The hosted web app's version of this is in web/src/matching.ts.
+
+    :param path: location of the file
+    :return: information about a recording, "labels", or None if it's something else
+    """
+    # don't read every file in a folder
+    if path.suffix.lower() not in RECORDING_EXTENSIONS:
+        return None
+    if is_edf(str(path)):
+        try:
+            return RecordingSummary(edf=read_edf_header(str(path)))
+        except ValueError as error:
+            return RecordingSummary(problem=str(error))
+    if _is_parquet(path):
+        try:
+            with pq.ParquetFile(path) as file:
+                names = file.schema_arrow.names
+                n_samples = file.metadata.num_rows
+        except (pa.ArrowException, OSError):
+            return RecordingSummary(problem=DAMAGED_PARQUET)
+        if not _has_column(names, SIGNAL_COLUMNS):
+            return None
+        return RecordingSummary(n_samples=n_samples, problem=_check_columns(names))
+    try:
+        names = _read_csv_header(path)
+    except ValueError:
+        # it's empty, or it isn't really a CSV file
+        return None
+    if _has_column(names, SIGNAL_COLUMNS):
+        return RecordingSummary(problem=_check_columns(names))
+    return "labels" if _has_column(names, (c.BRAIN_STATE_COL,)) else None

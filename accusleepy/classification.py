@@ -1,7 +1,7 @@
 """Model training and brain state classification."""
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import numpy as np
 import pandas as pd
@@ -109,7 +109,29 @@ def train_ssann(
         img_dir=img_dir,
         hyperparameters=hyperparameters,
     )
+    return train_with_batches(
+        train_dataloader, training_class_balance, n_classes, hyperparameters
+    )
 
+
+def train_with_batches(
+    batches: Iterable[tuple[torch.Tensor, torch.Tensor]],
+    training_class_balance: np.ndarray,
+    n_classes: int,
+    hyperparameters: Hyperparameters,
+    after_batch: Callable[[torch.Tensor], object] | None = None,
+) -> SSANN:
+    """Train a SSANN classification model, using images from any source
+
+    :param batches: images and their classes. This is used once per training epoch, and
+        should be in a different order each time.
+    :param training_class_balance: proportion of each class in the training set
+    :param n_classes: number of classes the model will learn
+    :param hyperparameters: model training hyperparameters
+    :param after_batch: called with the loss of each batch. If this is None, progress is
+        shown in the terminal instead.
+    :return: trained Sleep Scoring Artificial Neural Network model
+    """
     device = get_device()
     model = SSANN(n_classes=n_classes)
     model.to(device)
@@ -125,8 +147,8 @@ def train_ssann(
         momentum=hyperparameters.momentum,
     )
 
-    for _ in trange(hyperparameters.training_epochs):
-        for data in train_dataloader:
+    for _ in trange(hyperparameters.training_epochs, disable=after_batch is not None):
+        for data in batches:
             inputs, labels = data
             (inputs, labels) = (inputs.to(device), labels.to(device))
             optimizer.zero_grad()
@@ -134,6 +156,8 @@ def train_ssann(
             loss = criterion(outputs, labels)
             loss.backward()
             optimizer.step()
+            if after_batch is not None:
+                after_batch(loss.detach())
 
     return model
 

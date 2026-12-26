@@ -17,7 +17,11 @@ from accusleepy.constants import DEFAULT_MODEL_TYPE, IMAGE_HEIGHT, UNDEFINED_LAB
 from accusleepy.model_file import get_weights, read_model_file, write_model_file
 from accusleepy.preprocessing import resample_chunks
 from accusleepy.session import RecordingSession
-from accusleepy.training import create_initial_parameters, find_temperature
+from accusleepy.training import (
+    compare_to_labels,
+    create_initial_parameters,
+    find_temperature,
+)
 
 # this is replaced whenever a recording is opened, or processed for training
 session = None
@@ -196,13 +200,8 @@ def calibrate_model(logits, classes, n_classes):
     """
     logits = np.asarray(logits.to_py()).reshape(-1, n_classes)
     classes = np.asarray(classes.to_py())
-    is_correct = np.argmax(logits, axis=1) == classes
     return to_js(
-        [
-            find_temperature(logits, classes),
-            np.bincount(classes[is_correct], minlength=n_classes).tolist(),
-            np.bincount(classes, minlength=n_classes).tolist(),
-        ]
+        [find_temperature(logits, classes), *compare_to_labels(logits, classes)]
     )
 
 

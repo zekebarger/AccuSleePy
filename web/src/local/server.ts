@@ -17,11 +17,18 @@ export interface LocalFile {
   size: number
   /** in milliseconds since 1970 */
   lastModified: number
+  /** which folder it's in, starting with the name of the one that the user chose */
+  folder?: string
 }
 
 /** Send a request to Python, and get the response. */
-export async function post(path: string, body: Blob | string): Promise<Response> {
-  const response = await fetch(`./api/${path}`, { method: 'POST', body }).catch((error) => {
+export async function post(
+  path: string,
+  body: Blob | string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const response = await fetch(`./api/${path}`, { method: 'POST', body, signal }).catch((error) => {
+    signal?.throwIfAborted()
     throw new Error('The app stopped responding. If this keeps happening, restart it.', {
       cause: error,
     })

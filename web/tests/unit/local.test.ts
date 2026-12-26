@@ -1,5 +1,5 @@
-import { describe, expect, test, vi } from 'vitest'
-import { formatInput } from '../../src/local/backend'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { formatInput, LocalBackend } from '../../src/local/backend'
 import { receiveOutput, receiveRecording } from '../../src/local/messages'
 import { LocalServerStorage } from '../../src/storage'
 
@@ -110,6 +110,50 @@ describe('tasks', () => {
       file: { id: 'a' },
     })
     expect(formatInput(labels)).toBe('[1,-1]')
+  })
+})
+
+describe('requests', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** Act like Python, and send part of a response. It stays open unless it's canceled. */
+  function stubFetch(parts: Uint8Array[]) {
+    const fetch = vi.fn(async (_path: string, { signal }: RequestInit) => {
+      const body = new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part)
+          signal?.addEventListener('abort', () => controller.error(signal.reason))
+        },
+      })
+      return new Response(body)
+    })
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+
+  test('receive a model', async () => {
+    const file = Uint8Array.of(80, 75, 255)
+    const fetch = stubFetch([
+      encode({ type: 'array', name: 'file', format: 'uint8' }, file.buffer),
+      encode({ type: 'done', output: { agreement: null } }),
+    ])
+    const request = { recordings: [{ id: 3, warnings: [] }], epochLength: 4 }
+    const output = await new LocalBackend().tasks.run('train', request as never)
+    expect(output).toEqual({ file, agreement: null })
+    expect(fetch.mock.calls[0][0]).toBe('./api/task/train')
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual(request)
+  })
+
+  test('cancel a task', async () => {
+    stubFetch([encode({ type: 'progress', fraction: 0.5 })])
+    const controller = new AbortController()
+    // cancel it after it starts
+    const onProgress = vi.fn(() => controller.abort())
+    const { tasks } = new LocalBackend()
+    const run = tasks.run('prepare-training', null, onProgress, controller.signal)
+    await expect(run).rejects.toThrow('aborted')
+    expect(controller.signal.aborted).toBe(true)
+    expect(onProgress).toHaveBeenCalledOnce()
   })
 })
 

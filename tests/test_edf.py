@@ -1,12 +1,14 @@
 """Tests for reading EDF files. These are similar to web/tests/unit/edf.test.ts."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import accusleepy.edf
 from accusleepy.edf import is_edf, read_edf_header, read_edf_recording
+from accusleepy.recording_reader import identify_file
 
 N_RECORDS = 50
 
@@ -188,3 +190,20 @@ def test_unusable_signals(make_edf):
         read_edf_recording(make_edf([flat]), 0, 0)
     with pytest.raises(ValueError, match="empty"):
         read_edf_recording(make_edf(n_records=0), 1, 2)
+
+
+def test_identify(make_edf):
+    """The window finds out how long a recording is without reading its signals"""
+    path = Path(make_edf())
+    summary = identify_file(path)
+    assert [channel.label for channel in summary.edf.channels] == [
+        "Temp",
+        "EEG Fpz-Cz",
+        "EMG",
+    ]
+    assert summary.edf.n_records == N_RECORDS
+    assert summary.n_samples is summary.problem is None
+    # the extension can be wrong
+    assert identify_file(path.rename(path.with_suffix(".csv"))) == summary
+    message = "damaged or incomplete"
+    assert message in identify_file(Path(make_edf(n_bytes=300))).problem

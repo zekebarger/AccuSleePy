@@ -1,16 +1,17 @@
 import {
   type AppFile,
   type AppOpenRequest,
+  type AppTaskRunner,
   type Backend,
   type ChannelInfo,
+  type ChosenFile,
+  type FileContents,
   getOpenConfig,
-  type ScoringTaskName,
-  type ScoringTaskRunner,
 } from '../backend'
 import { BLOCK_SIZE } from '../signal'
-import type { PreparedRecording, Stage, Tasks } from '../worker/protocol'
+import type { PreparedRecording, Stage } from '../worker/protocol'
 import { receiveOutput, receiveRecording } from './messages'
-import { getLocalFile } from './page'
+import { getLocalFiles } from './page'
 import { call, type LocalFile, post } from './server'
 
 /** Convert the input of a task to JSON. Files are described by their IDs. */
@@ -20,25 +21,42 @@ export const formatInput = (input: unknown): string =>
     ArrayBuffer.isView(value) ? Array.from(value as Float64Array) : value,
   )
 
-const scoring: ScoringTaskRunner = {
-  async run<Name extends ScoringTaskName>(
-    name: Name,
-    input: Tasks<AppFile>[Name]['input'],
-    onProgress: (fraction: number) => void = () => {},
-  ) {
-    const response = await post(`task/${name}`, formatInput(input))
-    return receiveOutput<Tasks[Name]['output']>(response.body!, onProgress)
-  },
+/** Ask Python to do something that can take a while. */
+async function runTask<Output>(
+  name: string,
+  input: unknown,
+  onProgress: (fraction: number) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Output> {
+  try {
+    // canceling this closes the connection, so Python stops when it tries to report its progress
+    const response = await post(`task/${name}`, formatInput(input), signal)
+    return await receiveOutput<Output>(response.body!, onProgress)
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw error
+  }
 }
 
 /** Uses Python on this computer, when the page is in the native window */
 export class LocalBackend implements Backend {
-  readonly scoring = scoring
-  readonly training = null
+  readonly tasks: AppTaskRunner = { run: runTask }
   readonly loadTime = 0
 
   getFile(input: HTMLInputElement): LocalFile | undefined {
-    return getLocalFile(input)
+    return getLocalFiles(input)[0]
+  }
+
+  getFiles(input: HTMLInputElement): ChosenFile[] {
+    return getLocalFiles(input).map((file) => ({ file, folder: file.folder ?? '' }))
+  }
+
+  identifyFiles(files: AppFile[]): Promise<FileContents[]> {
+    return call('identify-files', { ids: files.map((file) => (file as LocalFile).id) })
+  }
+
+  async readLabels(file: AppFile): Promise<Float64Array> {
+    return (await runTask<{ labels: Float64Array }>('read-labels', file)).labels
   }
 
   readChannels(file: LocalFile): Promise<ChannelInfo[] | null> {

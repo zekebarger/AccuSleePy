@@ -71,9 +71,9 @@ to the URL. This also lets the browser tests see the app's state.
 
 ## Native window
 
-The same page can be shown in a window, where Python opens and scores recordings instead of
-Pyodide and ONNX Runtime. This will replace the Qt interface, but it isn't finished: training is
-hidden there. After `npm run build`, run this from the root of the repository:
+The same page can be shown in a window, where Python opens and scores recordings and trains models,
+instead of Pyodide and ONNX Runtime. This will replace the Qt interface, but it isn't finished.
+After `npm run build`, run this from the root of the repository:
 
 ```shell
 poetry run python -m accusleepy.window
@@ -91,7 +91,7 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 
 ## How it works
 
-- `src/backend.ts` describes what the page needs to open recordings. There are two versions:
+- `src/backend.ts` describes what the page needs from the code that processes files. There are two versions:
   `src/worker/backend.ts` uses the web worker, and `src/local/backend.ts` uses Python on the same
   computer, when the page is in the native window.
 - `src/local/` is the page's half of the native window, and `accusleepy/window/` is the other half.
@@ -110,12 +110,14 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/training.ts` is the screen for training models. It keeps the list of recordings, and
   the processed version of each one, so that nothing has to be processed twice.
   `src/matching.ts` identifies files by their contents, matches recordings with label files, and
-  checks everything it can without reading the signals.
+  checks everything it can without reading the signals. In the native window, `identify_file()` in
+  `accusleepy/recording_reader.py` identifies files, and Python keeps the processed recordings.
 - `src/worker/training.ts` trains models. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
   a whole training step written out as ordinary operations. It's created by
   `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
   creates the starting weights and calibrates confidence scores, and
-  `accusleepy/model_file.py` saves the result as a `.pth` file.
+  `accusleepy/model_file.py` saves the result as a `.pth` file. The native window trains models with
+  PyTorch instead, like the desktop app (`accusleepy/window/training.py`).
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
   The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks

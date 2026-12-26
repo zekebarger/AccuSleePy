@@ -1,4 +1,4 @@
-"""Gets recordings ready to be plotted by the page
+"""Gets recordings ready to be plotted by the page, or used for training
 
 This does the same thing as web/src/worker/preparation.ts and worker.ts, which the hosted web app
 uses. The names of the stages and the properties of the results are defined in
@@ -44,14 +44,28 @@ class OpenRequest:
     brain_state_set: BrainStateSet
     emg_filter: EMGFilter
     epochs_to_show: int
-    block_size: int  # number of samples to send at once
+    block_size: int = 0  # number of samples to send at once, for plotting
 
 
-class _Stages:
-    """Measures each stage of the process, and tells the page about it"""
+@dataclass
+class PreparedSignals:
+    """A recording and its labels, where every epoch has the same length"""
 
-    def __init__(self, send: Sender):
-        self._send = send
+    session: RecordingSession
+    eeg: np.ndarray
+    emg: np.ndarray
+    labels: np.ndarray
+    confidence: np.ndarray | None
+    # things the user should know about, that didn't prevent it from being used
+    warnings: list[str]
+
+
+class Stages:
+    """Measures each stage of the process, and reports its progress"""
+
+    def __init__(self, on_progress: Callable[[str, float], object]):
+        """:param on_progress: called with a stage's name, and the proportion of it that's done"""
+        self._on_progress = on_progress
         self._name = ""
         self._start = 0.0
         self._last_update = 0.0
@@ -75,8 +89,7 @@ class _Stages:
 
     def _report(self, fraction: float) -> None:
         self._last_update = time.perf_counter()
-        message = {"type": "progress", "stage": self._name, "fraction": fraction}
-        self._send(message, None)
+        self._on_progress(self._name, fraction)
 
 
 def describe_error(error: Exception) -> str:
@@ -138,23 +151,13 @@ def _describe_signal(signal: np.ndarray, n_epochs: int) -> dict:
     }
 
 
-def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:
-    """Read and process a recording, sending each part of it to the page when it's ready
+def prepare_signals(
+    request: OpenRequest, stages: Stages, for_training: bool = False
+) -> PreparedSignals:
+    """Read a recording and its labels, and make sure that every epoch has the same length
 
-    Arrays are sent first, and then everything else. Problems that the user can fix are raised
-    as ValueErrors with an explanation.
-
-    :return: the processed recording, which can be used for automatic scoring
+    Problems that the user can fix are raised as ValueErrors with an explanation.
     """
-    stages = _Stages(send)
-
-    def send_array(name: str, values: np.ndarray) -> None:
-        send({"type": "array", "name": name}, values)
-
-    def send_signal(name: str, signal: np.ndarray) -> None:
-        for start in range(0, signal.size, request.block_size):
-            send_array(name, signal[start : start + request.block_size])
-
     # read the labels first, since they're small and might have errors
     label_file = None
     if request.labels is not None:
@@ -179,15 +182,23 @@ def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:
         request.epoch_length,
         request.brain_state_set,
         request.emg_filter,
-        min_epochs=request.epochs_to_show,
+        # this is for the plots. Training has its own requirement.
+        min_epochs=0 if for_training else request.epochs_to_show,
+        uses_model=for_training,
     )
     confidence = None
     if label_file is None:
         labels = np.full(session.n_epochs, UNDEFINED_LABEL, dtype=np.int8)
     else:
-        labels, confidence, message = session.check_labels(*label_file)
+        labels, confidence = label_file
+        if for_training:
+            # these don't affect training, so it doesn't matter if they're invalid
+            confidence = None
+        labels, confidence, message = session.check_labels(labels, confidence)
         if message:
             warnings.append(message)
+    if for_training:
+        session.check_label_counts(labels)
 
     # the sampling rates might change slightly, so that epochs have equal lengths
     if session.eeg.sampling_rate != rates[0] or session.emg.sampling_rate != rates[1]:
@@ -200,27 +211,58 @@ def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:
             recording.emg = _resample(
                 recording.emg, session.emg, lambda x: stages.update(0.5 + x / 2)
             )
-    recording.eeg = _set_length(recording.eeg, session.eeg.length)
-    recording.emg = _set_length(recording.emg, session.emg.length)
+    return PreparedSignals(
+        session,
+        _set_length(recording.eeg, session.eeg.length),
+        _set_length(recording.emg, session.emg.length),
+        labels,
+        confidence,
+        warnings,
+    )
+
+
+def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:
+    """Read and process a recording, sending each part of it to the page when it's ready
+
+    Arrays are sent first, and then everything else. Problems that the user can fix are raised
+    as ValueErrors with an explanation.
+
+    :return: the processed recording, which can be used for automatic scoring
+    """
+    stages = Stages(
+        lambda name, fraction: send(
+            {"type": "progress", "stage": name, "fraction": fraction}, None
+        )
+    )
+
+    def send_array(name: str, values: np.ndarray) -> None:
+        send({"type": "array", "name": name}, values)
+
+    def send_signal(name: str, signal: np.ndarray) -> None:
+        for start in range(0, signal.size, request.block_size):
+            send_array(name, signal[start : start + request.block_size])
+
+    signals = prepare_signals(request, stages)
+    session = signals.session
 
     # the signals can be large, so free each one after sending it
     stages.start("spectrogram")
     spectrogram, frequency_ranges = session.make_spectrogram(
-        array_reader(recording.eeg), stages.update
+        array_reader(signals.eeg), stages.update
     )
-    eeg_info = _describe_signal(recording.eeg, session.n_epochs)
-    send_signal("eeg", recording.eeg)
-    del recording.eeg
+    eeg_info = _describe_signal(signals.eeg, session.n_epochs)
+    send_signal("eeg", signals.eeg)
+    del signals.eeg
     stages.start("emg")
-    emg_power = session.make_emg_power(array_reader(recording.emg), stages.update)
-    emg_info = _describe_signal(recording.emg, session.n_epochs)
-    send_signal("emg", recording.emg)
-    del recording.emg
+    emg_power = session.make_emg_power(array_reader(signals.emg), stages.update)
+    emg_info = _describe_signal(signals.emg, session.n_epochs)
+    send_signal("emg", signals.emg)
+    del signals.emg
     send_array("spectrogram", spectrogram)
     send_array("emgPower", emg_power)
-    send_array("labels", labels)
-    if confidence is not None:
-        send_array("confidence", confidence.astype(np.float64))
+    send_array("labels", signals.labels)
+    if signals.confidence is not None:
+        send_array("confidence", signals.confidence.astype(np.float64))
     stages.finish()
 
     default_range, all_frequencies = (
@@ -238,7 +280,7 @@ def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:
                 "eeg": eeg_info,
                 "emg": emg_info,
                 "epochLength": request.epoch_length,
-                "warnings": warnings,
+                "warnings": signals.warnings,
                 "frequencyRanges": {"default": default_range, "all": all_frequencies},
                 "timings": stages.timings,
             },

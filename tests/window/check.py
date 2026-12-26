@@ -25,9 +25,11 @@ import pandas as pd
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import UNDEFINED_LABEL
 from accusleepy.fileio import EMGFilter
+from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
 from accusleepy.window.app import App
+from accusleepy.window.scoring import model_lock
 
 parser = argparse.ArgumentParser()
 parser.add_argument("recording", type=Path)
@@ -159,9 +161,9 @@ def first_run(app, folder):
 
     hidden = [
         window.evaluate_js(f"document.getElementById('{name}').offsetParent === null")
-        for name in ("welcome", "open-training")
+        for name in ("welcome",)
     ]
-    check("features that aren't available are hidden", all(hidden), str(hidden))
+    check("messages for the hosted app are hidden", all(hidden), str(hidden))
 
     # open a recording
     window.evaluate_js("document.getElementById('recording').click(), 0")
@@ -262,6 +264,71 @@ def first_run(app, folder):
     app.close()
 
 
+def make_training_folder(folder):
+    """Create a folder with a recording and labels, which aren't realistic"""
+    data = folder / "training" / "Day1"
+    data.mkdir(parents=True)
+    shutil.copy(folder / "recording.parquet", data)
+    n_samples = len(pd.read_parquet(data / "recording.parquet"))
+    labels = np.resize([1, 2, 3], round(n_samples / (512 * 2.5)))
+    pd.DataFrame({"brain_state": labels}).to_csv(data / "labels.csv", index=False)
+
+
+def check_training(window, folder):
+    """Train a model, starting from the first screen"""
+    model = folder / "model.pth"
+    text = "document.getElementById('{}').textContent"
+    hidden = "document.getElementById('{}').hidden"
+
+    def answer(kind, directory="", save_filename="", **_):
+        return (str(model if save_filename else folder / "training"),)
+
+    window.create_file_dialog = answer
+    window.evaluate_js("document.getElementById('open-training').click(), 0")
+    window.evaluate_js("""document.getElementById('training-sampling-rate').value = 512
+      document.getElementById('add-folder').click(), 0""")
+    row = "document.querySelector('#training-table tbody tr')"
+    wait(window, f"!!{row}")
+    name = window.evaluate_js(f"{row}.querySelector('th').textContent")
+    check("a folder was added", name == "training/Day1/recording.parquet", name)
+    start = "document.getElementById('start-training')"
+    wait(window, f"!{start}.disabled")
+    status = window.evaluate_js(f"{row}.textContent")
+    check("the labels were matched and counted", "REM: " in status, status)
+
+    # cancel it, which closes the connection to Python
+    window.evaluate_js(f"{start}.click(), 0")
+    progress = "document.querySelector('#training-progress progress')"
+    is_training = f"{text.format('training-progress')}.includes('Training…')"
+    wait(window, f"{is_training} && {progress}.value > 0")
+    check("training started", model_lock.locked())
+    window.evaluate_js("document.getElementById('cancel-training').click(), 0")
+    check("training can be canceled", lambda: not model_lock.locked())
+    check(
+        "the page is ready to start again",
+        lambda: window.evaluate_js(hidden.format("training-progress")),
+    )
+
+    window.evaluate_js(f"{start}.click(), 0")
+    finished = f"!{hidden.format('training-result')}"
+    failed = f"!{hidden.format('training-error')}"
+    seconds = wait(window, f"{finished} || {failed}", 200)
+    problem = window.evaluate_js(text.format("training-error"))
+    check("a model was trained", problem == "", f"{seconds:.1f} s {problem}")
+    window.evaluate_js("document.getElementById('save-model').click(), 0")
+    saved = text.format("model-save-status")
+    check(
+        "the model was saved",
+        lambda: window.evaluate_js(saved) == "Saved to model.pth",
+    )
+    check("the model can be opened", load_model(str(model))[1] == 2.5)
+    window.evaluate_js("document.getElementById('close-training').click(), 0")
+    check(
+        "the first screen is shown again",
+        lambda: not window.evaluate_js(hidden.format("start")),
+    )
+
+
 def second_run(app, folder):
     window = app.window
     window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
@@ -278,6 +345,8 @@ def second_run(app, folder):
     window.evaluate_js("document.getElementById('close-recording').click(), 0")
     wait(window, "document.getElementById('scoring').hidden")
 
+    check_training(window, folder)
+    window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
     window.evaluate_js("document.getElementById('recording').click(), 0")
     wait(window, "document.getElementById('recording').files.length === 1")
     window.evaluate_js("""document.getElementById('sampling-rate').value = 512
@@ -319,6 +388,7 @@ else:
         folder = Path(name).resolve()
         shutil.copy(options.recording, folder / "recording.parquet")
         make_calibration_file(folder)
+        make_training_folder(folder)
         run(folder, first_run)
         # a window can only be opened once in each process
         command = [sys.executable, *sys.argv, "--restarted-in", str(folder)]
