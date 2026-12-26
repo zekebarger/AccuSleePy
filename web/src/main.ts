@@ -22,6 +22,7 @@ import { SettingsDialog } from './settings'
 import { connectSplitter } from './splitter'
 import { getStorage } from './storage'
 import { connectTheme } from './theme'
+import { connectUpdates } from './updates'
 import { WorkerBackend } from './worker/backend'
 import type { PreparedRecording, Stage } from './worker/protocol'
 import { type ProgressHandler, Workspace } from './workspace'
@@ -354,7 +355,11 @@ if (isLocal()) {
   // this is the first screen, so it needs the links from the start page
   getElement('workspace').append(start.querySelector('nav')!)
   const version = globalThis.accusleepyVersion
-  if (version) getElement('version').textContent = `Version ${version}`
+  if (version) {
+    getElement('version').textContent = `Version ${version}`
+    getElement('installed-version').textContent = `You have version ${version}.`
+  }
+  connectUpdates()
   start.hidden = true
   workspace.show()
   if (configProblem !== null) workspace.showError(configProblem)

@@ -15,6 +15,7 @@ from platformdirs import user_data_dir
 from accusleepy.fileio import get_user_config_path
 from accusleepy.window.files import ConfigFile, Storage
 from accusleepy.window.server import Server
+from accusleepy.window.updates import Updates, is_enabled, is_repository
 
 
 def find_page() -> Path:
@@ -22,9 +23,8 @@ def find_page() -> Path:
 
     In a copy of the repository, this is always the latest build. The package has its own copy.
     """
-    web = Path(__file__).resolve().parents[2] / "web"
-    if (web / "vite.config.ts").is_file():
-        return web / "dist"
+    if is_repository():
+        return Path(__file__).resolve().parents[2] / "web" / "dist"
     return Path(__file__).resolve().parent / "page"
 
 
@@ -42,12 +42,14 @@ class App:
         storage: Path = DEFAULT_STORAGE,
         config: Path = DEFAULT_CONFIG,
         page: Path = PAGE,
+        updates: Updates | None = None,
     ):
         """Create the window, without showing it yet
 
         :param storage: file for unsaved labels, and what the page remembers
         :param config: file for the settings
         :param page: folder with the web app's page, after building it
+        :param updates: checks for updates. By default, this contacts PyPI.
         """
         if not (page / "index.html").is_file():
             raise FileNotFoundError(
@@ -55,7 +57,9 @@ class App:
                 '"npm install" and "npm run build" in web/. Otherwise, install AccuSleePy '
                 "from PyPI, since installing it from GitHub doesn't include this."
             )
-        self.server = Server(page, self, Storage(storage), ConfigFile(config))
+        self.server = Server(
+            page, self, Storage(storage), ConfigFile(config), updates or Updates()
+        )
         self.window = webview.create_window(
             "AccuSleePy", self.server.url, width=1280, height=860
         )
@@ -138,6 +142,9 @@ class App:
         if gui is None and sys.platform == "linux":
             # the alternative is GTK, which isn't installed with this package
             gui = "qt"
+        # the page asks for the result, so this has to start first
+        if is_enabled(self.server.config):
+            self.server.updates.start()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         webview.start(function, gui=gui, debug=debug)
         self.server.shutdown()

@@ -32,7 +32,10 @@ export class SettingsDialog {
   readonly #error = this.#dialog.querySelector<HTMLElement>('[role=alert]')!
   readonly #total = this.#dialog.querySelector<HTMLElement>('#frequency-total')!
   readonly #list = this.#dialog.querySelector<HTMLElement>('[role=listbox]')!
-  readonly #items = [...this.#list.querySelectorAll<HTMLElement>('[role=option]')]
+  /** The hosted app doesn't have every group. The arrow keys shouldn't select the hidden ones. */
+  readonly #items = [...this.#list.querySelectorAll<HTMLElement>('[role=option]')].filter(
+    (item) => isLocal() || !item.classList.contains('local-only'),
+  )
   readonly #rows: StateRow[]
   readonly #onChange: (config: Config) => void
   #config: Config
@@ -167,6 +170,7 @@ export class SettingsDialog {
     this.#input('learning-rate').valueAsNumber = config.hyperparameters.learning_rate
     this.#input('momentum').valueAsNumber = config.hyperparameters.momentum
     this.#input('training-epochs').valueAsNumber = config.hyperparameters.training_epochs
+    this.#input('check-for-updates').checked = config.check_for_updates
     this.#updateRows()
   }
 
@@ -217,6 +221,7 @@ export class SettingsDialog {
           momentum: this.#input('momentum').valueAsNumber,
           training_epochs: this.#input('training-epochs').valueAsNumber,
         },
+        check_for_updates: this.#input('check-for-updates').checked,
       })
       this.#error.hidden = true
       return config

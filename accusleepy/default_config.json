@@ -36,5 +36,6 @@
     },
     "epochs_to_show": 5,
     "autoscroll_state": false,
-    "delete_training_images": true
+    "delete_training_images": true,
+    "check_for_updates": true
 }

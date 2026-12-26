@@ -168,6 +168,9 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   interface's `config.json` instead.
 - `src/settings.ts` is the dialog for changing them. Each group of settings has an item in a list, and a
   panel. Errors from `src/config.ts` say which group they're about, so that the dialog can show it.
+- `src/updates.ts` shows a message in the native window if there's a new version. `accusleepy/window/updates.py` gets
+  the list of versions from PyPI once, when the window opens, and explains how to install the new one. The setting
+  for this is `check_for_updates`. Tests replace the function that contacts PyPI.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
 - `src/storage.ts` chooses where to keep everything except the settings. The native window can't use local storage, so

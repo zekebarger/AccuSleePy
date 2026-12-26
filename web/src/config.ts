@@ -44,6 +44,8 @@ export interface Config {
   /** seconds */
   default_min_bout_length: number
   hyperparameters: Hyperparameters
+  /** only used by the native window */
+  check_for_updates: boolean
   [other: string]: unknown
 }
 
@@ -65,7 +67,7 @@ export function getKeyboardOrder(digit: number): number {
 }
 
 /** Groups of settings in the dialog. The IDs of their panels in index.html start with "settings-". */
-export type SettingsGroup = 'general' | 'states' | 'filter' | 'scoring' | 'training'
+export type SettingsGroup = 'general' | 'states' | 'filter' | 'scoring' | 'training' | 'updates'
 
 /** An explanation of what's wrong with a setting, and which group it's in */
 export class ConfigError extends Error {
@@ -228,6 +230,7 @@ export function validateConfig(value: unknown): Config {
       'The minimum bout length must be a number',
     ),
     hyperparameters: parseHyperparameters(config.hyperparameters),
+    check_for_updates: Boolean(config.check_for_updates),
   }
 }
 

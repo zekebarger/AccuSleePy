@@ -37,6 +37,7 @@ from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import ConfigFile, Storage, write_file
 from accusleepy.window.scoring import model_lock
 from accusleepy.window.server import Server
+from accusleepy.window.updates import Updates
 
 SAMPLING_RATE = 128
 EPOCH_LENGTH = 4
@@ -169,7 +170,8 @@ def server(tmp_path):
     (tmp_path / "secret.txt").write_text("secret")
     storage = Storage(tmp_path / "storage.json")
     config = ConfigFile(tmp_path / "config" / "config.json")
-    server = Server(page, FakeDialogs(), storage, config)
+    # there aren't any releases, and this never contacts PyPI
+    server = Server(page, FakeDialogs(), storage, config, Updates(list))
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
     server.shutdown()
@@ -444,6 +446,25 @@ def test_open_link(client, monkeypatch):
     for url in ("https://example.com", "file:///etc/passwd"):
         assert client.call("open-link", {"url": url})[0] == 200
     assert links == ["https://example.com"]
+
+
+def test_updates(client, server, monkeypatch):
+    monkeypatch.setattr("accusleepy.window.updates.get_version", lambda: "1.0.0")
+    files = [{"filename": "accusleepy-1.1.0.tar.gz"}]
+    server.updates = Updates(lambda: files)
+    # it isn't checked until something asks for that
+    assert client.call("update") == (200, None)
+    status, update = client.call("check-for-updates")
+    assert (status, update["version"]) == (200, "1.1.0")
+    assert client.call("update") == (200, update)
+
+    def fail():
+        raise OSError("offline")
+
+    server.updates = Updates(fail)
+    status, error = client.call("check-for-updates")
+    assert status == 500
+    assert "internet connection. (offline)" in error["message"]
 
 
 def test_channels(client, recording):

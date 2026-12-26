@@ -237,7 +237,7 @@ main > nav svg.icon {
   height: 16px;
 }
 
-#welcome {
+.banner {
   position: relative;
   margin-bottom: 16px;
   padding: 16px 48px 16px 20px;
@@ -246,12 +246,12 @@ main > nav svg.icon {
   background: var(--welcome);
 }
 
-#welcome h2 {
+.banner h2 {
   margin: 0;
   font-size: 16px;
 }
 
-#welcome p {
+.banner p {
   margin: 6px 0 0;
 }
 
@@ -265,14 +265,26 @@ button.dismiss {
   background: none;
 }
 
-#dismiss-welcome {
+.banner .dismiss {
   position: absolute;
   top: 10px;
   right: 10px;
 }
 
-#dismiss-welcome:hover {
+.banner .dismiss:hover {
   background: var(--welcome-hover);
+}
+
+#update-command {
+  display: block;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  background: var(--field);
+  /* Clicking it selects all of it. pywebview prevents text from being selected by default. */
+  -webkit-user-select: all;
+  user-select: all;
 }
 
 #open {
@@ -382,7 +394,7 @@ button.dismiss {
   font-size: 20px;
 }
 
-#workspace fieldset h2 {
+#workspace :is(fieldset, .banner) h2 {
   font-size: 16px;
 }
 

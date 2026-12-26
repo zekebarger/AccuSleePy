@@ -25,7 +25,7 @@
   </head>
   <body>
     <main id="start" class="hosted-only">
-      <section id="welcome" class="hosted-only" aria-labelledby="welcome-title" hidden>
+      <section id="welcome" class="banner hosted-only" aria-labelledby="welcome-title" hidden>
         <h2 id="welcome-title">AccuSleep now works in your browser!</h2>
         <p>
           You can score recordings manually or automatically, without installing anything. Your files
@@ -33,7 +33,7 @@
           score recordings in batches, use the
           <a href="https://github.com/zekebarger/AccuSleePy">desktop app</a>.
         </p>
-        <button type="button" id="dismiss-welcome" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
+        <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
       </section>
       <form id="open" autocomplete="off">
         <h1>AccuSleePy</h1>
@@ -127,6 +127,13 @@
 
     <!-- This is the first screen in the native window. In the hosted app, it's only for training. -->
     <main id="workspace" hidden>
+      <section id="update" class="banner local-only" aria-labelledby="update-title" hidden>
+        <h2 id="update-title">Version <span id="update-version"></span> is available</h2>
+        <p><a id="update-notes">See what’s new</a></p>
+        <p id="update-instructions"></p>
+        <code id="update-command"></code>
+        <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
+      </section>
       <header>
         <button type="button" id="close-workspace" class="hosted-only">
           <span aria-hidden="true">←</span> Back
@@ -727,6 +734,9 @@
             <li role="option" id="settings-filter-item" data-group="filter">EMG filter</li>
             <li role="option" id="settings-scoring-item" data-group="scoring">Automatic scoring</li>
             <li role="option" id="settings-training-item" data-group="training">Training</li>
+            <li role="option" id="settings-updates-item" data-group="updates" class="local-only">
+              Updates
+            </li>
           </ul>
           <div>
             <section id="settings-general" aria-labelledby="settings-general-title">
@@ -813,6 +823,22 @@
                 <label>Training epochs <input id="training-epochs" type="number" min="1" /></label>
               </div>
             </section>
+            <section
+              id="settings-updates"
+              class="local-only"
+              aria-labelledby="settings-updates-title"
+              hidden
+            >
+              <h3 id="settings-updates-title">Updates</h3>
+              <p id="installed-version"></p>
+              <label>
+                <input id="check-for-updates" type="checkbox" /> Check for a new version each time
+                AccuSleePy starts
+              </label>
+              <p>This gets a list of versions from pypi.org. Nothing is installed automatically.</p>
+              <button type="button" id="check-now">Check now</button>
+              <p id="update-status" role="status"></p>
+            </section>
           </div>
         </div>
       </form>
@@ -826,8 +852,13 @@
       <h3>Your data stays on your computer</h3>
       <p>
         Recordings and labels are processed inside this page. They’re never uploaded, and there is no
-        account or tracking. Your settings and any unsaved labels are stored in this browser, on this
-        computer.
+        account or tracking. Your settings and any unsaved labels are stored
+        <span class="hosted-only">in this browser,</span> on this computer.
+      </p>
+      <p class="local-only">
+        When AccuSleePy starts, it checks <a href="https://pypi.org/project/accusleepy/">PyPI</a> for a
+        new version. This doesn’t send any information about you or your recordings, and nothing is
+        installed automatically. You can turn it off in the “Updates” group in the settings.
       </p>
 
       <h3>Opening a recording</h3>

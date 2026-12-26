@@ -40,6 +40,7 @@ from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
 from accusleepy.window.app import PAGE, App
 from accusleepy.window.scoring import model_lock
+from accusleepy.window.updates import Updates
 
 parser = argparse.ArgumentParser()
 parser.add_argument("recording", type=Path)
@@ -48,6 +49,8 @@ parser.add_argument("--installed", action="store_true")
 parser.add_argument("--restarted-in", type=Path)
 options = parser.parse_args()
 failures = []
+# when we looked for updates
+fetches = []
 
 
 def check(name, passed, detail=""):
@@ -206,6 +209,7 @@ def check_settings(window, folder):
     ]
     check("only one group of settings is visible", groups == [False, True], str(groups))
     fill(window, "training-epochs", 3)
+    click(window, "check-for-updates")
     window.evaluate_js(f"""{field}.value = 9
       document.querySelector('#settings [type=submit]').click(), 0""")
     config = folder / "config.json"
@@ -215,8 +219,39 @@ def check_settings(window, folder):
     )
     hyperparameters = json.loads(config.read_text())["hyperparameters"]
     check("hyperparameters can be changed", hyperparameters["training_epochs"] == 3)
+    checks = json.loads(config.read_text())["check_for_updates"]
+    check("checking for updates can be turned off", checks is False)
     is_open = "document.getElementById('settings').open"
     check("the settings were closed", not window.evaluate_js(is_open))
+
+
+def fetch_files():
+    """Act like PyPI, which this never contacts"""
+    fetches.append(time.time())
+    return [{"filename": "accusleepy-99.0.0-py3-none-any.whl"}]
+
+
+def check_updates(window):
+    """There's always a new version, because of fetch_files()"""
+    banner = is_hidden("update")
+    wait(window, f"!{banner}")
+    version = get_text(window, "update-version")
+    check("a new version was found", version == "99.0.0", version)
+    command = get_text(window, "update-command")
+    expected = 'python -m pip install "accusleepy==99.0.0"'
+    if options.installed:
+        check("the command is correct", command.startswith(expected), command)
+    else:
+        check("repositories don't have a command", command == "", command)
+    window.evaluate_js("document.querySelector('#update .dismiss').click(), 0")
+    check("the message can be dismissed", window.evaluate_js(banner))
+
+    click(window, "check-now")
+    status = "document.getElementById('update-status').textContent"
+    wait(window, f"{status}.includes('99.0.0')")
+    check("checking again shows it", not window.evaluate_js(banner))
+    window.evaluate_js("document.querySelector('#update .dismiss').click(), 0")
+    check("it was checked twice", len(fetches) == 2, str(len(fetches)))
 
 
 def check_server(server):
@@ -305,6 +340,7 @@ def first_run(app, folder):
     ]
     check("messages for the hosted app are hidden", all(hidden), str(hidden))
 
+    check_updates(window)
     check_settings(window, folder)
 
     # open a recording
@@ -658,6 +694,10 @@ def second_run(app, folder):
         "the settings are kept",
         window.evaluate_js("document.documentElement.dataset.theme") == "dark",
     )
+    # first_run() turned this off
+    check("updates aren't checked if that's turned off", fetches == [])
+    hidden = window.evaluate_js(is_hidden("update"))
+    check("there isn't a message about them", hidden)
     # this comes with the page
     click(window, "open-sample-from-list")
     wait(window, f"!{is_hidden('scoring')}")
@@ -717,7 +757,8 @@ def second_run(app, folder):
 
 def run(folder, function):
     # don't use the real settings
-    app = App(folder / "storage.json", folder / "config.json")
+    updates = Updates(fetch_files)
+    app = App(folder / "storage.json", folder / "config.json", updates=updates)
 
     def run_safely():
         try:

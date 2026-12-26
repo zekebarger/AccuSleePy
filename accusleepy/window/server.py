@@ -57,6 +57,7 @@ from accusleepy.window.scoring import (
     score_file,
 )
 from accusleepy.window.training import ModelTraining, TrainingRequest
+from accusleepy.window.updates import Updates
 
 COOKIE = "accusleepy_token"
 # Windows can have the wrong types for these in its registry
@@ -111,7 +112,12 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, page: Path, dialogs: Dialogs, storage: Storage, config: ConfigFile
+        self,
+        page: Path,
+        dialogs: Dialogs,
+        storage: Storage,
+        config: ConfigFile,
+        updates: Updates,
     ):
         """Choose an unused port
 
@@ -119,12 +125,14 @@ class Server(ThreadingHTTPServer):
         :param dialogs: shows file dialogs
         :param storage: where to keep unsaved labels, and what the page remembers
         :param config: where to keep the settings
+        :param updates: checks for new versions
         """
         super().__init__(("127.0.0.1", 0), Handler)
         self.page = page.resolve()
         self.dialogs = dialogs
         self.storage = storage
         self.config = config
+        self.updates = updates
         self.files = ChosenFiles()
         self.save_files = ChosenFiles()
         self.folder = ""  # where the user last opened a file
@@ -377,6 +385,13 @@ class Server(ThreadingHTTPServer):
     def store_config(self, request: dict) -> None:
         self.config.write(request["text"])
 
+    def get_update(self, _: None) -> dict | None:
+        """Get the result of the automatic check, which might still be running"""
+        return self.updates.get()
+
+    def check_for_updates(self, _: None) -> dict | None:
+        return self.updates.check()
+
     def open_link(self, request: dict) -> None:
         if urlsplit(request["url"]).scheme == "https":
             webbrowser.open(request["url"])
@@ -501,6 +516,8 @@ ACTIONS = {
     "/api/identify-files": Server.identify_files,
     "/api/store": Server.store,
     "/api/store-config": Server.store_config,
+    "/api/update": Server.get_update,
+    "/api/check-for-updates": Server.check_for_updates,
     "/api/open-link": Server.open_link,
 }
 # These have the same names as in web/src/worker/protocol.ts, except for three. The hosted app doesn't
