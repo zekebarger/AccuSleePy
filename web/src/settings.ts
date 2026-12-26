@@ -1,13 +1,16 @@
 import {
   type BrainState,
   type Config,
+  ConfigError,
   DEFAULT_CONFIG,
   formatConfig,
   getKeyboardOrder,
   parseConfig,
+  type SettingsGroup,
   storeConfig,
   validateConfig,
 } from './config'
+import { getElement, getNextPosition } from './dom'
 import { isLocal } from './local/server'
 import { getStateColor } from './plots/colors'
 import { download } from './save'
@@ -28,9 +31,12 @@ export class SettingsDialog {
   readonly #dialog = document.querySelector<HTMLDialogElement>('#settings')!
   readonly #error = this.#dialog.querySelector<HTMLElement>('[role=alert]')!
   readonly #total = this.#dialog.querySelector<HTMLElement>('#frequency-total')!
+  readonly #list = this.#dialog.querySelector<HTMLElement>('[role=listbox]')!
+  readonly #items = [...this.#list.querySelectorAll<HTMLElement>('[role=option]')]
   readonly #rows: StateRow[]
   readonly #onChange: (config: Config) => void
   #config: Config
+  #group: SettingsGroup = 'general'
   /** settings from an imported file, which might include some that aren't shown */
   #draft: Config
 
@@ -41,6 +47,18 @@ export class SettingsDialog {
     const digits = Array.from({ length: 10 }, (_, digit) => digit)
     digits.sort((a, b) => getKeyboardOrder(a) - getKeyboardOrder(b))
     this.#rows = digits.map((digit) => this.#createRow(digit))
+
+    this.#list.addEventListener('click', (event) => {
+      const item = (event.target as Element).closest<HTMLElement>('[role=option]')
+      if (item) this.#selectItem(item)
+    })
+    this.#list.addEventListener('keydown', (event) => {
+      const selected = this.#items.findIndex(({ dataset }) => dataset.group === this.#group)
+      const position = getNextPosition(event.key, selected, this.#items.length)
+      if (position === null) return
+      this.#selectItem(this.#items[position])
+      event.preventDefault()
+    })
 
     const form = this.#dialog.querySelector('form')!
     form.addEventListener('submit', (event) => {
@@ -71,10 +89,27 @@ export class SettingsDialog {
     })
   }
 
-  open(): void {
+  /** @param group which settings to display first */
+  open(group: SettingsGroup = 'general'): void {
     this.#show(this.#config)
+    this.#selectGroup(group)
     this.#dialog.showModal()
     this.#dialog.scrollTop = 0
+  }
+
+  #selectItem(item: HTMLElement): void {
+    this.#selectGroup(item.dataset.group as SettingsGroup)
+  }
+
+  /** Display a group of settings, and hide the others. */
+  #selectGroup(group: SettingsGroup): void {
+    this.#group = group
+    for (const item of this.#items) {
+      const isSelected = item.dataset.group === group
+      item.setAttribute('aria-selected', String(isSelected))
+      getElement(`settings-${item.dataset.group}`).hidden = !isSelected
+      if (isSelected) this.#list.setAttribute('aria-activedescendant', item.id)
+    }
   }
 
   #onClick(selector: string, action: () => void): void {
@@ -186,6 +221,11 @@ export class SettingsDialog {
       this.#error.hidden = true
       return config
     } catch (error) {
+      // the problem might be in a group that isn't visible
+      if (error instanceof ConfigError && error.group !== this.#group) {
+        this.#selectGroup(error.group)
+        this.#dialog.scrollTop = 0
+      }
       this.#showError(error)
       return null
     }

@@ -1001,6 +1001,13 @@ test('close the guide by clicking outside of it', async ({ page }) => {
   await expect(guide).toBeHidden()
 })
 
+/** Choose which group of settings to display. */
+async function selectSettings(page: Page, group: string): Promise<void> {
+  const list = page.getByRole('listbox', { name: 'Groups of settings' })
+  await list.getByRole('option', { name: group }).click()
+  await expect(page.locator('#settings').getByRole('region', { name: group })).toBeVisible()
+}
+
 test('keep the epoch length when other settings change', async ({ page }) => {
   await page.goto('./')
   const epochLength = page.locator('#epoch-length')
@@ -1025,26 +1032,35 @@ test('try to load Python again if it fails', async ({ page }) => {
 test('change, import, and export settings', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: 'Settings' }).click()
+  await selectSettings(page, 'Brain states')
   await page.getByLabel('Use brain state 0').check()
   await page.getByLabel('Name of brain state 0').fill('REM')
+  // an error shows the group it's about
+  await selectSettings(page, 'Training')
+  await expect(page.getByLabel('Name of brain state 0')).toBeHidden()
   await page.getByRole('button', { name: 'Save settings' }).click()
   const error = page.locator('#settings [role=alert]')
   await expect(error).toHaveText('Each brain state needs a different name')
+  await expect(page.getByLabel('Name of brain state 0')).toBeVisible()
   // the header stays in place when the settings are scrolled
   const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 1280, height: 400 })
-  await page.locator('#default-autoscroll').scrollIntoViewIfNeeded()
+  await page.locator('#frequency-total').scrollIntoViewIfNeeded()
   await expect(page.getByRole('button', { name: 'Export' })).not.toBeInViewport()
   await expect(page.getByRole('button', { name: 'Save settings' })).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 })
   await expect(error).toBeInViewport({ ratio: 1 })
   await page.setViewportSize(viewport)
   await page.getByLabel('Name of brain state 0').fill('Artifact')
+  await selectSettings(page, 'General')
   await page.locator('#default-epoch-length').fill('5')
+  await selectSettings(page, 'Automatic scoring')
   await page.locator('#default-min-bout-length').fill('20')
   await page.locator('#default-only-undefined').check()
   await page.locator('#default-include-confidence').uncheck()
+  await selectSettings(page, 'Training')
   await page.locator('#learning-rate').fill('0')
+  await selectSettings(page, 'EMG filter')
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(error).toHaveText('The learning rate must be between 0 and 100')
   await page.locator('#learning-rate').fill('0.01')
@@ -1100,10 +1116,43 @@ test('change, import, and export settings', async ({ page }) => {
     buffer: Buffer.from(JSON.stringify(exported)),
   })
   await expect(page.locator('#filter-upper')).toHaveValue('45')
+  // this isn't only for the group that's showing
+  await selectSettings(page, 'General')
   await page.getByRole('button', { name: 'Use defaults' }).click()
   await expect(page.locator('#filter-upper')).toHaveValue('50')
   await expect(page.locator('#learning-rate')).toHaveValue('0.001')
   await expect(page.getByLabel('Use brain state 0')).not.toBeChecked()
+})
+
+test('choose a group of settings with the keyboard', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const list = page.getByRole('listbox', { name: 'Groups of settings' })
+  await expect(list).toBeFocused()
+  const expectGroup = async (name: string) => {
+    await expect(list.getByRole('option', { selected: true })).toHaveText(name)
+    await expect(page.locator('#settings').getByRole('region')).toHaveCount(1)
+    await expect(page.locator('#settings').getByRole('region', { name })).toBeVisible()
+  }
+  await expectGroup('General')
+  await page.keyboard.press('ArrowUp')
+  await expectGroup('General')
+  await page.keyboard.press('ArrowDown')
+  await expectGroup('Brain states')
+  await page.keyboard.press('End')
+  await expectGroup('Training')
+  await page.keyboard.press('Home')
+  await expectGroup('General')
+
+  // the list is above the settings if there isn't much space
+  const panel = page.locator('#settings-general')
+  const isAbove = async () => {
+    const [top, bottom] = [(await list.boundingBox())!, (await panel.boundingBox())!]
+    return top.y + top.height <= bottom.y
+  }
+  expect(await isAbove()).toBe(false)
+  await page.setViewportSize({ width: 500, height: 700 })
+  expect(await isAbove()).toBe(true)
 })
 
 test('restore labels after closing the page without saving', async ({ page }) => {
@@ -1459,6 +1508,9 @@ async function chooseLabels(page: Page, name: string, labels: string): Promise<v
 /** Change the settings for training. */
 async function setHyperparameters(page: Page, values: Record<string, number>): Promise<void> {
   await page.getByRole('button', { name: 'Change this in the settings' }).click()
+  // this is next to a list of brain states
+  await expect(page.getByLabel('Name of brain state 1')).toBeVisible()
+  await selectSettings(page, 'Training')
   for (const [name, value] of Object.entries(values)) {
     await page.locator('#settings').getByLabel(name).fill(String(value))
   }
@@ -1795,7 +1847,10 @@ for (const theme of ['light', 'dark']) {
     if (theme === 'dark') await page.getByRole('switch', { name: 'Dark mode' }).click()
     await check()
     await page.getByRole('button', { name: 'Settings' }).click()
-    await check()
+    for (const name of ['General', 'Brain states', 'EMG filter', 'Automatic scoring', 'Training']) {
+      await selectSettings(page, name)
+      await check()
+    }
     await page.getByRole('button', { name: 'Cancel' }).click()
     await page.getByRole('button', { name: 'Train a model' }).click()
     await check()

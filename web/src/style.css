@@ -498,13 +498,7 @@ button.dismiss {
   margin: 0;
 }
 
-#recording-list {
-  /* for finding the positions of the items */
-  position: relative;
-  flex: 1 1 200px;
-  align-self: stretch;
-  min-height: 160px;
-  max-height: 300px;
+[role="listbox"] {
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -516,23 +510,36 @@ button.dismiss {
   -webkit-user-select: none;
 }
 
-#recording-list li {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+[role="option"] {
+  margin: 0;
   padding: 6px 10px;
   border-bottom: 1px solid var(--divider);
   cursor: default;
 }
 
-#recording-list li:hover {
+[role="option"]:hover {
   background: var(--control-hover);
 }
 
-#recording-list li[aria-selected="true"] {
+[role="option"][aria-selected="true"] {
   color: #fff;
   background: var(--primary);
+}
+
+#recording-list {
+  /* for finding the positions of the items */
+  position: relative;
+  flex: 1 1 200px;
+  align-self: stretch;
+  min-height: 160px;
+  max-height: 300px;
+}
+
+#recording-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 #recording-list li[aria-selected="true"] small {
@@ -1071,8 +1078,31 @@ dialog header {
 }
 
 #settings {
+  width: min(760px, calc(100vw - 32px));
   /* keep the header from covering fields that are focused with the keyboard */
   scroll-padding-top: 72px;
+}
+
+#settings-groups {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  /* about as tall as the brain states, so that the size doesn't change with each group */
+  min-height: 440px;
+  margin-top: 16px;
+}
+
+#settings-groups h3 {
+  margin-top: 0;
+}
+
+@media (max-width: 720px) {
+  #settings-groups {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 16px;
+  }
 }
 
 #settings .error {

@@ -17,7 +17,7 @@ import {
   isSameFile,
   isSameLocation,
 } from './checking'
-import { getElement, setText } from './dom'
+import { getElement, getNextPosition, setText } from './dom'
 import { call, isLocal, type LocalFile } from './local/server'
 import type { ChannelChoice } from './readers/edf'
 
@@ -222,15 +222,8 @@ export class RecordingList {
     const { key } = event
     const row = this.#selected
     if (!row) return
-    const position = this.#rows.indexOf(row)
-    const last = this.#rows.length - 1
-    const positions: Record<string, number> = {
-      ArrowUp: Math.max(position - 1, 0),
-      ArrowDown: Math.min(position + 1, last),
-      Home: 0,
-      End: last,
-    }
-    if (key in positions) this.#select(this.#rows[positions[key]])
+    const position = getNextPosition(key, this.#rows.indexOf(row), this.#rows.length)
+    if (position !== null) this.#select(this.#rows[position])
     else if (key === 'Enter' && isLocal()) this.#options.onOpen(row)
     else return
     event.preventDefault()

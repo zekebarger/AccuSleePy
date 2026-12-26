@@ -197,6 +197,12 @@ def check_settings(window, folder):
     field = "document.getElementById('default-epochs-shown')"
     shown = window.evaluate_js(f"{field}.value")
     check("the settings came from config.json", shown == "7", shown)
+    window.evaluate_js("document.getElementById('settings-training-item').click(), 0")
+    groups = [
+        window.evaluate_js(f"document.getElementById('{name}').offsetParent !== null")
+        for name in ("default-epochs-shown", "training-epochs")
+    ]
+    check("only one group of settings is visible", groups == [False, True], str(groups))
     fill(window, "training-epochs", 3)
     window.evaluate_js(f"""{field}.value = 9
       document.querySelector('#settings [type=submit]').click(), 0""")

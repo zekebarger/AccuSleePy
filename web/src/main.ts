@@ -2,7 +2,7 @@ import './style.css'
 import { AutomaticScoringDialog } from './automatic'
 import type { AppOpenRequest, Backend } from './backend'
 import { ChannelPicker } from './channels'
-import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
+import { type Config, DEFAULT_CONFIG, loadConfig, type SettingsGroup } from './config'
 import {
   clearFocusWhenDialogsClose,
   getElement,
@@ -315,8 +315,10 @@ const settings = new SettingsDialog(config, (newConfig) => {
   config = newConfig
   workspace.setConfig(newConfig)
 })
-for (const button of document.querySelectorAll('[data-settings]')) {
-  button.addEventListener('click', () => settings.open())
+// a button can have the group of settings to show first
+for (const button of document.querySelectorAll<HTMLElement>('[data-settings]')) {
+  const group = (button.dataset.settings || undefined) as SettingsGroup | undefined
+  button.addEventListener('click', () => settings.open(group))
 }
 
 if (isLocal()) {

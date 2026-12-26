@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   type Config,
+  ConfigError,
   DEFAULT_CONFIG,
   formatConfig,
   loadConfig,
@@ -70,6 +71,25 @@ describe('settings', () => {
     [{ epochs_to_show: 1 }, 'at least 3'],
   ])('are checked (%#)', (changes, message) => {
     expect(() => parse(changes)).toThrow(message)
+  })
+
+  it.each([
+    [{ brain_states: [] }, 'states'],
+    [{ brain_states: [rem, wake] }, 'states'],
+    [{ emg_filter: { order: 8, bp_lower: 50, bp_upper: 20 } }, 'filter'],
+    [{ default_epoch_length: 0 }, 'general'],
+    [{ epochs_to_show: 1 }, 'general'],
+    [{ default_min_bout_length: -1 }, 'scoring'],
+    [{ hyperparameters: { momentum: 1 } }, 'training'],
+  ])('have errors that say which group they are in (%#)', (changes, group) => {
+    let error: unknown
+    try {
+      parse(changes)
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(ConfigError)
+    expect((error as ConfigError).group).toBe(group)
   })
 
   it.each(['', '[]', '{}', '{"recording_list": []}', 'brain_state\n1'])(

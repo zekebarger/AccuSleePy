@@ -316,7 +316,9 @@
             <div id="training-panel" role="tabpanel" aria-labelledby="training-tab">
               <p>
                 The model will score <span id="training-states"></span>.
-                <button type="button" class="link" data-settings>Change this in the settings</button>
+                <button type="button" class="link" data-settings="states">
+                  Change this in the settings
+                </button>
               </p>
               <details>
                 <summary>More options</summary>
@@ -716,68 +718,102 @@
             Import… <input id="import-settings" type="file" accept=".json" class="visually-hidden" />
           </label>
           <button type="button" id="export-settings">Export</button>
-          <button type="button" id="reset-settings">Use defaults</button>
+          <button type="button" id="reset-settings">Use defaults for all settings</button>
         </div>
-        <h3>Brain states</h3>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Use</th>
-              <th scope="col">Key</th>
-              <th scope="col">Name</th>
-              <th scope="col">Scored</th>
-              <th scope="col">Frequency</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-          <tfoot>
-            <tr>
-              <td colspan="4">Total (must be 1)</td>
-              <td id="frequency-total"></td>
-            </tr>
-          </tfoot>
-        </table>
-        <h3>EMG filter</h3>
-        <div class="row">
-          <label>Lower cutoff (Hz) <input id="filter-lower" type="number" step="any" /></label>
-          <label>Upper cutoff (Hz) <input id="filter-upper" type="number" step="any" /></label>
-          <label>Order <input id="filter-order" type="number" min="1" max="10" /></label>
-        </div>
-        <h3>Defaults</h3>
-        <div class="row">
-          <label>
-            Epoch length (sec) <input id="default-epoch-length" type="number" step="any" />
-          </label>
-          <label>
-            Epochs in lower plots <input id="default-epochs-shown" type="number" min="3" step="2" />
-          </label>
-        </div>
-        <label>
-          <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after labeling one
-        </label>
-        <h3>Defaults for automatic scoring</h3>
-        <div class="row">
-          <label>
-            Minimum bout length (sec)
-            <input id="default-min-bout-length" type="number" min="0" step="any" />
-          </label>
-        </div>
-        <div>
-          <label>
-            <input id="default-only-undefined" type="checkbox" /> Only overwrite undefined epochs
-          </label>
-        </div>
-        <div>
-          <label>
-            <input id="default-include-confidence" type="checkbox" /> Include confidence scores
-          </label>
-        </div>
-        <h3>Training</h3>
-        <div class="row">
-          <label>Batch size <input id="batch-size" type="number" min="1" max="9999" /></label>
-          <label>Learning rate <input id="learning-rate" type="number" min="0" step="any" /></label>
-          <label>Momentum <input id="momentum" type="number" min="0" max="1" step="any" /></label>
-          <label>Training epochs <input id="training-epochs" type="number" min="1" /></label>
+        <div id="settings-groups">
+          <ul role="listbox" tabindex="0" aria-label="Groups of settings" autofocus>
+            <li role="option" id="settings-general-item" data-group="general">General</li>
+            <li role="option" id="settings-states-item" data-group="states">Brain states</li>
+            <li role="option" id="settings-filter-item" data-group="filter">EMG filter</li>
+            <li role="option" id="settings-scoring-item" data-group="scoring">Automatic scoring</li>
+            <li role="option" id="settings-training-item" data-group="training">Training</li>
+          </ul>
+          <div>
+            <section id="settings-general" aria-labelledby="settings-general-title">
+              <h3 id="settings-general-title">General</h3>
+              <p>These are the defaults. You can change them when you open or score a recording.</p>
+              <div class="row">
+                <label>
+                  Epoch length (sec) <input id="default-epoch-length" type="number" step="any" />
+                </label>
+                <label>
+                  Epochs in lower plots
+                  <input id="default-epochs-shown" type="number" min="3" step="2" />
+                </label>
+              </div>
+              <label>
+                <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after
+                labeling one
+              </label>
+            </section>
+            <section id="settings-states" aria-labelledby="settings-states-title" hidden>
+              <h3 id="settings-states-title">Brain states</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Use</th>
+                    <th scope="col">Key</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Scored</th>
+                    <th scope="col">Frequency</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="4">Total (must be 1)</td>
+                    <td id="frequency-total"></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </section>
+            <section id="settings-filter" aria-labelledby="settings-filter-title" hidden>
+              <h3 id="settings-filter-title">EMG filter</h3>
+              <div class="row">
+                <label>
+                  Lower cutoff (Hz) <input id="filter-lower" type="number" step="any" />
+                </label>
+                <label>
+                  Upper cutoff (Hz) <input id="filter-upper" type="number" step="any" />
+                </label>
+                <label>Order <input id="filter-order" type="number" min="1" max="10" /></label>
+              </div>
+            </section>
+            <section id="settings-scoring" aria-labelledby="settings-scoring-title" hidden>
+              <h3 id="settings-scoring-title">Automatic scoring</h3>
+              <p>These are the defaults. You can change them each time you score.</p>
+              <div class="row">
+                <label>
+                  Minimum bout length (sec)
+                  <input id="default-min-bout-length" type="number" min="0" step="any" />
+                </label>
+              </div>
+              <div>
+                <label>
+                  <input id="default-only-undefined" type="checkbox" /> Only overwrite undefined
+                  epochs
+                </label>
+              </div>
+              <div>
+                <label>
+                  <input id="default-include-confidence" type="checkbox" /> Include confidence scores
+                </label>
+              </div>
+            </section>
+            <section id="settings-training" aria-labelledby="settings-training-title" hidden>
+              <h3 id="settings-training-title">Training</h3>
+              <div class="row">
+                <label>Batch size <input id="batch-size" type="number" min="1" max="9999" /></label>
+                <label>
+                  Learning rate <input id="learning-rate" type="number" min="0" step="any" />
+                </label>
+                <label>
+                  Momentum <input id="momentum" type="number" min="0" max="1" step="any" />
+                </label>
+                <label>Training epochs <input id="training-epochs" type="number" min="1" /></label>
+              </div>
+            </section>
+          </div>
         </div>
       </form>
     </dialog>
@@ -1056,7 +1092,11 @@
       </p>
 
       <h3>Changing the settings</h3>
-      <p>Each brain state has:</p>
+      <p>
+        Choose a group of settings from the list. Saving, importing, exporting, and using the defaults
+        apply to every group, not only the one you’re looking at.
+      </p>
+      <p>In the “Brain states” group, each one has:</p>
       <ul>
         <li>
           <strong>Key:</strong> what you press to label an epoch, and the number in label files

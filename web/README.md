@@ -148,6 +148,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/config.ts` has the settings. They use the same format as the desktop app's
   `config.json`, and are kept in the browser's local storage. The native window uses the Qt
   interface's `config.json` instead.
+- `src/settings.ts` is the dialog for changing them. Each group of settings has an item in a list, and a
+  panel. Errors from `src/config.ts` say which group they're about, so that the dialog can show it.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
 - `src/storage.ts` chooses where to keep everything except the settings. The native window can't use local storage, so

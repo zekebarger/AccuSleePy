@@ -15,6 +15,20 @@ export function setText(element: HTMLElement, text: string): void {
 }
 
 /**
+ * Decide which item of a listbox to select after a key is pressed.
+ *
+ * @returns its position, or null if the key does something else
+ */
+export function getNextPosition(key: string, position: number, length: number): number | null {
+  const last = length - 1
+  if (key === 'ArrowUp') return Math.max(position - 1, 0)
+  if (key === 'ArrowDown') return Math.min(position + 1, last)
+  if (key === 'Home') return 0
+  if (key === 'End') return last
+  return null
+}
+
+/**
  * Open a dialog after a button is clicked.
  *
  * Closing a dialog moves the focus back to where it was. If that's a button that was
