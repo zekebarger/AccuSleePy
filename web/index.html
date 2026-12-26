@@ -44,6 +44,7 @@
             <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
             <button id="open-sample" type="button">Try a sample recording</button>
             <button id="open-training" type="button">Train a model</button>
+            <button id="open-batch" type="button" class="local-only">Score multiple recordings</button>
           </div>
           <label class="file">
             <span>Recording <small>EDF, or CSV/Parquet with “eeg” and “emg” columns</small></span>
@@ -134,7 +135,7 @@
               <input id="training-epoch-length" type="number" min="0.1" step="any" />
             </label>
             <label>
-              Sampling rate (Hz)
+              Default sampling rate (Hz)
               <input id="training-sampling-rate" type="number" min="1" step="any" />
             </label>
           </div>
@@ -253,6 +254,107 @@
           and choose this model file. It also works in the desktop app.
         </p>
       </section>
+    </main>
+
+    <!-- This needs to know where files are, so it's only in the native window. See batch.ts. -->
+    <main id="batch" hidden>
+      <header>
+        <button type="button" id="close-batch"><span aria-hidden="true">←</span> Back</button>
+        <h1>Score multiple recordings</h1>
+        <button type="button" data-guide="guide-batch">Guide</button>
+      </header>
+      <form id="batch-form" novalidate autocomplete="off">
+        <fieldset>
+          <div class="row">
+            <label>
+              Epoch length (sec)
+              <input id="batch-epoch-length" type="number" min="0.1" step="any" />
+            </label>
+            <label>
+              Default sampling rate (Hz)
+              <input id="batch-sampling-rate" type="number" min="1" step="any" />
+            </label>
+          </div>
+          <div id="batch-model" role="radiogroup" aria-labelledby="batch-model-title">
+            <span id="batch-model-title">Model</span>
+            <label>
+              <input id="batch-use-included-model" type="radio" name="batch-model" checked />
+              Included model
+            </label>
+            <label>
+              <input id="batch-use-model-file" type="radio" name="batch-model" /> Model file
+            </label>
+            <input id="batch-model-file" type="file" accept=".pth" aria-label="Choose a model file" />
+          </div>
+          <p id="batch-model-status" role="status" hidden></p>
+          <div class="buttons">
+            <label class="button">
+              Add files…
+              <input
+                id="batch-add-files"
+                type="file"
+                accept=".csv,.parquet,.edf"
+                multiple
+                class="visually-hidden"
+              />
+            </label>
+            <label class="button">
+              Add folder…
+              <input id="batch-add-folder" type="file" webkitdirectory class="visually-hidden" />
+            </label>
+            <label class="button">
+              Open list…
+              <input id="open-list" type="file" accept=".json" class="visually-hidden" />
+            </label>
+            <button type="button" id="save-list">Save list…</button>
+            <span id="batch-count" role="status"></span>
+            <button type="button" id="clear-batch" hidden>Remove all</button>
+          </div>
+          <p id="batch-empty">
+            Add recordings and their calibration files, or open a list of recordings. If you add a
+            folder, everything inside of it is included.
+          </p>
+          <p id="batch-message" class="notice" role="status" hidden></p>
+          <div id="batch-table" hidden>
+            <small id="batch-selection"></small>
+            <table>
+              <thead>
+                <tr>
+                  <td><input type="checkbox" aria-label="Select all recordings" /></td>
+                  <th scope="col">Recording</th>
+                  <th scope="col">Sampling rate or channels</th>
+                  <th scope="col">Save labels to</th>
+                  <th scope="col">Calibration file</th>
+                  <th scope="col">Status</th>
+                  <td></td>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="batch-options">
+            <label>
+              <input id="batch-only-undefined" type="checkbox" /> Only overwrite undefined epochs
+            </label>
+            <label>
+              <input id="batch-include-confidence" type="checkbox" /> Include confidence scores
+            </label>
+            <label>
+              Minimum bout length (sec)
+              <input id="batch-min-bout-length" type="number" min="0" step="any" />
+            </label>
+          </div>
+          <div class="buttons">
+            <button type="submit" class="primary" id="start-batch">Score</button>
+          </div>
+        </fieldset>
+        <div id="batch-progress" hidden>
+          <span role="status"></span>
+          <progress max="1" aria-label="Scoring progress"></progress>
+          <button type="button" id="cancel-batch">Cancel</button>
+        </div>
+        <p id="batch-error" role="alert" class="error" hidden></p>
+      </form>
     </main>
 
     <main id="scoring" hidden>
@@ -459,9 +561,10 @@
       </div>
     </dialog>
 
-    <dialog id="confirm-training" aria-labelledby="confirm-training-title">
-      <h2 id="confirm-training-title"></h2>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
       <p></p>
+      <ul></ul>
       <div class="buttons">
         <button type="button" class="primary"></button>
         <button type="button"></button>
@@ -672,6 +775,45 @@
         it, if they’re the same on both sides. This can affect labels that you added.
       </p>
 
+      <div class="local-only">
+        <h3 id="guide-batch">Scoring multiple recordings</h3>
+        <p>
+          You can score many recordings at once, using the same model and epoch length for all of them.
+          Click <strong>Score multiple recordings</strong> on the start page.
+        </p>
+        <ol>
+          <li>
+            Create a calibration file for each subject. Open one of its recordings, label at least a
+            few minutes of each brain state, click <strong>Score automatically</strong>, and then
+            <strong>Save calibration file</strong>.
+          </li>
+          <li>
+            Add the recordings and calibration files. If a calibration file is named like
+            <code>mouse_calibration.csv</code> for a recording named <code>mouse.csv</code>, and is in
+            the same folder, it’s chosen automatically. To use one file for several recordings, select
+            them first.
+          </li>
+          <li>
+            Check where the labels will be saved. By default, it’s a file next to the recording, named
+            like <code>mouse_labels.csv</code>. If the file already exists, it will be replaced, but
+            you can choose to only overwrite undefined epochs. When you choose an existing file yourself,
+            the file with the same name is chosen for other recordings that don’t have labels yet, unless
+            there are several recordings in the same folder.
+          </li>
+          <li>
+            Click <strong>Score</strong>. You’ll see which files would be replaced before anything
+            happens. Each label file is saved as soon as it’s ready. Recordings that can’t be scored
+            are skipped, and the table explains why.
+          </li>
+        </ol>
+        <p>
+          The list is lost when you open a recording or close the window, so save it if you want to use
+          it again. Lists from older versions of AccuSleePy work too. They contain the
+          locations of your files, so they stop working if you move those. They don’t include the
+          epoch length, the model, or the channels you chose in EDF files.
+        </p>
+      </div>
+
       <h3 id="guide-training">Training a model</h3>
       <p>
         You can train your own model if the included ones don’t work well for your recordings, or if
@@ -682,7 +824,8 @@
         <li>
           Add recordings, and a label file for each one. Every recording needs at least 3 epochs of
           each brain state that’s scored, but many more are better. Use recordings from several
-          subjects, so that the model works for new ones.
+          subjects, so that the model works for new ones. If a recording’s sampling rate is
+          different from the others, change it in the table.
         </li>
         <li>
           Check the table. Label files are chosen automatically if they’re named like

@@ -27,7 +27,13 @@ from webview.dom import _dnd_state
 import accusleepy.fileio
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import UNDEFINED_LABEL
-from accusleepy.fileio import EMGFilter, load_config
+from accusleepy.fileio import (
+    EMGFilter,
+    Recording,
+    load_config,
+    load_recording_list,
+    save_recording_list,
+)
 from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
@@ -435,6 +441,62 @@ def check_training(window, folder):
     )
 
 
+def check_batch(window, folder):
+    """Score a list of recordings, starting from the first screen"""
+    old, new = folder / "old.csv", folder / "training" / "Day1" / "new.csv"
+    calibration = str(folder / "calibration.csv")
+    recordings = [
+        Recording(1, str(folder / "recording.parquet"), str(old), calibration, 512),
+        Recording(2, str(new.with_name("recording.parquet")), str(new), "", 512),
+    ]
+    shutil.copy(folder / "training" / "Day1" / "labels.csv", old)
+    old_contents = old.read_bytes()
+    path = folder / "list.json"
+    save_recording_list(str(path), recordings)
+
+    window.evaluate_js("document.getElementById('open-batch').click(), 0")
+    drop(window, path)
+    row = "document.querySelectorAll('#batch-table tbody tr')"
+    start = "document.getElementById('start-batch')"
+    error = "document.getElementById('batch-error')"
+    model_status = "document.getElementById('batch-model-status')"
+    wait(window, f"{row}.length === 2 && {model_status}.hidden && !{start}.disabled")
+    text = window.evaluate_js(f"{start}.textContent")
+    check("a list can be dropped", text == "Score 1 of 2 recordings", text)
+    window.evaluate_js("""{
+      const [menu] = document.querySelectorAll('tr:nth-child(2) [aria-label^="Calibration file"]')
+      menu.selectedIndex = 1
+      menu.dispatchEvent(new Event('input', { bubbles: true }))
+    }""")
+    wait(window, f"{start}.textContent === 'Score' && !{start}.disabled")
+    window.evaluate_js(f"{start}.click(), 0")
+    dialog = "document.getElementById('confirm')"
+    wait(window, f"{dialog}.open")
+    items = (
+        f"[...{dialog}.querySelectorAll('li')].map((item) => item.textContent).join()"
+    )
+    names = window.evaluate_js(items)
+    check("files that would be replaced are listed", names.endswith("/old.csv"), names)
+    check("nothing has changed yet", old.read_bytes() == old_contents)
+    window.evaluate_js(f"{dialog}.querySelectorAll('button')[1].click(), 0")
+    message = "document.getElementById('batch-message')"
+    seconds = wait(window, f"!{message}.hidden || !{error}.hidden")
+    text = window.evaluate_js(f"{message}.textContent + {error}.textContent")
+    check("both were scored", text == "2 recordings were scored.", f"{seconds:.1f} s")
+    labels = [pd.read_csv(name) for name in (old, new)]
+    check("the labels are the same", labels[0].equals(labels[1]))
+    check("every epoch has a label", (labels[0]["brain_state"] > 0).all())
+
+    saved = folder / "saved.json"
+    window.create_file_dialog = lambda *_, **__: (str(saved),)
+    window.evaluate_js("document.getElementById('save-list').click(), 0")
+    check("the list was saved", saved.exists)
+    recordings[1].calibration_file = calibration
+    check("the list is correct", load_recording_list(str(saved)) == recordings)
+    window.evaluate_js("document.getElementById('close-batch').click(), 0")
+    wait(window, "!document.getElementById('start').hidden")
+
+
 def second_run(app, folder):
     window = app.window
     window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
@@ -452,6 +514,7 @@ def second_run(app, folder):
     wait(window, "document.getElementById('scoring').hidden")
 
     check_training(window, folder)
+    check_batch(window, folder)
     # the page was reloaded after closing the sample, so this also checks that drops still work
     labels = folder / "recording_labels.csv"
     drop(window, folder / "model.pth")

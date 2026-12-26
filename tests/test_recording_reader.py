@@ -187,10 +187,13 @@ def test_identify_labels(write, contents):
     assert identify_file(write(contents)) == "labels"
 
 
+def test_identify_calibration(write):
+    assert identify_file(write("mixture_mean,mixture_sd\n1,2\n")) == "calibration"
+
+
 @pytest.mark.parametrize(
     ("name", "contents"),
     [
-        ("calibration.csv", "mixture_mean,mixture_sd\n1,2\n"),
         ("empty.csv", ""),
         ("notes.txt", "brain_state\n1\n"),
         # macOS creates these on some external drives

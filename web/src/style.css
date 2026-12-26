@@ -364,12 +364,16 @@ button.dismiss {
   display: block;
 }
 
-#training {
+:is(#training, #batch) {
   width: min(1040px, calc(100vw - 32px));
   margin: 24px auto 48px;
 }
 
-#training > header {
+#batch {
+  width: min(1240px, calc(100vw - 32px));
+}
+
+:is(#training, #batch) > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -377,17 +381,17 @@ button.dismiss {
   margin-bottom: 16px;
 }
 
-#training h1,
-#training h2 {
+:is(#training, #batch) h1,
+:is(#training, #batch) h2 {
   margin: 0;
   font-size: 20px;
 }
 
-#training h2:focus {
+:is(#training, #batch) h2:focus {
   outline: none;
 }
 
-#training form,
+:is(#training, #batch) form,
 #training-result {
   padding: 20px 24px;
   border: 1px solid var(--border);
@@ -399,7 +403,7 @@ button.dismiss {
   margin-top: 16px;
 }
 
-#training fieldset {
+:is(#training, #batch) fieldset {
   /* otherwise, a wide table would make this wider than the screen */
   min-width: 0;
   margin: 0;
@@ -407,49 +411,49 @@ button.dismiss {
   border: 0;
 }
 
-#training fieldset .row {
+:is(#training, #batch) fieldset .row {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;
 }
 
-#training fieldset .row label,
-#training details label {
+:is(#training, #batch) fieldset .row label,
+:is(#training, #batch) details label {
   display: grid;
   justify-items: start;
   gap: 4px;
 }
 
-#training details label {
+:is(#training, #batch) details label {
   margin: 12px 0;
 }
 
-#training summary {
+:is(#training, #batch) summary {
   width: fit-content;
   cursor: pointer;
 }
 
-#training small,
-#training-empty,
-#training-count,
+:is(#training, #batch) small,
+:is(#training-empty, #batch-empty),
+:is(#training-count, #batch-count),
 #model-save-status {
   color: var(--muted);
 }
 
-#training small {
+:is(#training, #batch) small {
   font-size: 12px;
 }
 
-#training details,
-#training-message,
-#training-table,
-#training-progress,
-#training-error {
+:is(#training, #batch) details,
+:is(#training-message, #batch-message),
+:is(#training-table, #batch-table),
+:is(#training-progress, #batch-progress),
+:is(#training-error, #batch-error) {
   margin: 14px 0;
 }
 
-#training input[type="number"],
-#training select {
+:is(#training, #batch) input[type="number"],
+:is(#training, #batch) select {
   max-width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--control-border);
@@ -459,90 +463,118 @@ button.dismiss {
   background: var(--field);
 }
 
-#training input[type="number"] {
+:is(#training, #batch) input[type="number"] {
   width: 110px;
 }
 
-#training .button {
+:is(#training, #batch) .button {
   position: relative;
 }
 
-#training .button:has(:disabled) {
+:is(#training, #batch) .button:has(:disabled) {
   opacity: 0.55;
   cursor: default;
 }
 
-#clear-training {
+:is(#clear-training, #clear-batch) {
   margin-left: auto;
 }
 
-#training-table {
+:is(#training-table, #batch-table) {
   overflow-x: auto;
 }
 
-#training table {
+:is(#training, #batch) table {
   border-collapse: collapse;
 }
 
-#training-table table {
+:is(#training-table, #batch-table) table {
   width: 100%;
 }
 
-#training :is(th, td) {
+:is(#training, #batch) :is(th, td) {
   padding: 6px 14px 6px 0;
   border-bottom: 1px solid var(--divider);
   text-align: left;
   font-weight: 400;
 }
 
-#training thead :is(th, td) {
+:is(#training, #batch) thead :is(th, td) {
   font-size: 12px;
   color: var(--muted);
 }
 
-#training tbody th {
+:is(#training, #batch) tbody th {
   overflow-wrap: anywhere;
 }
 
-#training-table td select {
+:is(#training-table, #batch-table) td select {
   display: block;
   width: 190px;
 }
 
-#training-table td select + select {
+:is(#training-table, #batch-table) td select + select {
   margin-top: 4px;
 }
 
-#training-table .problem {
+:is(#training-table, #batch-table) .problem {
   color: var(--error-text);
 }
 
-#training button.dismiss:hover:enabled {
+:is(#training, #batch) button.dismiss:hover:enabled {
   background: var(--control-hover);
 }
 
-#training-progress {
+:is(#training-progress, #batch-progress) {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 6px 12px;
 }
 
-#training-progress span,
-#training-progress small {
+:is(#training-progress, #batch-progress) span,
+:is(#training-progress, #batch-progress) small {
   grid-column: 1 / -1;
 }
 
-#training-progress span {
+:is(#training-progress, #batch-progress) span {
   overflow-wrap: anywhere;
 }
 
-#training-progress progress {
+:is(#training-progress, #batch-progress) progress {
   width: 100%;
 }
 
-#confirm-training {
-  width: min(440px, calc(100vw - 32px));
+#batch-model,
+#batch-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 14px 0;
+}
+
+#batch-model-status:not(.notice, .error) {
+  color: var(--muted);
+}
+
+#batch-table td select {
+  width: 215px;
+}
+
+#batch-min-bout-length {
+  margin-left: 6px;
+}
+
+#confirm {
+  width: min(480px, calc(100vw - 32px));
+}
+
+/* there could be hundreds of files */
+#confirm ul {
+  max-height: 40vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 #scoring {

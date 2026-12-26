@@ -2,6 +2,7 @@
 // together, and checks everything that can be checked without reading any signals
 import type { AppFile, ChosenFile, FileContents, RecordingSummary } from './backend'
 import { type BrainState, MIN_EPOCHS_PER_STATE, UNDEFINED_LABEL } from './config'
+import { MEAN_COLUMN } from './readers/calibration'
 import { findColumn, readCsvHeader, SIGNAL_COLUMNS } from './readers/csv'
 import { isEdf, readEdfHeader } from './readers/edf'
 import { countLabels, LABEL_COLUMN } from './readers/labels'
@@ -35,10 +36,20 @@ function checkColumns(names: string[]): string | null {
   }
 }
 
-/** Explain why files can't be used, if they aren't recordings or label files. */
-export const describeUnrecognized = (files: Pick<AppFile, 'name'>[]): string =>
-  `Not a recording or label file: ${files.map(({ name }) => name).join(', ')}. Recordings need ` +
-  '“eeg” and “emg” columns, and label files need a “brain_state” column.'
+/**
+ * Explain why files can't be used, if they aren't recordings or label files.
+ *
+ * @param canCalibrate whether calibration files can be used too
+ */
+export const describeUnrecognized = (
+  files: Pick<AppFile, 'name'>[],
+  canCalibrate = false,
+): string =>
+  `Not a recording${canCalibrate ? ', label file, or calibration file' : ' or label file'}: ` +
+  `${files.map(({ name }) => name).join(', ')}. Recordings need “eeg” and “emg” columns` +
+  (canCalibrate
+    ? ', label files need a “brain_state” column, and calibration files need a “mixture_mean” column.'
+    : ', and label files need a “brain_state” column.')
 
 /**
  * Find out what a file is from its contents, since names aren't reliable.
@@ -67,14 +78,15 @@ export async function identifyFile(file: File): Promise<FileContents> {
   }
   const columns = await readCsvHeader(file)
   if (hasColumn(columns, SIGNAL_COLUMNS)) return { ...contents, problem: checkColumns(columns) }
-  return hasColumn(columns, [LABEL_COLUMN]) ? 'labels' : null
+  if (hasColumn(columns, [LABEL_COLUMN])) return 'labels'
+  return hasColumn(columns, [MEAN_COLUMN]) ? 'calibration' : null
 }
 
 export const getPath = ({ folder, file }: AddedFile) =>
   folder === '' ? file.name : `${folder}/${file.name}`
 
 /**
- * Find the recordings and label files that the user added.
+ * Find the recordings, label files, and calibration files that the user added.
  *
  * @param files individual files, or everything in a folder
  * @param contents what each file is
@@ -83,21 +95,54 @@ export const getPath = ({ folder, file }: AddedFile) =>
 export function sortFiles(files: ChosenFile[], contents: FileContents[], batch: number) {
   const recordings: AddedRecording[] = []
   const labels: AddedFile[] = []
+  const calibration: AddedFile[] = []
   const unrecognized: AppFile[] = []
   files.forEach(({ file, folder }, i) => {
     // if there isn't a folder, they were chosen individually. Those are usually from one folder.
     const added: AddedFile = { file, folder, group: `${batch}/${folder}` }
     const identity = contents[i]
     if (identity === 'labels') labels.push(added)
+    else if (identity === 'calibration') calibration.push(added)
     else if (identity) recordings.push({ ...added, ...identity })
     else unrecognized.push(file)
   })
   const compare = (a: AddedFile, b: AddedFile) =>
     getPath(a).localeCompare(getPath(b), 'en', { numeric: true })
-  return { recordings: recordings.sort(compare), labels: labels.sort(compare), unrecognized }
+  for (const files of [recordings, labels, calibration]) files.sort(compare)
+  return { recordings, labels, calibration, unrecognized }
 }
 
-const getLabelName = ({ file }: AddedFile) => `${file.name.replace(/\.[^.]*$/, '')}_labels.csv`
+/**
+ * Find a file with the name that we'd suggest for a recording, like "mouse_labels.csv".
+ *
+ * @param recordings all of them, including this one
+ */
+function matchName(
+  recording: AddedFile,
+  recordings: AddedFile[],
+  files: AddedFile[],
+  suffix: string,
+): AddedFile | null {
+  const getName = ({ file }: AddedFile) => `${file.name.replace(/\.[^.]*$/, '')}_${suffix}.csv`
+  const name = getName(recording)
+  const named = files.find(({ group, file }) => group === recording.group && file.name === name)
+  if (named) return named
+  // files can be added after the recording, but then we can't tell if they're in the same folder
+  if (recording.folder !== '') return null
+  const isUnique = recordings.filter((r) => r.folder === '' && getName(r) === name).length === 1
+  const candidates = files.filter(({ folder, file }) => folder === '' && file.name === name)
+  return isUnique && candidates.length === 1 ? candidates[0] : null
+}
+
+/**
+ * Choose a calibration file for a recording, but only if it has the right name. Using the wrong one
+ * wouldn't cause an error, but it would make the labels worse.
+ */
+export const matchCalibration = (
+  recording: AddedFile,
+  recordings: AddedFile[],
+  files: AddedFile[],
+) => matchName(recording, recordings, files, 'calibration')
 
 /**
  * Choose a label file for a recording, but only if it's clear which one to use. Folders can
@@ -110,18 +155,11 @@ export function matchLabels(
   recordings: AddedFile[],
   labels: AddedFile[],
 ): AddedFile | null {
-  const name = getLabelName(recording)
-  const nearby = labels.filter(({ group }) => group === recording.group)
-  const named = nearby.find(({ file }) => file.name === name)
+  const named = matchName(recording, recordings, labels, 'labels')
   if (named) return named
+  const nearby = labels.filter(({ group }) => group === recording.group)
   const nRecordings = recordings.filter(({ group }) => group === recording.group).length
-  if (nRecordings === 1 && nearby.length === 1) return nearby[0]
-  // labels can be added after the recording, but then we can't tell if they're in the same folder
-  if (recording.folder !== '') return null
-  const isUnique =
-    recordings.filter((r) => r.folder === '' && getLabelName(r) === name).length === 1
-  const candidates = labels.filter(({ folder, file }) => folder === '' && file.name === name)
-  return isUnique && candidates.length === 1 ? candidates[0] : null
+  return nRecordings === 1 && nearby.length === 1 ? nearby[0] : null
 }
 
 /** Check whether two files are the same one, added twice. */
@@ -142,7 +180,7 @@ export function countEpochs(
 }
 
 /**
- * Describe a problem that prevents labels from being used for training, if there is one.
+ * Describe a problem that prevents labels from being used at all, if there is one.
  *
  * Python checks these again later. If the length is off by one, it can be corrected.
  *
@@ -167,6 +205,17 @@ export function checkLabels(
       ? `The label for epoch ${epoch} isn't a number.`
       : `Epoch ${epoch} is labeled ${labels[i]}, which isn't one of your brain states.`
   }
+  return null
+}
+
+/** Describe a problem that prevents labels from being used for training, if there is one. */
+export function checkLabelsForTraining(
+  labels: ArrayLike<number>,
+  brainStates: BrainState[],
+  nEpochs: number | null,
+): string | null {
+  const message = checkLabels(labels, brainStates, nEpochs)
+  if (message) return message
   const rare = countLabels(labels, brainStates).filter(({ count }) => count < MIN_EPOCHS_PER_STATE)
   if (rare.length === 0) return null
   const counts = rare.map(({ name, count }) => `${count} of ${name}`)

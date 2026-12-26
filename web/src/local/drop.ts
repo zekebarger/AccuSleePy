@@ -15,7 +15,12 @@ export interface DroppedFiles {
 }
 
 /** Forms that accept files, and where each one shows errors */
-const ERRORS = { open: 'error', 'training-form': 'training-error', automatic: 'automatic-error' }
+const ERRORS = {
+  open: 'error',
+  'training-form': 'training-error',
+  'batch-form': 'batch-error',
+  automatic: 'automatic-error',
+}
 type Destination = keyof typeof ERRORS
 
 /** Find out which form would get files if they were dropped now, if there is one. */
@@ -37,7 +42,7 @@ const select = (id: string, files: LocalFile[]) =>
 async function selectRecording({ files, hasFolder }: DroppedFiles): Promise<void> {
   if (hasFolder) throw new Error('Drop a recording or label file here, instead of a folder.')
   const contents = await call<FileContents[]>('identify-files', { ids: files.map(({ id }) => id) })
-  const unrecognized = files.filter((_, i) => contents[i] === null)
+  const unrecognized = files.filter((_, i) => [null, 'calibration'].includes(contents[i] as string))
   if (unrecognized.length > 0) throw new Error(describeUnrecognized(unrecognized))
   const labels = files.filter((_, i) => contents[i] === 'labels')
   const recordings = files.filter((file) => !labels.includes(file))
@@ -62,6 +67,27 @@ function selectForScoring({ files, hasFolder }: DroppedFiles): void {
   if (models.length > 0) select('model-file', models)
 }
 
+/** Open a list of recordings, or add recordings and choose a model. */
+function selectForBatch({ files, hasFolder }: DroppedFiles): void {
+  const find = (extension: string) =>
+    files.filter(({ name }) => name.toLowerCase().endsWith(extension))
+  const lists = find('.json')
+  const models = find('.pth')
+  if (lists.length > 0 && files.length > 1) {
+    throw new Error('Drop a list of recordings by itself, since it replaces the current one.')
+  }
+  if (models.length > 1) throw new Error('Only one model can be used at a time.')
+  if (lists.length > 0) {
+    select('open-list', lists)
+    return
+  }
+  if (models.length > 0) select('batch-model-file', models)
+  const others = files.filter((file) => !models.includes(file))
+  if (others.length > 0 || hasFolder) {
+    select(hasFolder ? 'batch-add-folder' : 'batch-add-files', others)
+  }
+}
+
 async function receive(destination: Destination, dropped: DroppedFiles): Promise<void> {
   const { files, hasFolder, nMissing } = dropped
   if (nMissing > 0) {
@@ -71,6 +97,7 @@ async function receive(destination: Destination, dropped: DroppedFiles): Promise
   }
   if (destination === 'open') await selectRecording(dropped)
   else if (destination === 'automatic') selectForScoring(dropped)
+  else if (destination === 'batch-form') selectForBatch(dropped)
   else select(hasFolder ? 'add-folder' : 'add-files', files)
 }
 

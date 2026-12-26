@@ -4,10 +4,12 @@ import { DEFAULT_CONFIG } from '../../src/config'
 import {
   type AddedFile,
   checkLabels,
+  checkLabelsForTraining,
   countEpochs,
   getPath,
   identifyFile,
   isSameFile,
+  matchCalibration,
   matchLabels,
   sortFiles,
 } from '../../src/matching'
@@ -64,8 +66,12 @@ describe('identifying files', () => {
     )
   })
 
+  it('recognizes calibration files', async () => {
+    const file = makeFile('a.csv', 'mixture_mean,mixture_sd\n1,2\n')
+    expect(await identifyFile(file)).toBe('calibration')
+  })
+
   it.each([
-    ['calibration.csv', 'mixture_mean,mixture_sd\n1,2\n'],
     ['empty.csv', ''],
     ['notes.txt', LABELS],
     // macOS creates these on some external drives
@@ -173,6 +179,16 @@ describe('matching labels', () => {
     expect(match(recordings, labels)).toEqual([null, 'Day1/a_labels.csv'])
   })
 
+  it('only uses calibration files with matching names', () => {
+    const recordings = add(['1/a.csv', '2/b.csv', '3/c.csv'])
+    const files = add(['1/a_calibration.csv', '2/calibration.csv', 'c_calibration.csv'])
+    expect(recordings.map((r) => matchCalibration(r, recordings, files))).toEqual([
+      files[0],
+      null,
+      null,
+    ])
+  })
+
   it('recognizes a file that was added twice', () => {
     const [first] = add(['1/a.csv'], 1)
     expect(isSameFile(first, add(['1/a.csv'], 2)[0])).toBe(true)
@@ -188,7 +204,7 @@ describe('checking labels', () => {
     expect(countEpochs({ edf: null, nSamples: 1099 }, 100, 2)).toBe(5)
     expect(countEpochs({ edf: null, nSamples: 1100 }, 100, 2)).toBe(6)
     const contents = await identifyFile(makeFile('a.edf', edf))
-    if (!contents || contents === 'labels') throw new Error('not a recording')
+    if (!contents || typeof contents === 'string') throw new Error('not a recording')
     // the sampling rate comes from the file
     expect(countEpochs(contents, NaN, 2.5)).toBe(8)
   })
@@ -197,7 +213,7 @@ describe('checking labels', () => {
 
   it('accepts ones that can be used or corrected', () => {
     for (const nEpochs of [null, 9, 10, 11]) {
-      expect(checkLabels(labels, states, nEpochs)).toBeNull()
+      expect(checkLabelsForTraining(labels, states, nEpochs)).toBeNull()
     }
   })
 
@@ -209,6 +225,11 @@ describe('checking labels', () => {
     [labels.slice(1, 7), null, 'only 2 of REM and 1 of NREM'],
     [[], null, 'only 0 of REM and 0 of Wake and 0 of NREM'],
   ])('explains problems (%#)', (values, nEpochs, message) => {
-    expect(checkLabels(values, states, nEpochs)).toContain(message)
+    expect(checkLabelsForTraining(values, states, nEpochs)).toContain(message)
+  })
+
+  it('only needs every brain state for training', () => {
+    expect(checkLabels([], states, null)).toBeNull()
+    expect(checkLabels([1, -1], states, 5)).toContain('has 2 epochs')
   })
 })

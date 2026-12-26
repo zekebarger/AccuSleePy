@@ -23,7 +23,7 @@ export const formatInput = (input: unknown): string =>
   )
 
 /** Ask Python to do something that can take a while. */
-async function runTask<Output>(
+export async function runTask<Output>(
   name: string,
   input: unknown,
   onProgress: (fraction: number) => void = () => {},

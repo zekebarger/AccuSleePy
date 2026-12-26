@@ -1154,7 +1154,7 @@ test('get the same scores as the desktop app', async ({ page }) => {
   await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
   await automaticButton(page).click()
-  await expect(page.getByLabel('Minimum bout length')).toHaveValue('5')
+  await expect(page.locator('#automatic').getByLabel('Minimum bout length')).toHaveValue('5')
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   await expect(page.locator('#warnings')).toBeHidden()
@@ -1206,13 +1206,15 @@ test('score automatically', async ({ page }) => {
   const error = dialog.getByRole('alert')
   await expect(error).toHaveText(/Check your internet connection/)
   await expect(page.locator('#label-counts')).toHaveText('REM: 20, Wake: 20, NREM: 20')
-  await expect(page.getByLabel('Included model for 2.5-second epochs')).toBeChecked()
+  await expect(
+    page.locator('#automatic').getByLabel('Included model for 2.5-second epochs'),
+  ).toBeChecked()
   await page.unroute('**/ort-wasm*.wasm')
 
-  await page.getByLabel('Minimum bout length').fill('2')
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2')
   await scoreButton(page).click()
   await expect(error).toHaveText(/must be at least 2.5 seconds/)
-  await page.getByLabel('Minimum bout length').fill('2.5')
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2.5')
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
   await expect(page.locator('#message')).toHaveText(/Scoring is complete/)
@@ -1243,7 +1245,7 @@ test('score automatically', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await getState(page)).labels).toEqual(original)
   await automaticButton(page).click()
-  await page.getByLabel('Include confidence scores').uncheck()
+  await page.locator('#automatic').getByLabel('Include confidence scores').uncheck()
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
   expect((await getState(page)).labels).toEqual(scored)
@@ -1281,22 +1283,26 @@ test('only score undefined epochs, using a calibration file', async ({ page }) =
   await scoreButton(page).click()
   await expect(error).toHaveText(/At least 3 labeled epochs per brain state .* Only 0 'REM'/)
 
-  const calibrationFile = page.getByLabel('Choose a calibration file')
+  const calibrationFile = page.locator('#automatic').getByLabel('Choose a calibration file')
   const makeFile = (text: string) => ({
     name: 'calibration.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(text),
   })
   await calibrationFile.setInputFiles(makeFile('mixture_mean,mixture_sd\n1,2\n'))
-  await expect(error).toHaveText(/^calibration.csv: This file has 1 rows, but .* needs 184/)
+  await expect(error).toHaveText(
+    /^calibration.csv: The calibration file has 1 rows, but .* needs 184/,
+  )
   await calibrationFile.setInputFiles(makeFile(contents.replace(/\n[^,]+,/, '\n,')))
   await expect(error).toHaveText(/are missing or invalid/)
   await calibrationFile.setInputFiles(makeFile(contents))
   await expect(error).toBeHidden()
-  await expect(page.getByLabel('Calibration file', { exact: true })).toBeChecked()
+  await expect(
+    page.locator('#automatic').getByLabel('Calibration file', { exact: true }),
+  ).toBeChecked()
 
-  await page.getByLabel('Only overwrite undefined epochs').check()
-  await page.getByLabel('Minimum bout length').fill('2.5')
+  await page.locator('#automatic').getByLabel('Only overwrite undefined epochs').check()
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2.5')
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   const { labels } = await getState(page)
@@ -1311,12 +1317,12 @@ test('open a classification model', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   await automaticButton(page).click()
   await expect(page.locator('#no-included-model')).toContainText('This recording uses 1 seconds')
-  await expect(page.getByLabel('Included model')).toBeHidden()
+  await expect(page.locator('#automatic').getByLabel('Included model')).toBeHidden()
   const dialog = page.locator('#automatic')
   const error = dialog.getByRole('alert')
   await scoreButton(page).click()
   await expect(error).toHaveText('Choose a model file')
-  await page.getByLabel('Choose a model file').setInputFiles(testModel)
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles(testModel)
   await expect(error).toHaveText(/needs an epoch length of 2.5 seconds/)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -1324,10 +1330,10 @@ test('open a classification model', async ({ page }) => {
   await openRecording(page, recording, makeLabels(N_EPOCHS))
   await expect(page.locator('#scoring')).toBeVisible()
   await automaticButton(page).click()
-  await page.getByLabel('Choose a model file').setInputFiles(makeLabels(1))
-  await expect(page.getByLabel('Model file', { exact: true })).toBeChecked()
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles(makeLabels(1))
+  await expect(page.locator('#automatic').getByLabel('Model file', { exact: true })).toBeChecked()
   await expect(error).toHaveText("This isn't a model file created by AccuSleePy")
-  await page.getByLabel('Choose a model file').setInputFiles(testModel)
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles(testModel)
   await expect(error).toBeHidden()
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
@@ -1347,7 +1353,10 @@ test('score recordings with different sampling rates', async ({ page }) => {
   await expect(page.locator('#automatic')).toBeHidden()
   expect(await getConfidence(page)).toHaveLength(75)
   await automaticButton(page).click()
-  await page.getByLabel('Choose a calibration file').setInputFiles(calibration)
+  await page
+    .locator('#automatic')
+    .getByLabel('Choose a calibration file')
+    .setInputFiles(calibration)
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
 
@@ -1399,7 +1408,7 @@ test('cancel automatic scoring', async ({ page }) => {
   await expect(page.locator('#automatic-progress')).toBeHidden()
   await expect(page.locator('#model-status')).toBeHidden()
   expect((await getState(page)).labels).toEqual(labels)
-  await expect(page.getByLabel('Minimum bout length')).toBeEnabled()
+  await expect(page.locator('#automatic').getByLabel('Minimum bout length')).toBeEnabled()
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   expect((await getState(page)).labels).not.toEqual(labels)
@@ -1550,12 +1559,12 @@ test('train a model', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   const { labels } = await getState(page)
   await automaticButton(page).click()
-  await page.getByLabel('Choose a model file').setInputFiles({
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles({
     name: 'model.pth',
     mimeType: 'application/octet-stream',
     buffer: modelFile,
   })
-  await page.getByLabel('Minimum bout length').fill('2.5')
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2.5')
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   const { labels: scored } = await getState(page)
@@ -1636,9 +1645,22 @@ test('check individual files before training', async ({ page }) => {
   const row = page.locator('#training-table tbody tr')
   await expect(row).toContainText('Enter the sampling rate')
   // the sampling rate of one recording can be different
-  await page.locator('#training-sampling-rate').fill('1000')
+  const defaultRate = page.locator('#training-sampling-rate')
+  const ownRate = page.getByLabel('Sampling rate for mouse.csv')
+  await defaultRate.fill('1000')
+  await expect(ownRate).toHaveValue('1000')
   await expect(row).toContainText('REM: 20, Wake: 20, NREM: 20')
-  await page.getByLabel('Sampling rate for mouse.csv').fill('90')
+  await ownRate.fill('500')
+  await defaultRate.fill('800')
+  await expect(ownRate).toHaveValue('500')
+  // it uses the default again if it's empty
+  await ownRate.fill('')
+  await expect(row).toContainText('Enter the sampling rate')
+  await ownRate.blur()
+  await expect(ownRate).toHaveValue('800')
+  await defaultRate.fill('1000')
+  await expect(ownRate).toHaveValue('1000')
+  await ownRate.fill('90')
   await page.locator('#start-training').click()
   await expect(page.locator('#training-error')).toContainText('None of the recordings')
   await expect(row).toContainText('EMG sampling rate must be higher than 100 Hz')
@@ -1650,6 +1672,9 @@ test('check individual files before training', async ({ page }) => {
 
 test('try the sample recording', async ({ page }) => {
   await page.goto('./?performance')
+  // this is only in the native window
+  await expect(page.getByRole('button', { name: 'Train a model' })).toBeVisible()
+  await expect(page.locator('#open-batch')).toBeHidden()
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
   await expect(page.locator('#scoring')).toBeVisible()
   await expect(page.locator('#warnings')).toBeHidden()
@@ -1748,7 +1773,7 @@ for (const theme of ['light', 'dark']) {
     await automaticButton(page).click()
     await expect(page.locator('#model-status')).toBeHidden()
     await check()
-    await page.getByLabel('Minimum bout length').fill('1')
+    await page.locator('#automatic').getByLabel('Minimum bout length').fill('1')
     await scoreButton(page).click()
     await expect(page.locator('#automatic-error')).toBeVisible()
     await check()

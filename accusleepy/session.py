@@ -282,9 +282,9 @@ class RecordingSession:
         n_features = self._create_features().shape[0]
         if means.size != n_features:
             raise ValueError(
-                f"This file has {means.size:,} rows, but this recording needs "
-                f"{n_features}. Use a calibration file from a recording with the same "
-                "sampling rate."
+                f"The calibration file has {means.size:,} rows, but this recording "
+                f"needs {n_features}. Use one from a recording with the same sampling "
+                "rate."
             )
         if not np.all(np.isfinite([means, sds])) or np.any(sds < 0):
             raise ValueError(

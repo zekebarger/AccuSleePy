@@ -6,6 +6,7 @@ import shutil
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
+from typing import TextIO
 
 import numpy as np
 import pandas as pd
@@ -115,12 +116,14 @@ def load_labels(filename: str) -> tuple[np.ndarray, np.ndarray | None]:
 
 
 def save_labels(
-    labels: np.ndarray, filename: str, confidence_scores: np.ndarray | None = None
+    labels: np.ndarray,
+    filename: str | TextIO,
+    confidence_scores: np.ndarray | None = None,
 ) -> None:
     """Save brain state labels to file
 
     :param labels: brain state labels
-    :param filename: filename
+    :param filename: filename, or a file that's already open
     :param confidence_scores: optional confidence scores
     """
     if confidence_scores is not None:

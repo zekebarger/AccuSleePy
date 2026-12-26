@@ -16,24 +16,14 @@ import numpy as np
 from accusleepy.brain_state_set import BrainStateSet
 from accusleepy.constants import DEFAULT_MODEL_TYPE
 from accusleepy.fileio import Hyperparameters
-from accusleepy.preprocessing import array_reader
 from accusleepy.training import compare_to_labels
 from accusleepy.window.opening import (
     PROGRESS_INTERVAL,
     OpenRequest,
-    Stages,
-    prepare_signals,
+    process_for_model,
 )
 from accusleepy.window.scoring import model_lock
 
-# When each stage of processing a recording starts, and how long it takes, as a proportion of the
-# total. These are the same as in web/src/worker/worker.ts.
-PROCESSING_STAGES = {
-    "read": (0, 0.2),
-    "resample": (0.2, 0.1),
-    "spectrogram": (0.3, 0.6),
-    "emg": (0.9, 0.1),
-}
 # number of images to use at once when calibrating a model
 CALIBRATION_BATCH_SIZE = 1024
 
@@ -147,22 +137,8 @@ class ModelTraining:
         self, request: OpenRequest, epochs_per_img: int, on_progress: ProgressHandler
     ) -> dict:
         """Convert a recording and its labels to images. Nothing else is kept."""
-
-        def on_stage_progress(stage: str, fraction: float) -> None:
-            start, size = PROCESSING_STAGES[stage]
-            on_progress(start + size * fraction)
-
-        stages = Stages(on_stage_progress)
-        signals = prepare_signals(request, stages, for_training=True)
-        session = signals.session
-        # the signals can be large, so free each one after using it
-        stages.start("spectrogram")
-        session.make_spectrogram(array_reader(signals.eeg), stages.update)
-        del signals.eeg
-        stages.start("emg")
-        session.make_emg_power(array_reader(signals.emg), stages.update)
-        del signals.emg
-        image, classes, had_zero_variance = session.create_training_image(
+        signals = process_for_model(request, on_progress, needs_labels=True)
+        image, classes, had_zero_variance = signals.session.create_training_image(
             signals.labels, epochs_per_img
         )
         if had_zero_variance:

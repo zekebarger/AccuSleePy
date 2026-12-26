@@ -27,7 +27,13 @@ import numpy as np
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import UNDEFINED_LABEL
 from accusleepy.edf import EdfHeader, is_edf, read_edf_header
-from accusleepy.fileio import EMGFilter, Hyperparameters
+from accusleepy.fileio import (
+    EMGFilter,
+    Hyperparameters,
+    Recording,
+    load_recording_list,
+    save_recording_list,
+)
 from accusleepy.recording_reader import (
     RECORDING_EXTENSIONS,
     RecordingSummary,
@@ -42,7 +48,13 @@ from accusleepy.window.opening import (
     describe_error,
     open_recording,
 )
-from accusleepy.window.scoring import AutomaticScoring
+from accusleepy.window.scoring import (
+    AutomaticScoring,
+    FileScoringRequest,
+    Models,
+    ScoringOptions,
+    score_file,
+)
 from accusleepy.window.training import ModelTraining, TrainingRequest
 
 COOKIE = "accusleepy_token"
@@ -78,6 +90,18 @@ def _parse_brain_states(brain_states: list[dict]) -> BrainStateSet:
     return BrainStateSet(
         [BrainState(**state) for state in brain_states], UNDEFINED_LABEL
     )
+
+
+def _describe_folders(paths: list[Path]) -> list[str]:
+    """Describe which folder each file is in, starting with the one that contains all of them"""
+    folders = [path.parent for path in paths]
+    try:
+        root = Path(os.path.commonpath(folders))
+    except ValueError:
+        # they're on different drives, or there aren't any
+        return [folder.as_posix() for folder in folders]
+    name = root.name or root.as_posix()
+    return ["/".join((name, *folder.relative_to(root).parts)) for folder in folders]
 
 
 class Dialogs(Protocol):
@@ -122,6 +146,8 @@ class Server(ThreadingHTTPServer):
         self.open_lock = threading.Lock()
         # for the recording that's open, if there is one
         self.scoring: AutomaticScoring | None = None
+        # the page refers to these by ID, so they're removed when it's reloaded
+        self.models = Models()
         self.training = ModelTraining()
         self.token = secrets.token_urlsafe(32)
         self.host = f"127.0.0.1:{self.server_port}"
@@ -150,6 +176,16 @@ class Server(ThreadingHTTPServer):
             if modified is None
             else modified,
         }
+
+    def describe_location(self, path: Path) -> dict:
+        """Let the page use a file that might not exist yet
+
+        :return: a LocalFile, which says whether it exists
+        """
+        if path.is_file():
+            return self.describe_file(path) | {"exists": True}
+        file = {"id": self.files.add(path), "name": path.name}
+        return file | {"size": 0, "lastModified": 0, "exists": False}
 
     def describe_dropped_files(self, paths: list[Path | None]) -> dict:
         """Let the page use files and folders that were dropped on the window
@@ -227,6 +263,105 @@ class Server(ThreadingHTTPServer):
             return None
         return {"id": self.save_files.add(path), "name": path.name}
 
+    def get_default_label_files(self, request: dict) -> list[dict]:
+        """Find out where to save the labels for each recording, unless the user chooses a file"""
+        recordings = [self.files[file_id] for file_id in request["ids"]]
+        return [
+            self.describe_location(path.with_name(f"{path.stem}_labels.csv"))
+            for path in recordings
+        ]
+
+    def choose_label_file(self, request: dict) -> dict | None:
+        """Ask where to save the labels for a recording. This doesn't create the file."""
+        path = self.dialogs.choose_save_location(
+            str(self.files[request["recording"]].parent),
+            Path(request["suggestedName"]).name,
+        )
+        return None if path is None else self.describe_location(path)
+
+    def check_label_files(self, request: dict) -> list[dict]:
+        """Find out what would be lost if labels were saved to these files"""
+        output = []
+        for file_id in request["ids"]:
+            path = self.files[file_id]
+            exists = path.is_file()
+            try:
+                has_others = exists and not has_only_labels(path)
+            except (OSError, ValueError):
+                # it can't be read, so scoring won't replace it
+                has_others = False
+            output.append({"exists": exists, "hasOtherColumns": has_others})
+        return output
+
+    def open_recording_list(self, request: dict) -> dict:
+        """Read a list of recordings from the Qt interface or save_recording_list()
+
+        Some of the files might not exist. In particular, label files don't have to.
+        """
+        path = self.files[request["id"]]
+        try:
+            rows = [
+                (
+                    # these are normally absolute, so this doesn't change them
+                    [
+                        Path(os.path.normpath(path.parent / name)) if name else None
+                        for name in (r.recording_file, r.label_file, r.calibration_file)
+                    ],
+                    float(r.sampling_rate),
+                )
+                for r in load_recording_list(str(path))
+            ]
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(
+                f"{path.name} isn't a list of recordings from AccuSleePy."
+            ) from error
+        # the Qt interface always has at least one recording, even if it's empty
+        used = [row for row in rows if row[0][0] is not None]
+        paths = list(dict.fromkeys(p for row, _ in used for p in row if p is not None))
+        files = {
+            p: self.describe_location(p) | {"folder": folder}
+            for p, folder in zip(paths, _describe_folders(paths), strict=True)
+        }
+        return {
+            "recordings": [
+                {
+                    "recording": files[recording],
+                    "labels": files.get(labels),
+                    "calibration": files.get(calibration),
+                    "samplingRate": sampling_rate,
+                }
+                for (recording, labels, calibration), sampling_rate in used
+            ],
+            "nEmpty": len(rows) - len(used),
+        }
+
+    def save_recording_list(self, request: dict) -> str | None:
+        """Ask where to save a list of recordings, in the same format as the Qt interface
+
+        :return: name of the file, or None if the user canceled
+        """
+        path = self.dialogs.choose_save_location(
+            self.folder, Path(request["suggestedName"]).name
+        )
+        if path is None:
+            return None
+
+        def get_location(file_id: str | None) -> str:
+            return "" if file_id is None else str(self.files[file_id])
+
+        recordings = [
+            Recording(
+                recording_file=get_location(r["recording"]),
+                label_file=get_location(r["labels"]),
+                calibration_file=get_location(r["calibration"]),
+                # this is empty if the user hasn't entered it, or if it's an EDF file
+                sampling_rate=r["samplingRate"] or 0.0,
+            )
+            for r in request["recordings"]
+        ]
+        save_recording_list(str(path), recordings)
+        return path.name
+
     def get_sample(self, _: dict) -> dict:
         # use the same date every time, so that unsaved labels can be restored
         folder = self.page / "sample"
@@ -285,7 +420,7 @@ class Server(ThreadingHTTPServer):
             # free the memory used by the last one
             self.scoring = None
             session = open_recording(self.parse_open_request(request), send)
-            self.scoring = AutomaticScoring(session)
+            self.scoring = AutomaticScoring(session, self.models)
 
     def get_scoring(self) -> AutomaticScoring:
         if self.scoring is None:
@@ -296,7 +431,7 @@ class Server(ThreadingHTTPServer):
     # reports the proportion that's done. They return the output, which can contain arrays.
 
     def open_model(self, file: dict, _: Callable) -> dict:
-        return self.get_scoring().open_model(self.files[file["id"]])
+        return self.models.open(self.files[file["id"]])
 
     def open_calibration(self, file: dict, _: Callable) -> dict:
         return self.get_scoring().open_calibration(self.files[file["id"]])
@@ -306,6 +441,29 @@ class Server(ThreadingHTTPServer):
 
     def score(self, request: dict, on_progress: Callable) -> dict:
         return self.get_scoring().score(request, on_progress)
+
+    def score_file(self, request: dict, on_progress: Callable) -> dict:
+        """Score a recording and save its labels, without opening it in the page"""
+        label_file = self.files[request["labels"]["id"]]
+        exists = label_file.is_file()
+        if exists and not request["canReplace"]:
+            raise ValueError("The label file already exists. Try again to replace it.")
+        files = {
+            "recording": request["recording"]["id"],
+            "labels": request["labels"]["id"] if exists else None,
+        }
+        parsed = FileScoringRequest(
+            recording=self.parse_open_request(request | files),
+            label_file=label_file,
+            calibration_file=self.files[request["calibration"]["id"]],
+            model_id=request["modelId"],
+            options=ScoringOptions(
+                request["onlyOverwriteUndefined"], request["minBoutLength"]
+            ),
+            save_confidence=request["saveConfidence"],
+        )
+        with self.open_lock:
+            return score_file(parsed, self.models, on_progress)
 
     def read_labels(self, file: dict, _: Callable) -> dict:
         return {"labels": read_labels(self.files[file["id"]])[0]}
@@ -346,7 +504,7 @@ class Server(ThreadingHTTPServer):
             brain_state_set=_parse_brain_states(config["brain_states"]),
             emg_filter=EMGFilter(**config["emg_filter"]),
             epochs_to_show=config["epochs_to_show"],
-            # training doesn't use this
+            # only for plotting
             block_size=request.get("blockSize", 0),
         )
 
@@ -356,6 +514,11 @@ ACTIONS = {
     "/api/choose-folder": Server.choose_folder,
     "/api/choose-save-location": Server.choose_save_location,
     "/api/label-location": Server.get_label_location,
+    "/api/default-label-files": Server.get_default_label_files,
+    "/api/choose-label-file": Server.choose_label_file,
+    "/api/check-label-files": Server.check_label_files,
+    "/api/open-recording-list": Server.open_recording_list,
+    "/api/save-recording-list": Server.save_recording_list,
     "/api/sample": Server.get_sample,
     "/api/included-model": Server.get_included_model,
     "/api/channels": Server.read_channels,
@@ -364,13 +527,14 @@ ACTIONS = {
     "/api/store-config": Server.store_config,
     "/api/open-link": Server.open_link,
 }
-# These have the same names as in web/src/worker/protocol.ts, except for read-labels. The hosted app
-# doesn't need the worker for that.
+# These have the same names as in web/src/worker/protocol.ts, except for two. The hosted app doesn't
+# need the worker for read-labels, and can't do score-file (see web/src/batch.ts).
 TASKS = {
     "/api/task/open-model": Server.open_model,
     "/api/task/open-calibration": Server.open_calibration,
     "/api/task/create-calibration": Server.create_calibration,
     "/api/task/score": Server.score,
+    "/api/task/score-file": Server.score_file,
     "/api/task/read-labels": Server.read_labels,
     "/api/task/prepare-training": Server.prepare_training,
     "/api/task/process-recording": Server.process_recording,
@@ -445,6 +609,7 @@ class Handler(BaseHTTPRequestHandler):
         if name == "":
             # the page loses its list of recordings when it's reloaded
             self.server.training = ModelTraining()
+            self.server.models = Models()
             self.respond(self.make_page(), "text/html; charset=utf-8")
             return
         path = (self.server.page / name).resolve()

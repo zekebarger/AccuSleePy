@@ -21,6 +21,8 @@ export interface LocalFile {
   lastModified: number
   /** which folder it's in, starting with the name of the one that the user chose */
   folder?: string
+  /** This is only here if it might not exist, like a file that we're going to create. */
+  exists?: boolean
 }
 
 /** Send a request to Python, and get the response. */

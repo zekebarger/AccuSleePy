@@ -17,10 +17,17 @@ import accusleepy.window.server
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.classification import score_recording
 from accusleepy.constants import UNDEFINED_LABEL
-from accusleepy.fileio import EMGFilter, load_config
+from accusleepy.fileio import (
+    EMGFilter,
+    Recording,
+    load_config,
+    load_recording_list,
+    save_recording_list,
+)
 from accusleepy.model_file import write_model_file
 from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
+from accusleepy.services import LoadedModel, score_recording_list
 from accusleepy.session import RecordingSession
 from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import ConfigFile, Storage, write_file
@@ -561,7 +568,7 @@ def test_calibration_file(client, recording, tmp_path):
 
     pd.DataFrame(columns).head(10).to_csv(path, index=False)
     message = client.run_task("open-calibration", {"id": client.choose(path)})
-    assert message.startswith("This file has 10 rows")
+    assert message.startswith("The calibration file has 10 rows")
     message = client.run_task("open-calibration", {"id": client.choose(recording)})
     assert message.startswith('There is no "mixture_mean" column')
 
@@ -685,7 +692,7 @@ def test_identify_files(client, training_folder):
     extra.unlink()
     n_samples = N_EPOCHS * 4 * SAMPLING_RATE * EPOCH_LENGTH
     recording = {"edf": None, "nSamples": n_samples, "problem": None}
-    expected = [recording, "labels", None, None]
+    expected = [recording, "labels", "calibration", None]
     assert client.call("identify-files", {"ids": ids}) == (200, expected)
 
 
@@ -797,3 +804,249 @@ def test_cancel_training(client, server, training_folder):
     while model_lock.locked() and time.monotonic() - start < 10:
         time.sleep(0.01)
     assert not model_lock.locked()
+
+
+@pytest.fixture
+def calibration(client, recording, tmp_path):
+    """Create a calibration file from the recording"""
+    client.open(recording)
+    output = client.run_task("create-calibration", LABELS)
+    path = tmp_path / "calibration.csv"
+    columns = {"mixture_mean": output["means"], "mixture_sd": output["sds"]}
+    pd.DataFrame(columns).to_csv(path, index=False)
+    return path
+
+
+@pytest.fixture
+def score_file(client, recording, calibration, model):
+    """Score the recording and save its labels, without opening it"""
+    model_id = client.run_task("open-model", {"id": client.choose(model)})["id"]
+
+    def run(labels, **options):
+        request = {
+            "recording": {"id": client.choose(recording)},
+            "labels": {"id": client.server.files.add(labels)},
+            "calibration": {"id": client.choose(calibration)},
+            "modelId": model_id,
+            "samplingRate": SAMPLING_RATE,
+            "channels": None,
+            "epochLength": EPOCH_LENGTH,
+            "config": CONFIG,
+            "onlyOverwriteUndefined": False,
+            "minBoutLength": EPOCH_LENGTH,
+            "saveConfidence": True,
+            "canReplace": False,
+            **options,
+        }
+        return client.run_task("score-file", request)
+
+    return run
+
+
+@pytest.mark.parametrize("only_undefined", [False, True])
+@pytest.mark.parametrize("save_confidence", [False, True])
+def test_score_file(
+    score_file,
+    recording,
+    calibration,
+    model,
+    tmp_path,
+    only_undefined,
+    save_confidence,
+):
+    """The label file should be the same as the Qt app's, including labels that were there before"""
+    paths = [tmp_path / "window.csv", tmp_path / "qt.csv"]
+    for path in paths:
+        columns = {"brain_state": [2] * 10 + [-1] * (N_EPOCHS - 10)}
+        pd.DataFrame(columns).to_csv(path, index=False)
+    output = score_file(
+        paths[0],
+        onlyOverwriteUndefined=only_undefined,
+        saveConfidence=save_confidence,
+        minBoutLength=2 * EPOCH_LENGTH,
+        canReplace=True,
+    )
+    result = score_recording_list(
+        [Recording(1, str(recording), str(paths[1]), str(calibration), SAMPLING_RATE)],
+        LoadedModel(load_model(str(model))[0], EPOCH_LENGTH, 9),
+        EPOCH_LENGTH,
+        only_undefined,
+        save_confidence,
+        2 * EPOCH_LENGTH,
+        BRAIN_STATE_SET,
+        EMGFilter(**CONFIG["emg_filter"]),
+    )
+    assert result.success and not result.warnings
+    window, qt = (pd.read_csv(path) for path in paths)
+    assert output["warnings"] == []
+    np.testing.assert_array_equal(output["labels"], window["brain_state"])
+    pd.testing.assert_frame_equal(window, qt, atol=1e-3)
+    assert ("confidence_score" in window) == save_confidence
+
+
+def test_score_file_problems(score_file, calibration, recording, tmp_path):
+    """Explain the problem, and never change the label file"""
+    labels = tmp_path / "labels.csv"
+    assert len(score_file(labels)["labels"]) == N_EPOCHS
+    contents = labels.read_bytes()
+    assert score_file(labels).startswith("The label file already exists")
+    message = score_file(labels, epochLength=8, canReplace=True)
+    assert message.startswith("The label file has 30 epochs, but the recording has 15")
+    message = score_file(labels, samplingRate=80, canReplace=True)
+    assert message.startswith("The EMG sampling rate must be higher than 100 Hz")
+    pd.read_csv(calibration).head(10).to_csv(calibration, index=False)
+    message = score_file(labels, canReplace=True)
+    assert message.startswith("The calibration file has 10 rows")
+    message = score_file(tmp_path / "missing" / "labels.csv")
+    assert message == "The folder for the label file doesn't exist."
+    assert labels.read_bytes() == contents
+    # this would be a serious mistake
+    signals = recording.read_bytes()
+    assert score_file(recording, canReplace=True).startswith("Label file: ")
+    assert recording.read_bytes() == signals
+
+
+def test_score_empty_signals(score_file, recording, signals, tmp_path):
+    empty = np.zeros(signals.shape[1], np.float32)
+    labels = tmp_path / "labels.csv"
+    pd.DataFrame({"eeg": empty, "emg": signals[1]}).to_parquet(recording)
+    assert score_file(labels).startswith("The EEG is empty")
+    assert not labels.exists()
+
+
+def test_cancel_scoring_file(client, server, score_file, monkeypatch, tmp_path):
+    """The label file only changes if everything else is finished"""
+    labels = tmp_path / "labels.csv"
+    labels.write_text("brain_state\n" + "-1\n" * N_EPOCHS)
+    contents = labels.read_bytes()
+    fractions = []
+
+    def on_progress(fraction):
+        fractions.append(fraction)
+        if fraction > 0.9:
+            # the page closed the connection while the model was running
+            raise ConnectionError
+
+    function = accusleepy.window.server.score_file
+    monkeypatch.setattr(
+        accusleepy.window.server,
+        "score_file",
+        lambda request, models, _: function(request, models, on_progress),
+    )
+    # nothing is sent after that, not even an error message
+    monkeypatch.setattr(
+        client,
+        "run_task",
+        lambda name, value: client.get_messages(f"task/{name}", value),
+    )
+    assert score_file(labels, canReplace=True) == ([], {})
+    assert fractions == sorted(fractions)
+    assert fractions[-1] > 0.9
+    assert labels.read_bytes() == contents
+    assert not server.open_lock.locked()
+
+
+def test_score_file_read_only(score_file, tmp_path):
+    labels = tmp_path / "labels.csv"
+    pd.DataFrame({"brain_state": [-1] * N_EPOCHS}).to_csv(labels, index=False)
+    labels.chmod(0o444)
+    message = score_file(labels, canReplace=True)
+    assert message == "labels.csv can't be changed, because it's read-only"
+
+
+def test_label_files(client, server, recording, tmp_path):
+    """Suggest a name, or let the user choose one, before the file exists"""
+    file_id = client.choose(recording)
+    _, [file] = client.call("default-label-files", {"ids": [file_id]})
+    assert (file["name"], file["exists"]) == ("recording_labels.csv", False)
+    path = tmp_path / "recording_labels.csv"
+    path.write_text("brain_state,notes\n1,abc\n")
+    # it's still the same file
+    _, [found] = client.call("default-label-files", {"ids": [file_id]})
+    assert (found["id"], found["exists"]) == (file["id"], True)
+    assert client.choose(path) == file["id"]
+    _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
+    assert status == {"exists": True, "hasOtherColumns": True}
+
+    options = {"recording": file_id, "suggestedName": "recording_labels.csv"}
+    assert client.call("choose-label-file", options) == (200, None)
+    assert server.dialogs.calls[-1] == (str(tmp_path), "recording_labels.csv")
+    server.dialogs.save_location = tmp_path / "new.csv"
+    _, file = client.call("choose-label-file", options)
+    assert (file["name"], file["exists"]) == ("new.csv", False)
+    _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
+    assert status == {"exists": False, "hasOtherColumns": False}
+
+
+def test_recording_lists(client, server, training_folder, tmp_path):
+    """Open a list from the Qt interface, and save it in the same format"""
+    folders = [training_folder / name for name in ("Day1", "Day2")]
+    recordings = [
+        Recording(
+            1,
+            str(folder / "recording.parquet"),
+            str(folder / "new.csv"),
+            str(training_folder / "Day1" / "calibration.csv"),
+            SAMPLING_RATE,
+        )
+        for folder in folders
+    ]
+    recordings.append(Recording(3, str(folders[0] / "missing.csv")))
+    recordings.append(Recording(4))
+    path = tmp_path / "list.json"
+    save_recording_list(str(path), recordings)
+    status, opened = client.call("open-recording-list", {"id": client.choose(path)})
+    assert status == 200
+    assert opened["nEmpty"] == 1
+    assert str(training_folder.parent) not in json.dumps(opened)
+    first, second, third = opened["recordings"]
+    assert [
+        (row["recording"]["folder"], row["recording"]["exists"])
+        for row in opened["recordings"]
+    ] == [("data/Day1", True), ("data/Day2", True), ("data/Day1", False)]
+    assert (second["labels"]["name"], second["labels"]["exists"]) == ("new.csv", False)
+    assert first["calibration"] == second["calibration"]
+    assert first["calibration"]["exists"]
+    assert first["samplingRate"] == SAMPLING_RATE
+    assert (third["labels"], third["calibration"]) == (None, None)
+
+    def get_id(file):
+        return file and file["id"]
+
+    files = ("recording", "labels", "calibration")
+    request = {
+        "suggestedName": "recordings.json",
+        "recordings": [
+            {name: get_id(row[name]) for name in files}
+            | {"samplingRate": row["samplingRate"] or None}
+            for row in opened["recordings"]
+        ],
+    }
+    assert client.call("save-recording-list", request) == (200, None)
+    server.dialogs.save_location = tmp_path / "saved.json"
+    assert client.call("save-recording-list", request) == (200, "saved.json")
+    saved = load_recording_list(str(tmp_path / "saved.json"))
+    for old, new in zip(recordings, saved, strict=False):
+        old.name = new.name
+        assert old == new
+    assert len(saved) == 3
+
+
+@pytest.mark.parametrize(
+    "contents",
+    ["", "{", "[]", "{}", '{"recording_list": [{"a": 1}]}', '{"recording_list": [1]}'],
+)
+def test_damaged_recording_list(client, tmp_path, contents):
+    path = tmp_path / "list.json"
+    path.write_text(contents)
+    status, response = client.call("open-recording-list", {"id": client.choose(path)})
+    assert status == 500
+    message = "list.json isn't a list of recordings from AccuSleePy."
+    assert response["message"] == message
+
+
+def test_empty_recording_list(client, tmp_path):
+    path = tmp_path / "list.json"
+    save_recording_list(str(path), [Recording()])
+    _, opened = client.call("open-recording-list", {"id": client.choose(path)})
+    assert opened == {"recordings": [], "nEmpty": 1}

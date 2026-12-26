@@ -293,13 +293,16 @@ def _check_columns(names: list[str]) -> str | None:
     return None
 
 
-def identify_file(path: Path) -> RecordingSummary | Literal["labels"] | None:
+def identify_file(
+    path: Path,
+) -> RecordingSummary | Literal["labels", "calibration"] | None:
     """Find out what a file is from its contents, since names aren't reliable
 
     The hosted web app's version of this is in web/src/matching.ts.
 
     :param path: location of the file
-    :return: information about a recording, "labels", or None if it's something else
+    :return: information about a recording, "labels", "calibration", or None if it's something
+        else
     """
     # don't read every file in a folder
     if path.suffix.lower() not in RECORDING_EXTENSIONS:
@@ -326,4 +329,6 @@ def identify_file(path: Path) -> RecordingSummary | Literal["labels"] | None:
         return None
     if _has_column(names, SIGNAL_COLUMNS):
         return RecordingSummary(problem=_check_columns(names))
-    return "labels" if _has_column(names, (c.BRAIN_STATE_COL,)) else None
+    if _has_column(names, (c.BRAIN_STATE_COL,)):
+        return "labels"
+    return "calibration" if _has_column(names, (c.MIXTURE_MEAN_COL,)) else None

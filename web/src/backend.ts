@@ -37,8 +37,8 @@ export interface RecordingSummary {
   problem: string | null
 }
 
-/** Information about a recording, "labels", or null if it's something else */
-export type FileContents = RecordingSummary | 'labels' | null
+/** Information about a recording, what other kind of file it is, or null if it's something else */
+export type FileContents = RecordingSummary | 'labels' | 'calibration' | null
 
 /** One of the files that the user chose, possibly by choosing a folder */
 export interface ChosenFile {

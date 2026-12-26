@@ -4,6 +4,16 @@ export function getElement<T extends HTMLElement>(id: string): T {
 }
 
 /**
+ * Change the text of a button, if it's different.
+ *
+ * Clicking a button while a field is focused can update the button before the mouse is
+ * released. WebKit ignores the click if the text was replaced, even with the same text.
+ */
+export function setButtonText(button: HTMLButtonElement, text: string): void {
+  if (button.textContent !== text) button.textContent = text
+}
+
+/**
  * Open a dialog after a button is clicked.
  *
  * Closing a dialog moves the focus back to where it was. If that's a button that was
@@ -33,6 +43,64 @@ export function clearFocusWhenDialogsClose(): void {
     },
     true,
   )
+}
+
+const getConfirmation = () => getElement<HTMLDialogElement>('confirm')
+
+/**
+ * Ask the user to choose between two options. The first one should be safe.
+ *
+ * @param items shown as a list below the text
+ * @returns whether they chose the second option
+ */
+export function confirmChoice(
+  title: string,
+  text: string,
+  options: [string, string],
+  items: string[] = [],
+): Promise<boolean> {
+  const dialog = getConfirmation()
+  dialog.querySelector('h2')!.textContent = title
+  dialog.querySelector('p')!.textContent = text
+  const list = dialog.querySelector('ul')!
+  list.hidden = items.length === 0
+  list.replaceChildren(...items.map(createListItem))
+  const buttons = dialog.querySelectorAll('button')
+  return new Promise((resolve) => {
+    let confirmed = false
+    buttons.forEach((button, i) => {
+      button.textContent = options[i]
+      button.onclick = () => {
+        confirmed = i === 1
+        dialog.close()
+      }
+    })
+    dialog.addEventListener('close', () => resolve(confirmed), { once: true })
+    dialog.showModal()
+  })
+}
+
+/** Stop asking, as if the user chose the first option. */
+export const closeConfirmation = (): void => getConfirmation().close()
+
+export function createListItem(text: string): HTMLLIElement {
+  const item = document.createElement('li')
+  item.textContent = text
+  return item
+}
+
+/**
+ * Update an element that has a description of what's happening, and a progress bar.
+ *
+ * @param fraction null if the duration is unknown
+ */
+export function updateProgress(element: HTMLElement, text: string, fraction: number | null): void {
+  const label = element.querySelector('span')!
+  // changing this only when necessary avoids repeating it to screen readers
+  if (label.textContent !== text) label.textContent = text
+  const bar = element.querySelector('progress')!
+  if (fraction === null) bar.removeAttribute('value')
+  else bar.value = fraction
 }
 
 /** Display the name of a file. Long names are cut off, so the full name is in a tooltip. */

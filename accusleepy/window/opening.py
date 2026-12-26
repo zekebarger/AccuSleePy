@@ -26,6 +26,15 @@ SCALE_MARGIN = 2.2
 # how often to report progress, in seconds
 PROGRESS_INTERVAL = 0.05
 
+# When each stage of processing a recording for a model starts, and how long it takes, as a
+# proportion of the total. These are the same as in web/src/worker/worker.ts.
+PROCESSING_STAGES = {
+    "read": (0, 0.2),
+    "resample": (0.2, 0.1),
+    "spectrogram": (0.3, 0.6),
+    "emg": (0.9, 0.1),
+}
+
 logger = logging.getLogger(__name__)
 
 # sends the page a message, and an array that belongs to it
@@ -104,8 +113,8 @@ def describe_error(error: Exception) -> str:
     return f"Something went wrong ({type(error).__name__}: {error})"
 
 
-def _read(description: str, read: Callable, *args):
-    """Call a function that reads a file, and mention which file has a problem"""
+def explain_errors(description: str, read: Callable, *args):
+    """Call a function that uses a file, and mention which file has a problem"""
     try:
         return read(*args)
     except ConnectionError:
@@ -152,18 +161,20 @@ def _describe_signal(signal: np.ndarray, n_epochs: int) -> dict:
 
 
 def prepare_signals(
-    request: OpenRequest, stages: Stages, for_training: bool = False
+    request: OpenRequest, stages: Stages, for_model: bool = False
 ) -> PreparedSignals:
     """Read a recording and its labels, and make sure that every epoch has the same length
 
     Problems that the user can fix are raised as ValueErrors with an explanation.
+
+    :param for_model: whether the recording is only going to be used with a model
     """
     # read the labels first, since they're small and might have errors
     label_file = None
     if request.labels is not None:
-        label_file = _read("Label file", read_labels, request.labels)
+        label_file = explain_errors("Label file", read_labels, request.labels)
     stages.start("read")
-    recording = _read(
+    recording = explain_errors(
         "Recording", read_recording, request.recording, request.channels, stages.update
     )
     warnings = recording.warnings
@@ -182,23 +193,21 @@ def prepare_signals(
         request.epoch_length,
         request.brain_state_set,
         request.emg_filter,
-        # this is for the plots. Training has its own requirement.
-        min_epochs=0 if for_training else request.epochs_to_show,
-        uses_model=for_training,
+        # the plots need more than one
+        min_epochs=1 if for_model else request.epochs_to_show,
+        uses_model=for_model,
     )
     confidence = None
     if label_file is None:
         labels = np.full(session.n_epochs, UNDEFINED_LABEL, dtype=np.int8)
     else:
         labels, confidence = label_file
-        if for_training:
-            # these don't affect training, so it doesn't matter if they're invalid
+        if for_model:
+            # models don't use these, so it doesn't matter if they're invalid
             confidence = None
         labels, confidence, message = session.check_labels(labels, confidence)
         if message:
             warnings.append(message)
-    if for_training:
-        session.check_label_counts(labels)
 
     # the sampling rates might change slightly, so that epochs have equal lengths
     if session.eeg.sampling_rate != rates[0] or session.emg.sampling_rate != rates[1]:
@@ -219,6 +228,38 @@ def prepare_signals(
         confidence,
         warnings,
     )
+
+
+def process_for_model(
+    request: OpenRequest,
+    on_progress: Callable[[float], object],
+    needs_labels: bool = False,
+) -> PreparedSignals:
+    """Do everything that's necessary before using a recording with a model
+
+    The signals can be large, so they're gone when this is finished.
+
+    :param on_progress: called with the proportion that's done
+    :param needs_labels: whether there have to be enough labels for every brain state
+    """
+
+    def on_stage_progress(stage: str, fraction: float) -> None:
+        start, size = PROCESSING_STAGES[stage]
+        on_progress(start + size * fraction)
+
+    stages = Stages(on_stage_progress)
+    signals = prepare_signals(request, stages, for_model=True)
+    session = signals.session
+    if needs_labels:
+        session.check_label_counts(signals.labels)
+    # free each signal after using it
+    stages.start("spectrogram")
+    session.make_spectrogram(array_reader(signals.eeg), stages.update)
+    del signals.eeg
+    stages.start("emg")
+    session.make_emg_power(array_reader(signals.emg), stages.update)
+    del signals.emg
+    return signals
 
 
 def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:

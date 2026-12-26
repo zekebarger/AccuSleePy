@@ -1,6 +1,7 @@
 import './style.css'
 import { AutomaticScoringDialog } from './automatic'
 import type { AppOpenRequest, Backend } from './backend'
+import { BatchScreen } from './batch'
 import { ChannelPicker } from './channels'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
 import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
@@ -43,6 +44,7 @@ const progressText = progress.querySelector('span')!
 const errorText = getElement('error')
 const guide = getElement<HTMLDialogElement>('guide')
 const training = getElement('training')
+const batch = getElement('batch')
 
 /** Keys in local storage that are set after the user dismisses these messages */
 const WELCOME_KEY = 'accusleepy.welcome-dismissed'
@@ -61,10 +63,18 @@ if (isLocal()) {
     'calibration-file',
     'add-files',
     'add-folder',
+    'batch-add-files',
+    'batch-add-folder',
+    'batch-model-file',
+    'open-list',
   ]
   connectLocalPage(
     fileInputs.map((id) => getElement<HTMLInputElement>(id)),
-    (error) => (training.hidden ? showError : showTrainingError)(error.message),
+    ({ message }) => {
+      if (!training.hidden) trainingScreen.showError(message)
+      else if (!batch.hidden) batchScreen?.showError(message)
+      else showError(message)
+    },
   )
   connectDrops()
 }
@@ -84,10 +94,6 @@ function showError(message: string): void {
   errorText.hidden = false
   progress.hidden = true
   fieldset.disabled = false
-}
-
-function showTrainingError(message: string): void {
-  trainingScreen.showError(message)
 }
 
 /** @param fraction null if the duration is unknown */
@@ -311,6 +317,7 @@ const settings = new SettingsDialog(config, (newConfig) => {
   }
   config = newConfig
   trainingScreen.setConfig(newConfig)
+  batchScreen?.setConfig(newConfig)
 })
 for (const button of document.querySelectorAll('[data-settings]')) {
   button.addEventListener('click', () => settings.open())
@@ -325,6 +332,20 @@ getElement('open-training').addEventListener('click', () => {
   training.hidden = false
   scrollTo(0, 0)
   trainingScreen.open(samplingRateInput.value)
+})
+
+// browsers can't save labels next to recordings
+const batchScreen = isLocal()
+  ? new BatchScreen(backend, config, () => {
+      batch.hidden = true
+      start.hidden = false
+    })
+  : null
+getElement('open-batch').addEventListener('click', () => {
+  start.hidden = true
+  batch.hidden = false
+  scrollTo(0, 0)
+  batchScreen?.open(samplingRateInput.value)
 })
 
 for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {

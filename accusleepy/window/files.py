@@ -12,12 +12,17 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+def check_writable(path: Path) -> None:
+    """Make sure that a file isn't read-only, if it exists"""
+    if path.exists() and not os.access(path, os.W_OK):
+        raise PermissionError(f"{path.name} can't be changed, because it's read-only")
+
+
 def write_file(path: Path, contents: bytes) -> None:
     """Replace a file, without damaging the old one if something goes wrong"""
     # otherwise, this would replace a link instead of the file it refers to
     path = path.resolve()
-    if path.exists() and not os.access(path, os.W_OK):
-        raise PermissionError(f"{path.name} can't be changed, because it's read-only")
+    check_writable(path)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(descriptor, "wb") as f:
@@ -33,17 +38,21 @@ def write_file(path: Path, contents: bytes) -> None:
 
 
 class ChosenFiles:
-    """Files that the user chose in a dialog
+    """Files that the user chose in a dialog, or that are related to one of those
 
     The page refers to them by ID, so it can't use any others.
     """
 
     def __init__(self):
         self._paths: dict[str, Path] = {}
+        self._ids: dict[Path, str] = {}
 
     def add(self, path: Path) -> str:
-        """Let the page use a file, and get its ID"""
-        file_id = secrets.token_urlsafe(16)
+        """Let the page use a file, and get its ID
+
+        This is always the same for the same file, so the page can tell if it's used twice.
+        """
+        file_id = self._ids.setdefault(path.resolve(), secrets.token_urlsafe(16))
         self._paths[file_id] = path
         return file_id
 
