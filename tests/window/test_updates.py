@@ -28,6 +28,8 @@ def installed(monkeypatch):
     monkeypatch.setattr(updates, "_get_installer", lambda: "pip")
     monkeypatch.setattr(updates, "_get_gpu_version", lambda: None)
     monkeypatch.setattr(updates.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(updates, "_is_externally_managed", lambda: False)
+    monkeypatch.setattr(updates, "_is_writable", lambda _: True)
 
 
 @pytest.mark.parametrize(
@@ -67,6 +69,7 @@ def test_check(installed, version, is_newer):
         assert update["version"] == version
         assert update["releaseNotes"].endswith("/releases/tag/v1.10.0")
         assert update["command"] == 'python -m pip install "accusleepy==1.10.0"'
+        assert update["canInstall"]
 
 
 def test_check_in_background(installed):
@@ -107,6 +110,8 @@ def test_keep_gpu_support(installed, monkeypatch):
     update = Updates(lambda: [make_file("2.0.0")]).check()
     assert update["command"].endswith('"accusleepy==2.0.0" "torch==2.13.0+cu126"')
     assert "supports GPUs" in update["instructions"]
+    # pip fails if this isn't possible, and that happens before anything changes
+    assert update["canInstall"]
 
 
 @pytest.mark.parametrize(
@@ -126,6 +131,7 @@ def test_gpu_version(monkeypatch, version, expected):
         ("uv", True, "uv pip install"),
         ("uv", False, "uv pip install"),
         ("poetry", True, None),
+        ("pipx", True, None),
         ("", False, None),
     ],
 )
@@ -133,14 +139,40 @@ def test_installers(installed, monkeypatch, installer, has_pip, command):
     monkeypatch.setattr(updates, "_get_installer", lambda: installer)
     spec = object() if has_pip else None
     monkeypatch.setattr(updates.importlib.util, "find_spec", lambda _: spec)
-    actual = updates.explain_update("2.0.0")["command"]
-    assert actual == (command and f'{command} "accusleepy==2.0.0"')
+    update = updates.explain_update("2.0.0")
+    assert update["command"] == (command and f'{command} "accusleepy==2.0.0"')
+    # the app can only use pip
+    assert update["canInstall"] == (command == "python -m pip install")
+    if not update["canInstall"]:
+        assert "can't update itself, because" in update["instructions"]
+
+
+def test_managed_environment(installed, monkeypatch):
+    monkeypatch.setattr(updates, "_is_externally_managed", lambda: True)
+    update = updates.explain_update("2.0.0")
+    assert not update["canInstall"]
+    assert "your operating system manages" in update["instructions"]
+    assert "--break-system-packages" in update["command"]
+
+
+def test_read_only_folder(installed, monkeypatch):
+    monkeypatch.setattr(updates, "_is_writable", lambda _: False)
+    update = updates.explain_update("2.0.0")
+    assert not update["canInstall"]
+    assert "isn't allowed to change the folder" in update["instructions"]
+
+
+def test_is_writable(tmp_path):
+    assert updates._is_writable(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+    assert not updates._is_writable(tmp_path / "missing")
 
 
 def test_repository(installed, monkeypatch):
     monkeypatch.setattr(updates, "is_repository", lambda: True)
     explanation = updates.explain_update("2.0.0")
     assert explanation["command"] is None
+    assert not explanation["canInstall"]
     assert "git" in explanation["instructions"]
 
 

@@ -42,6 +42,7 @@ from accusleepy.recording_reader import (
     read_labels,
 )
 from accusleepy.window.files import ChosenFiles, ConfigFile, Storage, write_file
+from accusleepy.window.installation import Installation
 from accusleepy.window.opening import (
     PROGRESS_INTERVAL,
     OpenRequest,
@@ -95,7 +96,7 @@ def _parse_brain_states(brain_states: list[dict]) -> BrainStateSet:
 
 
 class Dialogs(Protocol):
-    """The system's file dialogs"""
+    """The window, and the system's file dialogs"""
 
     def choose_files(
         self, folder: str, extensions: list[str], multiple: bool
@@ -104,6 +105,9 @@ class Dialogs(Protocol):
 
     def choose_save_location(self, folder: str, suggested_name: str) -> Path | None:
         """Ask where to save a file. The result is None if the user cancels."""
+
+    def close(self) -> bool:
+        """Close the window. The result is False if the user wants to keep it open."""
 
 
 class Server(ThreadingHTTPServer):
@@ -118,6 +122,7 @@ class Server(ThreadingHTTPServer):
         storage: Storage,
         config: ConfigFile,
         updates: Updates,
+        installation: Installation,
     ):
         """Choose an unused port
 
@@ -126,6 +131,7 @@ class Server(ThreadingHTTPServer):
         :param storage: where to keep unsaved labels, and what the page remembers
         :param config: where to keep the settings
         :param updates: checks for new versions
+        :param installation: installs them
         """
         super().__init__(("127.0.0.1", 0), Handler)
         self.page = page.resolve()
@@ -133,6 +139,9 @@ class Server(ThreadingHTTPServer):
         self.storage = storage
         self.config = config
         self.updates = updates
+        self.installation = installation
+        # whether to install the update that was downloaded, after the window closes
+        self.should_install = False
         self.files = ChosenFiles()
         self.save_files = ChosenFiles()
         self.folder = ""  # where the user last opened a file
@@ -392,6 +401,21 @@ class Server(ThreadingHTTPServer):
     def check_for_updates(self, _: None) -> dict | None:
         return self.updates.check()
 
+    def get_update_result(self, _: None) -> dict | None:
+        return self.installation.take_result()
+
+    def install_update(self, _: None) -> bool:
+        """Close the window, and then install the update that was downloaded
+
+        :return: whether that's happening. If not, the user wanted to keep the window open.
+        """
+        if not self.installation.is_ready():
+            raise ValueError("The update hasn't been downloaded yet")
+        # this has to be first, since the app can stop as soon as the window closes
+        self.should_install = True
+        self.should_install = self.dialogs.close()
+        return self.should_install
+
     def open_link(self, request: dict) -> None:
         if urlsplit(request["url"]).scheme == "https":
             webbrowser.open(request["url"])
@@ -485,6 +509,13 @@ class Server(ThreadingHTTPServer):
         )
         return self.training.train(parsed, on_progress)
 
+    def download_update(self, _: None, on_progress: Callable) -> dict:
+        update = self.updates.get()
+        if update is None or not update["canInstall"]:
+            raise ValueError("There isn't an update that AccuSleePy can install")
+        self.installation.download(update["version"], on_progress)
+        return {}
+
     def parse_open_request(self, request: dict) -> OpenRequest:
         config = request["config"]
         channels = request["channels"]
@@ -518,11 +549,14 @@ ACTIONS = {
     "/api/store-config": Server.store_config,
     "/api/update": Server.get_update,
     "/api/check-for-updates": Server.check_for_updates,
+    "/api/update-result": Server.get_update_result,
+    "/api/install-update": Server.install_update,
     "/api/open-link": Server.open_link,
 }
-# These have the same names as in web/src/worker/protocol.ts, except for three. The hosted app doesn't
+# These have the same names as in web/src/worker/protocol.ts, except for four. The hosted app doesn't
 # need the worker for read-labels, and can't save files next to recordings, so it doesn't have
-# score-file (see web/src/batch.ts) or create-calibration-file (see web/src/workspace.ts).
+# score-file (see web/src/batch.ts) or create-calibration-file (see web/src/workspace.ts). It's always
+# the latest version, so it doesn't have download-update (see web/src/updates.ts) either.
 TASKS = {
     "/api/task/open-model": Server.open_model,
     "/api/task/open-calibration": Server.open_calibration,
@@ -534,6 +568,7 @@ TASKS = {
     "/api/task/prepare-training": Server.prepare_training,
     "/api/task/process-recording": Server.process_recording,
     "/api/task/train": Server.train,
+    "/api/task/download-update": Server.download_update,
 }
 OPEN_PATH = "/api/open"
 SAVE_PATH = "/api/save/"

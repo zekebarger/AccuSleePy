@@ -77,3 +77,9 @@ jobs:
       run: |
         if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
         ${{ matrix.command }} tests/window/check.py recording.parquet --installed ${{ matrix.arguments }}
+
+    # this replaces the package, so it has to be last
+    - name: Check that it can update itself
+      run: |
+        if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
+        ${{ matrix.command }} tests/window/check_update.py dist/*.whl ${{ matrix.arguments }}

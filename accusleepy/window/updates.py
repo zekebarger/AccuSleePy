@@ -1,6 +1,6 @@
 """Checks whether there's a newer version of AccuSleePy, and explains how to install it
 
-Nothing here installs anything.
+Nothing here installs anything. installation.py does that, if the user asks for it.
 """
 
 import importlib.metadata
@@ -9,6 +9,8 @@ import json
 import logging
 import ssl
 import sys
+import sysconfig
+import tempfile
 import threading
 import urllib.request
 from collections.abc import Callable
@@ -107,6 +109,9 @@ def find_latest(files: list[dict], python: str) -> Version | None:
 
 def _get_installer() -> str:
     """Get the name of the program that installed this package, or nothing if it's unknown"""
+    if (Path(sys.prefix) / "pipx_metadata.json").is_file():
+        # it uses pip, but needs to know about updates
+        return "pipx"
     try:
         distribution = importlib.metadata.distribution("accusleepy")
     except importlib.metadata.PackageNotFoundError:
@@ -127,41 +132,111 @@ def _get_gpu_version() -> str | None:
     return version if variant and variant != "cpu" else None
 
 
-def explain_update(version: str) -> dict:
-    """Explain how to install a version
+def _is_externally_managed() -> bool:
+    """Check whether pip refuses to change this environment, because the system uses it
 
-    :return: instructions, and the command to run, if there is one
+    https://packaging.python.org/en/latest/specifications/externally-managed-environments/
     """
+    if sys.prefix != sys.base_prefix:
+        return False
+    return (Path(sysconfig.get_path("stdlib")) / "EXTERNALLY-MANAGED").is_file()
+
+
+def _is_writable(folder: Path) -> bool:
+    # os.access() isn't reliable for folders on Windows
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
+
+
+def get_requirements(version: str) -> list[str]:
+    """Get what pip should install for a version
+
+    This includes the current version of PyTorch if it supports GPUs. Then, if the new version of
+    AccuSleePy needs another one, pip stops with an error instead of replacing it.
+    """
+    requirements = [f"accusleepy=={version}"]
+    gpu_version = _get_gpu_version()
+    if gpu_version is not None:
+        requirements.append(f"torch=={gpu_version}")
+    return requirements
+
+
+def get_command(version: str) -> str | None:
+    """Get the command for installing a version, or None if we don't know which one is right"""
     if is_repository():
-        return {
-            "instructions": "This is a copy of the repository, so use git to update it. Then, "
-            "install the dependencies and build the page again.",
-            "command": None,
-        }
+        return None
     installer = _get_installer()
     if installer == "uv":
         command = "uv pip install"
-    elif installer != "poetry" and importlib.util.find_spec("pip") is not None:
+    elif (
+        installer not in ("poetry", "pipx")
+        and importlib.util.find_spec("pip") is not None
+    ):
         command = "python -m pip install"
+        if _is_externally_managed():
+            # they needed this to install it the first time
+            command += " --break-system-packages"
     else:
+        return None
+    return " ".join([command, *(f'"{r}"' for r in get_requirements(version))])
+
+
+def _find_obstacle() -> str | None:
+    """Find out why it wouldn't be safe to update from the app, when there's a command for it"""
+    if _get_installer() == "uv":
+        return "it was installed with uv"
+    if _is_externally_managed():
+        return "your operating system manages this copy of Python"
+    if not _is_writable(Path(__file__).resolve().parents[2]):
+        return "it isn't allowed to change the folder that it's installed in"
+    return None
+
+
+def explain_update(version: str) -> dict:
+    """Explain how to install a version
+
+    :return: instructions, the command to run, if there is one, and whether the app can do it
+    """
+    if is_repository():
         return {
-            "instructions": "To update, use the same program that you installed AccuSleePy with.",
+            "instructions": "This is a copy of the repository, so AccuSleePy can't update itself. "
+            "Use git to update it. Then, install the dependencies and build the page again.",
             "command": None,
+            "canInstall": False,
         }
-    command += f' "accusleepy=={version}"'
-    instructions = (
-        "To update, copy this command, close AccuSleePy, and then run the command in the same "
-        "place where you start AccuSleePy."
+    command = get_command(version)
+    if command is None:
+        return {
+            "instructions": "AccuSleePy can't update itself, because it wasn't installed with pip. "
+            "To update, use the same program that you installed it with.",
+            "command": None,
+            "canInstall": False,
+        }
+    obstacle = _find_obstacle()
+    if obstacle is None:
+        instructions = "You can also update it yourself. To do that, "
+    else:
+        instructions = (
+            f"AccuSleePy can't update itself, because {obstacle}. To update, "
+        )
+    instructions += (
+        "copy this command, close AccuSleePy, and then run the command in the same place where "
+        "you start AccuSleePy."
     )
-    gpu_version = _get_gpu_version()
-    if gpu_version is not None:
-        command += f' "torch=={gpu_version}"'
+    if _get_gpu_version() is not None:
         instructions += (
-            " It keeps your version of PyTorch, which supports GPUs. If it says that the versions "
+            " This keeps your version of PyTorch, which supports GPUs. If pip says that the versions "
             "conflict, install a newer one from pytorch.org first, and then run the command "
             "without the part about torch."
         )
-    return {"instructions": instructions, "command": command}
+    return {
+        "instructions": instructions,
+        "command": command,
+        "canInstall": obstacle is None,
+    }
 
 
 class Updates:

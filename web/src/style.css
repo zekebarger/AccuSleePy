@@ -275,7 +275,11 @@ button.dismiss {
   background: var(--welcome-hover);
 }
 
-#update-command {
+#install-update {
+  margin-top: 10px;
+}
+
+.banner code {
   display: block;
   margin-top: 10px;
   padding: 8px 12px;

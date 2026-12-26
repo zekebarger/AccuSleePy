@@ -35,6 +35,7 @@ from accusleepy.services import (
 from accusleepy.session import RecordingSession
 from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import ConfigFile, Storage, write_file
+from accusleepy.window.installation import Installation
 from accusleepy.window.scoring import model_lock
 from accusleepy.window.server import Server
 from accusleepy.window.updates import Updates
@@ -65,12 +66,17 @@ LABELS = [1, 2] * (N_EPOCHS // 2)
 
 
 class FakeDialogs:
-    """Answers the file dialogs"""
+    """Answers the file dialogs, and acts like the window"""
 
     def __init__(self):
         self.files: list[Path] = []
         self.save_location: Path | None = None
         self.calls = []
+        # whether the user wants to close it, if there are unsaved changes
+        self.can_close = True
+
+    def close(self):
+        return self.can_close
 
     def choose_files(self, *args):
         self.calls.append(args)
@@ -171,7 +177,8 @@ def server(tmp_path):
     storage = Storage(tmp_path / "storage.json")
     config = ConfigFile(tmp_path / "config" / "config.json")
     # there aren't any releases, and this never contacts PyPI
-    server = Server(page, FakeDialogs(), storage, config, Updates(list))
+    installation = Installation(tmp_path / "update")
+    server = Server(page, FakeDialogs(), storage, config, Updates(list), installation)
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
     server.shutdown()
@@ -465,6 +472,44 @@ def test_updates(client, server, monkeypatch):
     status, error = client.call("check-for-updates")
     assert status == 500
     assert "internet connection. (offline)" in error["message"]
+
+
+def test_install_update(client, server, monkeypatch):
+    downloads = []
+
+    def download(version, on_progress):
+        on_progress(0.5)
+        downloads.append(version)
+
+    monkeypatch.setattr(server.installation, "download", download)
+    update = {"version": "1.1.0", "canInstall": False}
+    for value in (None, update):
+        monkeypatch.setattr(server.updates, "get", lambda value=value: value)
+        assert "There isn't an update" in client.run_task("download-update", None)
+    update["canInstall"] = True
+    status, error = client.call("install-update")
+    assert (status, error["message"][:10]) == (500, "The update")
+    assert client.run_task("download-update", None) == {}
+    assert downloads == ["1.1.0"]
+
+    monkeypatch.setattr(server.installation, "is_ready", lambda: True)
+    server.dialogs.can_close = False
+    assert client.call("install-update") == (200, False)
+    # closing the window later shouldn't install it
+    assert not server.should_install
+    server.dialogs.can_close = True
+    assert client.call("install-update") == (200, True)
+    assert server.should_install
+
+
+def test_update_result(client, server):
+    assert client.call("update-result") == (200, None)
+    server.installation.folder.mkdir()
+    plan = '{"status": "succeeded", "version": "1.1.0"}'
+    (server.installation.folder / "update.json").write_text(plan)
+    _, result = client.call("update-result")
+    assert result["text"] == "AccuSleePy was updated to version 1.1.0."
+    assert client.call("update-result") == (200, None)
 
 
 def test_channels(client, recording):

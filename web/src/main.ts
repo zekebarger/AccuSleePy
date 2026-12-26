@@ -359,7 +359,7 @@ if (isLocal()) {
     getElement('version').textContent = `Version ${version}`
     getElement('installed-version').textContent = `You have version ${version}.`
   }
-  connectUpdates()
+  connectUpdates(workspace)
   start.hidden = true
   workspace.show()
   if (configProblem !== null) workspace.showError(configProblem)

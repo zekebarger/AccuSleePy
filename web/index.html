@@ -127,9 +127,21 @@
 
     <!-- This is the first screen in the native window. In the hosted app, it's only for training. -->
     <main id="workspace" hidden>
+      <section id="update-result" class="banner local-only" aria-label="Last update" hidden>
+        <p></p>
+        <code class="command"></code>
+        <div class="log">
+          <p>The details are in this file:</p>
+          <code></code>
+        </div>
+        <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
+      </section>
       <section id="update" class="banner local-only" aria-labelledby="update-title" hidden>
         <h2 id="update-title">Version <span id="update-version"></span> is available</h2>
         <p><a id="update-notes">See what’s new</a></p>
+        <button type="button" id="install-update" aria-describedby="update-instructions">
+          Update and restart
+        </button>
         <p id="update-instructions"></p>
         <code id="update-command"></code>
         <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
@@ -859,6 +871,11 @@
         When AccuSleePy starts, it checks <a href="https://pypi.org/project/accusleepy/">PyPI</a> for a
         new version. This doesn’t send any information about you or your recordings, and nothing is
         installed automatically. You can turn it off in the “Updates” group in the settings.
+      </p>
+      <p class="local-only">
+        If there’s a new version, “Update and restart” uses pip to download it. This tells PyPI which
+        operating system and version of Python you have, like installing any other package. If
+        something goes wrong, AccuSleePy explains what to do.
       </p>
 
       <h3>Opening a recording</h3>

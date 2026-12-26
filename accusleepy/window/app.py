@@ -14,6 +14,7 @@ from platformdirs import user_data_dir
 
 from accusleepy.fileio import get_user_config_path
 from accusleepy.window.files import ConfigFile, Storage
+from accusleepy.window.installation import Installation
 from accusleepy.window.server import Server
 from accusleepy.window.updates import Updates, is_enabled, is_repository
 
@@ -43,6 +44,7 @@ class App:
         config: Path = DEFAULT_CONFIG,
         page: Path = PAGE,
         updates: Updates | None = None,
+        installation: Installation | None = None,
     ):
         """Create the window, without showing it yet
 
@@ -50,6 +52,7 @@ class App:
         :param config: file for the settings
         :param page: folder with the web app's page, after building it
         :param updates: checks for updates. By default, this contacts PyPI.
+        :param installation: installs updates, if the user asks for that
         """
         if not (page / "index.html").is_file():
             raise FileNotFoundError(
@@ -58,7 +61,12 @@ class App:
                 "from PyPI, since installing it from GitHub doesn't include this."
             )
         self.server = Server(
-            page, self, Storage(storage), ConfigFile(config), updates or Updates()
+            page,
+            self,
+            Storage(storage),
+            ConfigFile(config),
+            updates or Updates(),
+            installation or Installation(),
         )
         self.window = webview.create_window(
             "AccuSleePy", self.server.url, width=1280, height=860
@@ -117,8 +125,11 @@ class App:
             threading.Thread(target=self.close, daemon=True).start()
         return self.is_closing
 
-    def close(self) -> None:
-        """Close the window, unless there are unsaved changes and the user wants to keep them"""
+    def close(self) -> bool:
+        """Close the window, unless there are unsaved changes and the user wants to keep them
+
+        :return: whether it was closed
+        """
         # the page already uses this event to warn about unsaved labels and models
         has_changes = self.window.evaluate_js(
             "!dispatchEvent(new Event('beforeunload', { cancelable: true }))"
@@ -126,11 +137,12 @@ class App:
         if has_changes and not self.window.create_confirmation_dialog(
             "Close without saving?", "Some of your changes haven't been saved."
         ):
-            return
+            return False
         # store any changes to the labels, so they can be restored next time
         self.window.evaluate_js("dispatchEvent(new Event('pagehide')), true")
         self.is_closing = True
         self.window.destroy()
+        return True
 
     def run(self, function=None, gui: str | None = None, debug: bool = False) -> None:
         """Show the window, and wait until it closes
@@ -149,3 +161,5 @@ class App:
         webview.start(function, gui=gui, debug=debug)
         self.server.shutdown()
         self.server.server_close()
+        if self.server.should_install:
+            self.server.installation.start()

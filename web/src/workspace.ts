@@ -252,6 +252,11 @@ export class Workspace {
     }
   }
 
+  /** Whether something is running, like scoring or training. Only one thing can at a time. */
+  get isBusy(): boolean {
+    return this.#controller !== null
+  }
+
   /** Make sure that it's OK to lose the current model, if there is one. Opening a recording does. */
   confirmLeaving(): Promise<boolean> {
     return this.#training.confirmDiscard()

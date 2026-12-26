@@ -85,6 +85,15 @@ engine. It answers the file dialogs itself, and doesn't use your own settings.
 `.github/workflows/window.yml` runs it on macOS, Windows, and Linux, with the package installed instead
 of using the repository.
 
+`tests/window/check_update.py` checks that an installed copy can update itself, from one test version to
+another. It replaces the package in the environment that it uses, so make a new one for it:
+
+```shell
+python -m venv environment
+environment/bin/python -m pip install dist/*.whl
+environment/bin/python tests/window/check_update.py dist/*.whl
+```
+
 ### Building the package
 
 The wheel needs the page, which isn't committed. From the root of the repository:
@@ -171,6 +180,11 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/updates.ts` shows a message in the native window if there's a new version. `accusleepy/window/updates.py` gets
   the list of versions from PyPI once, when the window opens, and explains how to install the new one. The setting
   for this is `check_for_updates`. Tests replace the function that contacts PyPI.
+- If the user clicks "Update and restart", `accusleepy/window/installation.py` downloads everything that would
+  change, while the window is still open. After the window closes, `accusleepy/window/installer.py` installs it in
+  another process, and opens the app again. That only uses the standard library, since the other packages could be
+  replaced. If the app can't open anymore, it explains what to do in the browser. pip's output is in `log.txt`, in
+  the `update` folder of the user's cache folder for AccuSleePy.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
 - `src/storage.ts` chooses where to keep everything except the settings. The native window can't use local storage, so

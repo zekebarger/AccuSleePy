@@ -39,6 +39,7 @@ from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
 from accusleepy.window.app import PAGE, App
+from accusleepy.window.installation import Installation
 from accusleepy.window.scoring import model_lock
 from accusleepy.window.updates import Updates
 
@@ -239,6 +240,9 @@ def check_updates(window):
     check("a new version was found", version == "99.0.0", version)
     command = get_text(window, "update-command")
     expected = 'python -m pip install "accusleepy==99.0.0"'
+    button = "document.getElementById('install-update')"
+    is_disabled = window.evaluate_js(f"{button}.disabled")
+    check("only installed packages can be updated", is_disabled != options.installed)
     if options.installed:
         check("the command is correct", command.startswith(expected), command)
     else:
@@ -758,7 +762,13 @@ def second_run(app, folder):
 def run(folder, function):
     # don't use the real settings
     updates = Updates(fetch_files)
-    app = App(folder / "storage.json", folder / "config.json", updates=updates)
+    installation = Installation(folder / "update")
+    app = App(
+        folder / "storage.json",
+        folder / "config.json",
+        updates=updates,
+        installation=installation,
+    )
 
     def run_safely():
         try:
