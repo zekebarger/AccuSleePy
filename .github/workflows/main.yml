@@ -39,13 +39,6 @@ jobs:
     - name: Configure poetry to not create venvs inside project
       run: poetry config virtualenvs.in-project false
 
-    - name: Install system deps for PySide6
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libegl1-mesa-dev
-        sudo apt-get clean
-        sudo rm -rf /var/lib/apt/lists/*
-
     - name: Install dependencies
       run: poetry install --no-interaction
 

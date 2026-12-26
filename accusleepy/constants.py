@@ -13,7 +13,7 @@ EMG_COL = "emg"
 # label file columns
 BRAIN_STATE_COL = "brain_state"
 CONFIDENCE_SCORE_COL = "confidence_score"
-# max number of messages to store in main window message box
+# max number of messages to store (the app doesn't use this anymore)
 MESSAGE_BOX_MAX_DEPTH = 200
 # clip mixture z-scores above and below this level
 # in the matlab implementation, 4.5 was used
@@ -23,7 +23,7 @@ SPECTROGRAM_UPPER_FREQ = 64
 # minimum number of epochs per brain state needed to create
 # a calibration file or use a recording for model training
 MIN_EPOCHS_PER_STATE = 3
-# Qt widget style for the GUI, which gives the same look on every platform
+# Qt widget style (the app doesn't use this anymore)
 QT_STYLE = "Fusion"
 
 
@@ -46,7 +46,7 @@ IMAGE_HEIGHT = (
     + EMG_COPIES
 )
 # Range of widths in pixels (that is, numbers of epochs) of training images that
-# work with the size of the last layer in SSANN. The GUI has its own limits.
+# work with the size of the last layer in SSANN. The app has its own limits.
 MIN_EPOCHS_PER_IMG = 8
 MAX_EPOCHS_PER_IMG = 15
 
