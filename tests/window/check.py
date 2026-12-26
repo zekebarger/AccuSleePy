@@ -19,6 +19,14 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
+from accusleepy.brain_state_set import BrainState, BrainStateSet
+from accusleepy.constants import UNDEFINED_LABEL
+from accusleepy.fileio import EMGFilter
+from accusleepy.preprocessing import array_reader
+from accusleepy.session import RecordingSession
 from accusleepy.window.app import App
 
 parser = argparse.ArgumentParser()
@@ -109,6 +117,27 @@ def check_server(server):
     check("server: refused from another site", other_site == 403)
 
 
+def make_calibration_file(folder):
+    """Create a calibration file that matches the recording, without realistic labels"""
+    eeg, emg = pd.read_parquet(folder / "recording.parquet")[["eeg", "emg"]].T.values
+    rates = (eeg.size, 512, emg.size, 512)
+    brain_states = BrainStateSet(
+        [
+            BrainState("REM", 1, True, 0.1),
+            BrainState("Wake", 2, True, 0.35),
+            BrainState("NREM", 3, True, 0.55),
+        ],
+        UNDEFINED_LABEL,
+    )
+    session = RecordingSession(*rates, 2.5, brain_states, EMGFilter(8, 20, 50))
+    session.make_spectrogram(array_reader(eeg[: session.eeg.length]))
+    session.make_emg_power(array_reader(emg[: session.emg.length]))
+    labels = np.resize([1, 2, 3], session.n_epochs)
+    means, sds = session.create_calibration(labels)
+    columns = {"mixture_mean": means, "mixture_sd": sds}
+    pd.DataFrame(columns).to_csv(folder / "calibration.csv", index=False)
+
+
 def first_run(app, folder):
     window = app.window
     recording = folder / "recording.parquet"
@@ -130,7 +159,7 @@ def first_run(app, folder):
 
     hidden = [
         window.evaluate_js(f"document.getElementById('{name}').offsetParent === null")
-        for name in ("welcome", "open-training", "open-automatic")
+        for name in ("welcome", "open-training")
     ]
     check("features that aren't available are hidden", all(hidden), str(hidden))
 
@@ -182,6 +211,34 @@ def first_run(app, folder):
         lambda: saved.read_text().splitlines()[1] == "3",
     )
     check("saving again doesn't ask", len(dialogs) == 2)
+
+    # score it automatically, using the included model and a few labels
+    window.evaluate_js("""document.getElementById('open-automatic').click(), 0""")
+    model_status = "document.getElementById('model-status')"
+    error = "document.getElementById('automatic-error')"
+    seconds = wait(window, f"{model_status}.hidden || !{error}.hidden")
+    problem = window.evaluate_js(f"{error}.hidden ? '' : {error}.textContent")
+    check("the included model was opened", problem == "", f"{seconds:.1f} s {problem}")
+    window.evaluate_js("document.querySelector('#automatic [type=submit]').click(), 0")
+    wait(window, f"!{error}.hidden")
+    problem = window.evaluate_js(f"{error}.textContent")
+    check("calibration needs labels", "are required" in problem, problem)
+    opened[0] = folder / "calibration.csv"
+    window.evaluate_js("document.getElementById('calibration-file').click(), 0")
+    wait(window, "document.getElementById('calibration-file').files.length === 1")
+    window.evaluate_js("document.querySelector('#automatic [type=submit]').click(), 0")
+    seconds = wait(
+        window, f"!document.getElementById('automatic').open || !{error}.hidden"
+    )
+    problem = window.evaluate_js(f"{error}.hidden ? '' : {error}.textContent")
+    check("the recording was scored", problem == "", f"{seconds:.1f} s {problem}")
+    opened[0] = recording
+    press(window, "s", 1)
+    check(
+        "every epoch has a label",
+        lambda: "-1" not in saved.read_text().split(),
+        saved.read_text().splitlines()[1],
+    )
 
     # try to close it with unsaved changes
     questions = []
@@ -261,6 +318,7 @@ else:
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name).resolve()
         shutil.copy(options.recording, folder / "recording.parquet")
+        make_calibration_file(folder)
         run(folder, first_run)
         # a window can only be opened once in each process
         command = [sys.executable, *sys.argv, "--restarted-in", str(folder)]

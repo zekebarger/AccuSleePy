@@ -13,9 +13,15 @@ import pandas as pd
 import pytest
 
 import accusleepy.window.server
+from accusleepy.brain_state_set import BrainState, BrainStateSet
+from accusleepy.classification import score_recording
+from accusleepy.constants import UNDEFINED_LABEL
 from accusleepy.fileio import EMGFilter
+from accusleepy.model_file import write_model_file
+from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
+from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import Storage, write_file
 from accusleepy.window.server import Server
 
@@ -30,7 +36,17 @@ CONFIG = {
     "emg_filter": {"order": 8, "bp_lower": 20, "bp_upper": 50},
     "epochs_to_show": 5,
 }
-DTYPES = {"labels": np.int8, "confidence": np.float64}
+DTYPES = {
+    "labels": np.int8,
+    "confidence": np.float64,
+    "means": np.float64,
+    "sds": np.float64,
+}
+BRAIN_STATE_SET = BrainStateSet(
+    [BrainState(**state) for state in CONFIG["brain_states"]], UNDEFINED_LABEL
+)
+# enough of each one for calibration
+LABELS = [1, 2] * (N_EPOCHS // 2)
 
 
 class FakeDialogs:
@@ -96,7 +112,11 @@ class Client:
             "blockSize": 1000,
             **options,
         }
-        _, contents = self.request("POST", "/api/open", json.dumps(request))
+        return self.get_messages("open", request)
+
+    def get_messages(self, name, request):
+        """Ask for something that can take a while, and get the messages and arrays"""
+        _, contents = self.request("POST", f"/api/{name}", json.dumps(request))
         messages = []
         arrays = {}
         while contents:
@@ -110,6 +130,14 @@ class Client:
             messages.append(message)
             contents = contents[end:]
         return messages, arrays
+
+    def run_task(self, name, value):
+        """Do a task, and get its output or its error message"""
+        messages, arrays = self.get_messages(f"task/{name}", value)
+        if messages[-1]["type"] == "error":
+            return messages[-1]["message"]
+        assert messages[-1]["type"] == "done"
+        return messages[-1]["output"] | {k: v[0] for k, v in arrays.items()}
 
 
 @pytest.fixture
@@ -148,6 +176,27 @@ def recording(tmp_path, signals):
     path = tmp_path / "recording.parquet"
     pd.DataFrame({"eeg": signals[0], "emg": signals[1]}).to_parquet(path)
     return path
+
+
+def write_model(path, **parameters):
+    """Create a model that hasn't been trained"""
+    initial = create_initial_parameters(2, np.random.default_rng(0))
+    write_model_file(
+        str(path),
+        initial | parameters,
+        temperature=1.5,
+        n_training_steps=1,
+        epoch_length=EPOCH_LENGTH,
+        epochs_per_img=9,
+        model_type="default",
+        brain_state_set=BRAIN_STATE_SET,
+    )
+    return path
+
+
+@pytest.fixture
+def model(tmp_path):
+    return write_model(tmp_path / "model.pth")
 
 
 def test_page(client):
@@ -374,3 +423,93 @@ def test_open_file_errors(client, recording, tmp_path):
     empty.write_text("")
     messages, _ = client.open(empty)
     assert messages[-1]["message"] == "Recording: The file is empty"
+
+
+def test_score(client, recording, signals, model, monkeypatch):
+    """The labels should be the same as in the Qt app, even if they need several batches"""
+    monkeypatch.setattr("accusleepy.classification.SCORING_BATCH_SIZE", 7)
+    client.open(recording)
+    opened = client.run_task("open-model", {"id": client.choose(model)})
+    assert opened["info"] == {
+        "epochLength": EPOCH_LENGTH,
+        "epochsPerImage": 9,
+        "type": "default",
+        "brainStates": CONFIG["brain_states"],
+    }
+    calibration = client.run_task("create-calibration", LABELS)
+    request = {
+        "modelId": opened["id"],
+        "calibration": {k: v.tolist() for k, v in calibration.items()},
+        "labels": [-1] * N_EPOCHS,
+        "onlyOverwriteUndefined": False,
+        "minBoutLength": EPOCH_LENGTH,
+    }
+    output = client.run_task("score", request)
+
+    expected_labels, expected_confidence = score_recording(
+        load_model(str(model))[0],
+        *signals,
+        calibration["means"],
+        calibration["sds"],
+        SAMPLING_RATE,
+        EPOCH_LENGTH,
+        9,
+        BRAIN_STATE_SET,
+        EMGFilter(**CONFIG["emg_filter"]),
+    )
+    np.testing.assert_array_equal(output["labels"], expected_labels)
+    np.testing.assert_allclose(output["confidence"], expected_confidence, atol=1e-3)
+
+    request |= {"labels": [2] * 10 + [-1] * 20, "onlyOverwriteUndefined": True}
+    labels = client.run_task("score", request)["labels"]
+    np.testing.assert_array_equal(labels, [2] * 10 + list(expected_labels[10:]))
+
+
+def test_calibration_file(client, recording, tmp_path):
+    client.open(recording)
+    calibration = client.run_task("create-calibration", LABELS)
+    path = tmp_path / "calibration.csv"
+    columns = {"mixture_mean": calibration["means"], "mixture_sd": calibration["sds"]}
+    pd.DataFrame(columns).to_csv(path, index=False)
+    opened = client.run_task("open-calibration", {"id": client.choose(path)})
+    np.testing.assert_allclose(opened["means"], calibration["means"])
+    np.testing.assert_allclose(opened["sds"], calibration["sds"])
+
+    pd.DataFrame(columns).head(10).to_csv(path, index=False)
+    message = client.run_task("open-calibration", {"id": client.choose(path)})
+    assert message.startswith("This file has 10 rows")
+    message = client.run_task("open-calibration", {"id": client.choose(recording)})
+    assert message.startswith('There is no "mixture_mean" column')
+
+
+def test_scoring_errors(client, recording, tmp_path):
+    message = client.run_task("create-calibration", LABELS)
+    assert message == "Open a recording first"
+    client.open(recording)
+    message = client.run_task("create-calibration", [1] * N_EPOCHS)
+    assert "Only 0 'Wake' epoch(s) found" in message
+
+    message = client.run_task("open-model", {"id": client.choose(recording)})
+    assert message == "This isn't a model file created by AccuSleePy"
+    weights = np.zeros((2, 10), dtype=np.float32)
+    path = write_model(tmp_path / "damaged.pth", **{"fc1.weight": weights})
+    message = client.run_task("open-model", {"id": client.choose(path)})
+    assert message.endswith("its layers have unexpected sizes.")
+
+
+def test_open_replaces_recording(client, recording, tmp_path):
+    """If a recording can't be opened, tasks shouldn't use the one before it"""
+    client.open(recording)
+    client.open(recording, epochLength=60)
+    message = client.run_task("create-calibration", LABELS)
+    assert message == "Open a recording first"
+
+
+def test_included_model(client, server):
+    (server.page / "models").mkdir()
+    for name in ("ssann_2.5s.pth", "ssann_10s.pth"):
+        (server.page / "models" / name).write_text("abc")
+    for length, name in ((2.5, "ssann_2.5s.pth"), (10, "ssann_10s.pth")):
+        _, file = client.call("included-model", {"epochLength": length})
+        assert file["name"] == name
+    assert client.call("included-model", {"epochLength": "../a"})[0] == 500

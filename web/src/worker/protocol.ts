@@ -77,10 +77,13 @@ export interface TrainedModel {
 /**
  * Things the worker can do, with their inputs and outputs. All of them need a recording to be
  * open, except for the ones related to training. Those would interfere with it.
+ *
+ * In the native window, Python does the ones for automatic scoring (see
+ * accusleepy/window/server.py).
  */
-export interface Tasks {
-  'open-model': { input: Blob; output: { id: number; info: ModelInfo } }
-  'open-calibration': { input: File; output: Calibration }
+export interface Tasks<FileType = File> {
+  'open-model': { input: Blob | FileType; output: { id: number; info: ModelInfo } }
+  'open-calibration': { input: FileType; output: Calibration }
   /** the input is the current labels */
   'create-calibration': { input: Int8Array; output: Calibration }
   score: {

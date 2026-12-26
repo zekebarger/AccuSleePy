@@ -138,11 +138,13 @@ def _describe_signal(signal: np.ndarray, n_epochs: int) -> dict:
     }
 
 
-def open_recording(request: OpenRequest, send: Sender) -> None:
+def open_recording(request: OpenRequest, send: Sender) -> RecordingSession:
     """Read and process a recording, sending each part of it to the page when it's ready
 
     Arrays are sent first, and then everything else. Problems that the user can fix are raised
     as ValueErrors with an explanation.
+
+    :return: the processed recording, which can be used for automatic scoring
     """
     stages = _Stages(send)
 
@@ -243,3 +245,4 @@ def open_recording(request: OpenRequest, send: Sender) -> None:
         },
         None,
     )
+    return session

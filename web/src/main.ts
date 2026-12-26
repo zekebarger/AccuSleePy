@@ -51,8 +51,13 @@ const showPerformance = new URLSearchParams(location.search).has('performance')
 let openedAt = 0
 
 const backend: Backend = isLocal() ? new LocalBackend() : new WorkerBackend(showError)
-const { tasks } = backend
-if (isLocal()) connectLocalPage([recordingInput, labelsInput], (error) => showError(error.message))
+if (isLocal()) {
+  const fileInputs = ['recording', 'labels', 'model-file', 'calibration-file']
+  connectLocalPage(
+    fileInputs.map((id) => getElement<HTMLInputElement>(id)),
+    (error) => showError(error.message),
+  )
+}
 
 const channelPicker = new ChannelPicker(backend)
 let config: Config = loadConfig()
@@ -163,16 +168,14 @@ function showScoringScreen(recording: PreparedRecording, request: AppOpenRequest
   const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
   connectBackButton(screen)
   const getLabels = () => screen.state.labels
-  if (tasks) {
-    new AutomaticScoringDialog(
-      tasks,
-      { name, epochLength, config: openedConfig, getLabels },
-      ({ labels, confidence, warning }) => {
-        if (warning !== null) showWarnings([warning])
-        screen.applyScores(labels, confidence)
-      },
-    )
-  }
+  new AutomaticScoringDialog(
+    backend,
+    { name, epochLength, config: openedConfig, getLabels },
+    ({ labels, confidence, warning }) => {
+      if (warning !== null) showWarnings([warning])
+      screen.applyScores(labels, confidence)
+    },
+  )
   offerRecovery(screen, recovery)
   if (showPerformance) reportPerformance(screen, recording)
 }
@@ -287,8 +290,8 @@ for (const button of document.querySelectorAll('[data-settings]')) {
 
 const training = getElement('training')
 const trainingScreen =
-  tasks &&
-  new TrainingScreen(tasks, config, () => {
+  backend.training &&
+  new TrainingScreen(backend.training, config, () => {
     training.hidden = true
     start.hidden = false
   })

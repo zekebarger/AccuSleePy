@@ -1,4 +1,4 @@
-"""Read recordings and label files for the native window
+"""Read recordings, label files, and calibration files for the native window
 
 The hosted web app has its own version of this (web/src/readers), since files stay outside of
 Python there. Both should accept the same files, and describe problems in the same way.
@@ -210,6 +210,28 @@ def read_recording(
     return recording
 
 
+def _read_columns(path: Path, columns: list[int]) -> list[np.ndarray]:
+    """Read all of the values in some of the columns of a CSV file"""
+    chunks = list(_csv_chunks(path, columns, lambda _: None))
+    return [
+        np.concatenate([chunk[i] for chunk in chunks] or [np.empty(0)])
+        for i in range(len(columns))
+    ]
+
+
+def read_calibration(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Read a calibration file, without validating the values
+
+    :param path: location of the file
+    :return: mean and standard deviation of each feature
+    """
+    names = _read_csv_header(path)
+    columns = [_find_column(names, c.MIXTURE_MEAN_COL)]
+    columns.append(_find_column(names, c.MIXTURE_SD_COL))
+    means, sds = _read_columns(path, columns)
+    return means, sds
+
+
 def read_labels(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
     """Read brain state labels and confidence scores from a CSV file, without validating them
 
@@ -220,9 +242,5 @@ def read_labels(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
     columns = [_find_column(names, c.BRAIN_STATE_COL)]
     if c.CONFIDENCE_SCORE_COL in names:
         columns.append(names.index(c.CONFIDENCE_SCORE_COL))
-    chunks = list(_csv_chunks(path, columns, lambda _: None))
-    labels, *confidence = (
-        np.concatenate([chunk[i] for chunk in chunks] or [np.empty(0)])
-        for i in range(len(columns))
-    )
+    labels, *confidence = _read_columns(path, columns)
     return labels, confidence[0] if confidence else None

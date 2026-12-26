@@ -1,5 +1,5 @@
-// Reads the response from Python when a recording is opened. See send_message() in
-// accusleepy/window/server.py.
+// Reads the response from Python when a recording is opened, or when it finishes a task. See
+// send_message() in accusleepy/window/server.py.
 import type { PreparedRecording, Stage } from '../worker/protocol'
 
 type ArrayName = 'eeg' | 'emg' | 'spectrogram' | 'emgPower' | 'labels' | 'confidence'
@@ -16,6 +16,17 @@ export type ServerMessage =
   /** signals are sent as several arrays, in order */
   | { type: 'array'; name: ArrayName; values: ArrayBuffer }
   | { type: 'opened'; recording: RecordingInfo }
+  | { type: 'error'; message: string }
+
+/** Types of arrays in the output of a task, with their names in numpy */
+const ARRAY_TYPES = { int8: Int8Array, float64: Float64Array }
+
+/** Messages about a task */
+export type TaskMessage =
+  | { type: 'progress'; fraction: number }
+  | { type: 'array'; name: string; format: keyof typeof ARRAY_TYPES; values: ArrayBuffer }
+  /** everything in the output that isn't an array */
+  | { type: 'done'; output: object }
   | { type: 'error'; message: string }
 
 /** Gets a specific number of bytes at a time from a stream. */
@@ -59,9 +70,9 @@ class ByteReader {
  * Each one has the size of its header (4 bytes), the header (as JSON), and then the values if
  * it's an array. The header says how many bytes those need.
  */
-export async function* readMessages(
+export async function* readMessages<Message = ServerMessage>(
   stream: ReadableStream<Uint8Array>,
-): AsyncGenerator<ServerMessage> {
+): AsyncGenerator<Message> {
   const reader = new ByteReader(stream)
   const decoder = new TextDecoder()
   const readOrFail = async (length: number) => {
@@ -117,4 +128,27 @@ export async function receiveRecording(
     }
   }
   throw new Error('Python stopped before the recording was opened')
+}
+
+/** Wait for the output of a task. This throws an error if it fails. */
+export async function receiveOutput<Output>(
+  stream: ReadableStream<Uint8Array>,
+  onProgress: (fraction: number) => void,
+): Promise<Output> {
+  const arrays: Record<string, Int8Array | Float64Array> = {}
+  for await (const message of readMessages<TaskMessage>(stream)) {
+    switch (message.type) {
+      case 'progress':
+        onProgress(message.fraction)
+        break
+      case 'array':
+        arrays[message.name] = new ARRAY_TYPES[message.format](message.values)
+        break
+      case 'error':
+        throw new Error(message.message)
+      case 'done':
+        return { ...message.output, ...arrays } as Output
+    }
+  }
+  throw new Error('Python stopped before it was finished')
 }

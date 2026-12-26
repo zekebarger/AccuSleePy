@@ -4,7 +4,9 @@ import {
   type Backend,
   type ChannelInfo,
   getOpenConfig,
+  type ScoringTaskRunner,
 } from '../backend'
+import { getIncludedModelPath } from '../model'
 import { isEdf, readEdfHeader } from '../readers/edf'
 import { TaskRunner } from './client'
 import type {
@@ -29,7 +31,9 @@ async function fetchSampleFile(name: string): Promise<File> {
 /** Uses Pyodide in a web worker, so nothing has to be installed */
 export class WorkerBackend implements Backend {
   readonly #worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-  readonly tasks = new TaskRunner(this.#worker)
+  readonly training = new TaskRunner(this.#worker)
+  // files are always in the page here
+  readonly scoring = this.training as ScoringTaskRunner
   loadTime = 0
   /** what to do with messages about the recording that's being opened */
   #opening: {
@@ -79,6 +83,19 @@ export class WorkerBackend implements Backend {
       fetchSampleFile(SAMPLE_LABELS),
     ])
     return { recording, labels }
+  }
+
+  async getIncludedModel(epochLength: number): Promise<Blob> {
+    try {
+      const response = await fetch(new URL(getIncludedModelPath(epochLength), document.baseURI))
+      if (!response.ok) throw new Error(`HTTP status ${response.status}`)
+      return await response.blob()
+    } catch (error) {
+      throw new Error(
+        "The included model couldn't be downloaded. Check your internet connection and try again.",
+        { cause: error },
+      )
+    }
   }
 
   open(

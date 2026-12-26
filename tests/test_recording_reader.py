@@ -9,7 +9,11 @@ import pyarrow.parquet as pq
 import pytest
 
 import accusleepy.recording_reader
-from accusleepy.recording_reader import read_labels, read_recording
+from accusleepy.recording_reader import (
+    read_calibration,
+    read_labels,
+    read_recording,
+)
 
 EEG = [1.5, -2, 3e-2, 4]
 EMG = [5, 6, 7, 8.25]
@@ -144,6 +148,14 @@ def test_labels(write):
 
     with pytest.raises(ValueError, match='no "brain_state" column'):
         read_labels(write("labels\n1\n"))
+
+
+def test_calibration(write):
+    """The columns can be in any order"""
+    path = write("mixture_sd,other,mixture_mean\n0.5,a,1\n,b,-2e3\n")
+    means, sds = read_calibration(path)
+    np.testing.assert_array_equal(means, [1, -2000])
+    np.testing.assert_array_equal(sds, [0.5, np.nan])
 
 
 def test_same_as_qt(write):

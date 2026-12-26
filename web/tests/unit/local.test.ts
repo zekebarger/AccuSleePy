@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
-import { receiveRecording } from '../../src/local/messages'
+import { formatInput } from '../../src/local/backend'
+import { receiveOutput, receiveRecording } from '../../src/local/messages'
 import { LocalServerStorage } from '../../src/storage'
 
 /** Create part of the response, in the same way as send_message() in Python. */
@@ -73,6 +74,42 @@ describe('receiveRecording', () => {
     const partial = [...parts, RESPONSE[4].slice(0, -3)]
     await expect(receiveRecording(makeStream(parts, 9), () => {})).rejects.toThrow('stopped')
     await expect(receiveRecording(makeStream(partial, 9), () => {})).rejects.toThrow('incomplete')
+  })
+})
+
+describe('tasks', () => {
+  const labels = Int8Array.of(1, -1)
+  const confidence = Float64Array.of(0.5, NaN)
+  const parts = [
+    encode({ type: 'progress', fraction: 0.5 }),
+    encode({ type: 'array', name: 'labels', format: 'int8' }, labels.buffer),
+    encode({ type: 'array', name: 'confidence', format: 'float64' }, confidence.buffer),
+    encode({ type: 'done', output: { id: 1 } }),
+  ]
+
+  test.each([1, 7, 10_000])('combine the output, with chunks of %i bytes', async (size) => {
+    const onProgress = vi.fn()
+    const output = await receiveOutput(makeStream(parts, size), onProgress)
+    expect(output).toEqual({ id: 1, labels, confidence })
+    expect(onProgress.mock.calls).toEqual([[0.5]])
+  })
+
+  test('show errors from Python', async () => {
+    const failed = [parts[0], encode({ type: 'error', message: 'Not a model' })]
+    await expect(receiveOutput(makeStream(failed, 9), () => {})).rejects.toThrow('Not a model')
+    await expect(receiveOutput(makeStream(parts.slice(0, 2), 9), () => {})).rejects.toThrow(
+      'stopped',
+    )
+  })
+
+  test('send arrays as lists', () => {
+    const input = { labels, calibration: { means: Float64Array.of(0.1) }, file: { id: 'a' } }
+    expect(JSON.parse(formatInput(input))).toEqual({
+      labels: [1, -1],
+      calibration: { means: [0.1] },
+      file: { id: 'a' },
+    })
+    expect(formatInput(labels)).toBe('[1,-1]')
   })
 })
 

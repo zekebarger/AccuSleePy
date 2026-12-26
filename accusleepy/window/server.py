@@ -11,7 +11,9 @@ import secrets
 import struct
 import sys
 import threading
+import time
 import webbrowser
+from collections.abc import Callable
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +28,13 @@ from accusleepy.constants import UNDEFINED_LABEL
 from accusleepy.edf import is_edf, read_edf_header
 from accusleepy.fileio import EMGFilter
 from accusleepy.window.files import ChosenFiles, Storage, write_file
-from accusleepy.window.opening import OpenRequest, describe_error, open_recording
+from accusleepy.window.opening import (
+    PROGRESS_INTERVAL,
+    OpenRequest,
+    describe_error,
+    open_recording,
+)
+from accusleepy.window.scoring import AutomaticScoring
 
 COOKIE = "accusleepy_token"
 # Windows can have the wrong types for these in its registry
@@ -39,6 +47,8 @@ CONTENT_TYPES = {
 # files in the page's "sample" folder. web/src/worker/backend.ts has these too.
 SAMPLE_RECORDING = "sample.parquet"
 SAMPLE_LABELS = "sample_labels.csv"
+# files in the page's "models" folder, by epoch length. web/src/model.ts has these too.
+INCLUDED_MODELS = {length: f"ssann_{length}s.pth" for length in (2.5, 4, 5, 10)}
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +86,8 @@ class Server(ThreadingHTTPServer):
         self.folder = ""  # where the user last opened a file
         # opening a recording can need a lot of memory, so only open one at a time
         self.open_lock = threading.Lock()
+        # for the recording that's open, if there is one
+        self.scoring: AutomaticScoring | None = None
         self.token = secrets.token_urlsafe(32)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.host}"
@@ -131,6 +143,10 @@ class Server(ThreadingHTTPServer):
             "labels": self.describe_file(folder / SAMPLE_LABELS, modified=0),
         }
 
+    def get_included_model(self, request: dict) -> dict:
+        name = INCLUDED_MODELS[request["epochLength"]]
+        return self.describe_file(self.page / "models" / name, modified=0)
+
     def read_channels(self, request: dict) -> list[dict] | None:
         """List the channels in an EDF file, or return None if it's another kind of file"""
         filename = str(self.files[request["id"]])
@@ -151,6 +167,33 @@ class Server(ThreadingHTTPServer):
     def open_link(self, request: dict) -> None:
         if urlsplit(request["url"]).scheme == "https":
             webbrowser.open(request["url"])
+
+    def open_recording(self, request: dict, send: Callable) -> None:
+        with self.open_lock:
+            # free the memory used by the last one
+            self.scoring = None
+            session = open_recording(self.parse_open_request(request), send)
+            self.scoring = AutomaticScoring(session)
+
+    def get_scoring(self) -> AutomaticScoring:
+        if self.scoring is None:
+            raise ValueError("Open a recording first")
+        return self.scoring
+
+    # Tasks, which can take a while. These get the input from the page, and a function that
+    # reports the proportion that's done. They return the output, which can contain arrays.
+
+    def open_model(self, file: dict, _: Callable) -> dict:
+        return self.get_scoring().open_model(self.files[file["id"]])
+
+    def open_calibration(self, file: dict, _: Callable) -> dict:
+        return self.get_scoring().open_calibration(self.files[file["id"]])
+
+    def create_calibration(self, labels: list[int], _: Callable) -> dict:
+        return self.get_scoring().create_calibration(labels)
+
+    def score(self, request: dict, on_progress: Callable) -> dict:
+        return self.get_scoring().score(request, on_progress)
 
     def parse_open_request(self, request: dict) -> OpenRequest:
         config = request["config"]
@@ -175,9 +218,17 @@ ACTIONS = {
     "/api/choose-files": Server.choose_files,
     "/api/choose-save-location": Server.choose_save_location,
     "/api/sample": Server.get_sample,
+    "/api/included-model": Server.get_included_model,
     "/api/channels": Server.read_channels,
     "/api/store": Server.store,
     "/api/open-link": Server.open_link,
+}
+# these have the same names as in web/src/worker/protocol.ts
+TASKS = {
+    "/api/task/open-model": Server.open_model,
+    "/api/task/open-calibration": Server.open_calibration,
+    "/api/task/create-calibration": Server.create_calibration,
+    "/api/task/score": Server.score,
 }
 OPEN_PATH = "/api/open"
 SAVE_PATH = "/api/save/"
@@ -277,7 +328,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         contents = self.rfile.read(int(self.headers["Content-Length"]))
         if self.path == OPEN_PATH:
-            self.open_recording(json.loads(contents))
+            request = json.loads(contents)
+            self.stream(lambda: self.server.open_recording(request, self.send_message))
+            return
+        if self.path in TASKS:
+            task = TASKS[self.path]
+            request = json.loads(contents)
+            self.stream(lambda: self.run_task(task, request))
             return
         try:
             if self.path.startswith(SAVE_PATH):
@@ -295,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
         self.respond_json(response)
 
     def send_message(self, message: dict, array: np.ndarray | None = None) -> None:
-        """Send part of the response to a request to open a recording
+        """Send part of the response to a request that can take a while
 
         Each message has the size of its header (4 bytes), the header (as JSON), and then the
         values in the array. The header says how many bytes those need.
@@ -307,8 +364,28 @@ class Handler(BaseHTTPRequestHandler):
         if n_bytes > 0:
             self.wfile.write(values.cast("B"))
 
-    def open_recording(self, request: dict) -> None:
-        """Send the page messages about our progress, and then the recording"""
+    def run_task(self, task: Callable, request) -> None:
+        """Do a task, and send the page messages about our progress and then the output"""
+        last_update = 0.0
+
+        def on_progress(fraction: float) -> None:
+            nonlocal last_update
+            if time.perf_counter() - last_update > PROGRESS_INTERVAL:
+                last_update = time.perf_counter()
+                self.send_message({"type": "progress", "fraction": fraction})
+
+        output = task(self.server, request, on_progress)
+        others = {}
+        for name, value in output.items():
+            if isinstance(value, np.ndarray):
+                message = {"type": "array", "name": name, "format": value.dtype.name}
+                self.send_message(message, value)
+            else:
+                others[name] = value
+        self.send_message({"type": "done", "output": others})
+
+    def stream(self, function: Callable[[], None]) -> None:
+        """Respond with the messages that a function sends, and then its error if it fails"""
         # we don't know the size of the response, so it ends when the connection closes
         self.close_connection = True
         self.send_response(HTTPStatus.OK)
@@ -317,9 +394,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         try:
-            with self.server.open_lock:
-                parsed = self.server.parse_open_request(request)
-                open_recording(parsed, self.send_message)
+            function()
         except ConnectionError:
             # the page was reloaded, or the window closed
             raise

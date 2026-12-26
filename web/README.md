@@ -71,9 +71,9 @@ to the URL. This also lets the browser tests see the app's state.
 
 ## Native window
 
-The same page can be shown in a window, where Python opens and processes recordings instead of
-Pyodide. This will replace the Qt interface, but it isn't finished: automatic scoring and training
-are hidden there. After `npm run build`, run this from the root of the repository:
+The same page can be shown in a window, where Python opens and scores recordings instead of
+Pyodide and ONNX Runtime. This will replace the Qt interface, but it isn't finished: training is
+hidden there. After `npm run build`, run this from the root of the repository:
 
 ```shell
 poetry run python -m accusleepy.window

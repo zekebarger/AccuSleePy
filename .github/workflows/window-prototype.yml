@@ -85,7 +85,9 @@ jobs:
           libxrandr2 libxtst6
 
     - name: Install packages
-      run: pip install "${{ matrix.package }}" numpy scipy pandas pyarrow platformdirs
+      run: >
+        pip install "${{ matrix.package }}" numpy scipy pandas pyarrow platformdirs torch
+        torchvision tqdm --extra-index-url https://download.pytorch.org/whl/cpu
 
     - name: Create a recording
       run: python web/scripts/make_recording.py recording.parquet

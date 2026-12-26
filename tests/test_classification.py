@@ -6,7 +6,9 @@ import pytest
 from PIL import Image
 
 import accusleepy.constants as c
-from accusleepy.classification import AccuSleepImageDataset
+from accusleepy import classification
+from accusleepy.classification import AccuSleepImageDataset, run_model
+from accusleepy.models import SSANN
 
 
 class TestAccuSleepImageDataset:
@@ -64,3 +66,18 @@ class TestAccuSleepImageDataset:
         assert image.shape[0] == 1  # Grayscale = 1 channel
         # Label should match expected
         assert label == labels[0]
+
+
+def test_run_model_in_batches(monkeypatch):
+    """Dividing a recording into batches shouldn't affect the output"""
+    model = SSANN(n_classes=3)
+    img = np.random.default_rng(0).integers(
+        0, 256, (c.IMAGE_HEIGHT, 38), dtype=np.uint8
+    )
+    progress = []
+    expected = run_model(model, img, 9)
+    monkeypatch.setattr(classification, "SCORING_BATCH_SIZE", 13)
+    logits = run_model(model, img, 9, progress.append)
+    assert logits.shape == (30, 3)
+    np.testing.assert_allclose(logits, expected, rtol=1e-3, atol=1e-3)
+    assert progress == [13 / 30, 26 / 30, 1]
