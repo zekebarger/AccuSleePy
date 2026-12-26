@@ -261,6 +261,18 @@ def read_labels(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
     return labels, confidence[0] if confidence else None
 
 
+def has_only_labels(path: Path) -> bool:
+    """Check whether replacing a label file would only change labels and confidence scores
+
+    Otherwise, saving labels to it would delete its other columns.
+    """
+    names = set(_read_csv_header(path))
+    return c.BRAIN_STATE_COL in names and names <= {
+        c.BRAIN_STATE_COL,
+        c.CONFIDENCE_SCORE_COL,
+    }
+
+
 def _has_column(names: list[str], columns: tuple[str, ...]) -> bool:
     """Look for columns, even if they'll cause an error later because of how they're formatted"""
     found = {

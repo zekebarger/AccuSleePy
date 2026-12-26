@@ -51,8 +51,32 @@ class ChosenFiles:
         return self._paths[file_id]
 
 
+class ConfigFile:
+    """The settings, which are shared with the Qt interface. The page validates them."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def read(self) -> str | None:
+        """Get the contents of the file, or None if there isn't one yet"""
+        try:
+            return self.path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return None
+
+    def write(self, text: str) -> None:
+        """Replace the settings
+
+        :param text: settings from the page, as JSON
+        """
+        # The Qt interface uses the system's encoding, so this has to be ASCII
+        contents = json.dumps(json.loads(text), indent=4) + "\n"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_file(self.path, contents.encode("ascii"))
+
+
 class Storage:
-    """Replaces the browser's local storage, which has settings and unsaved labels
+    """Replaces the browser's local storage, which has unsaved labels, for example
 
     That belongs to an address, and the port in ours is different every time.
     """

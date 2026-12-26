@@ -9,6 +9,7 @@ import {
   type AddedRecording,
   checkLabels,
   countEpochs,
+  describeUnrecognized,
   getPath,
   isSameFile,
   matchLabels,
@@ -265,12 +266,7 @@ export class TrainingScreen {
       const found = recordings.length + labels.length > 0
       this.#showMessage(found ? null : 'There aren’t any recordings or label files in that folder.')
     } else {
-      const names = unrecognized.map(({ name }) => name).join(', ')
-      this.#showMessage(
-        names &&
-          `Not a recording or label file: ${names}. Recordings need “eeg” and “emg” columns, and ` +
-            'label files need a “brain_state” column.',
-      )
+      this.#showMessage(unrecognized.length > 0 ? describeUnrecognized(unrecognized) : null)
     }
   }
 

@@ -8,6 +8,7 @@ import {
   storeConfig,
   validateConfig,
 } from './config'
+import { isLocal } from './local/server'
 import { getStateColor } from './plots/colors'
 import { download } from './save'
 
@@ -22,7 +23,7 @@ interface StateRow {
 /** Add up frequencies without showing rounding errors, like 0.30000000000000004. */
 const round = (value: number) => Number(value.toFixed(6))
 
-/** The dialog for editing settings. They're stored in the browser. */
+/** The dialog for editing settings. They're stored in the browser, or in a file. */
 export class SettingsDialog {
   readonly #dialog = document.querySelector<HTMLDialogElement>('#settings')!
   readonly #error = this.#dialog.querySelector<HTMLElement>('[role=alert]')!
@@ -182,6 +183,13 @@ export class SettingsDialog {
       storeConfig(config)
     } catch (error) {
       console.error(error)
+      if (isLocal()) {
+        this.#showError(
+          `The settings couldn't be saved: ${error instanceof Error ? error.message : error}. ` +
+            "They'll only be used until you close a recording or this window.",
+        )
+        return
+      }
       this.#showError(
         "This browser didn't allow the settings to be stored. They'll be used until you close " +
           'this page. Export them if you want to use them again.',

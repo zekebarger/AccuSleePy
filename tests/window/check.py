@@ -10,6 +10,7 @@ temporary folder first. This opens the window twice, and answers its dialogs aut
 
 import argparse
 import http.client
+import json
 import os
 import shutil
 import subprocess
@@ -21,10 +22,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from webview.dom import _dnd_state
 
+import accusleepy.fileio
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.constants import UNDEFINED_LABEL
-from accusleepy.fileio import EMGFilter
+from accusleepy.fileio import EMGFilter, load_config
 from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
@@ -88,6 +91,39 @@ def press(window, key, code, command=True):
     time.sleep(0.4)
 
 
+def drop(window, *paths):
+    """Drop files on the page, without the part that happens in the operating system"""
+    # pywebview gets these from the system right before the page gets the event
+    _dnd_state["paths"] += [(path.name, str(path)) for path in paths]
+    names = json.dumps([path.name for path in paths])
+    effect = window.evaluate_js(f"""(() => {{
+      const files = new DataTransfer()
+      for (const name of {names}) files.items.add(new File(['a'], name))
+      const options = {{ dataTransfer: files, bubbles: true, cancelable: true }}
+      const wasCanceled = ['dragover', 'drop'].map(
+        (type) => !document.body.dispatchEvent(new DragEvent(type, options)))
+      return wasCanceled.join()
+    }})()""")
+    check("dropped files don't replace the page", effect == "true,true", str(effect))
+
+
+def check_settings(window, folder):
+    """The settings should come from the same file as the Qt interface's"""
+    window.evaluate_js("document.querySelector('[data-settings]').click(), 0")
+    field = "document.getElementById('default-epochs-shown')"
+    shown = window.evaluate_js(f"{field}.value")
+    check("the settings came from config.json", shown == "7", shown)
+    window.evaluate_js(f"""{field}.value = 9
+      document.querySelector('#settings [type=submit]').click(), 0""")
+    config = folder / "config.json"
+    check(
+        "changing the settings updates config.json",
+        lambda: json.loads(config.read_text())["epochs_to_show"] == 9,
+    )
+    is_open = "document.getElementById('settings').open"
+    check("the settings were closed", not window.evaluate_js(is_open))
+
+
 def check_server(server):
     def status(path, cookie=server.token, host=server.host, method="GET", origin=None):
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
@@ -140,6 +176,15 @@ def make_calibration_file(folder):
     pd.DataFrame(columns).to_csv(folder / "calibration.csv", index=False)
 
 
+def make_config(folder):
+    """Create settings that aren't the defaults"""
+    accusleepy.fileio.get_user_config_path = lambda: str(folder / "config.json")
+    load_config()
+    config = json.loads((folder / "config.json").read_text())
+    config["epochs_to_show"] = 7
+    (folder / "config.json").write_text(json.dumps(config))
+
+
 def first_run(app, folder):
     window = app.window
     recording = folder / "recording.parquet"
@@ -164,6 +209,8 @@ def first_run(app, folder):
         for name in ("welcome",)
     ]
     check("messages for the hosted app are hidden", all(hidden), str(hidden))
+
+    check_settings(window, folder)
 
     # open a recording
     window.evaluate_js("document.getElementById('recording').click(), 0")
@@ -296,6 +343,14 @@ def check_training(window, folder):
     status = window.evaluate_js(f"{row}.textContent")
     check("the labels were matched and counted", "REM: " in status, status)
 
+    # add it again, by dropping it on the window
+    window.evaluate_js("document.getElementById('clear-training').click(), 0")
+    check("the recording was removed", not window.evaluate_js(f"!!{row}"))
+    drop(window, folder / "training")
+    wait(window, f"!!{row} && !{start}.disabled")
+    name = window.evaluate_js(f"{row}.querySelector('th').textContent")
+    check("folders can be dropped", name == "training/Day1/recording.parquet", name)
+
     # cancel it, which closes the connection to Python
     window.evaluate_js(f"{start}.click(), 0")
     progress = "document.querySelector('#training-progress progress')"
@@ -346,9 +401,19 @@ def second_run(app, folder):
     wait(window, "document.getElementById('scoring').hidden")
 
     check_training(window, folder)
-    window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
-    window.evaluate_js("document.getElementById('recording').click(), 0")
-    wait(window, "document.getElementById('recording').files.length === 1")
+    # the page was reloaded after closing the sample, so this also checks that drops still work
+    labels = folder / "recording_labels.csv"
+    drop(window, folder / "model.pth")
+    error = "document.getElementById('error')"
+    wait(window, f"!{error}.hidden")
+    problem = window.evaluate_js(f"{error}.textContent")
+    check("other files can't be dropped here", "model.pth" in problem, problem)
+    drop(window, labels, folder / "recording.parquet")
+    selected = "['recording', 'labels'].map((id) => document.getElementById(id).files[0]?.name)"
+    wait(window, f"!{selected}.includes(undefined)")
+    names = window.evaluate_js(f"{selected}.join()")
+    check("files can be dropped", names == f"recording.parquet,{labels.name}", names)
+    check("the error is gone", window.evaluate_js(f"{error}.hidden"))
     window.evaluate_js("""document.getElementById('sampling-rate').value = 512
       document.getElementById('epoch-length').value = 2.5
       document.querySelector('#open [type=submit]').click(), 0""")
@@ -357,11 +422,33 @@ def second_run(app, folder):
         "unsaved labels can be restored",
         lambda: window.evaluate_js("document.getElementById('recover').open"),
     )
+
+    # save them to the file that was dropped
+    questions = []
+    window.create_file_dialog = lambda *_, **__: questions.append("save")
+    window.evaluate_js("document.getElementById('recover-restore').click(), 0")
+    old = pd.read_csv(labels)
+    press(window, "s", 1)
+    check(
+        "labels are saved to the file they came from",
+        lambda: pd.read_csv(labels)["brain_state"][0] == 1,
+        f"{old['brain_state'][0]} -> 1",
+    )
+    new = pd.read_csv(labels)
+    check(
+        "only that label changed",
+        new["brain_state"][1:].equals(old["brain_state"][1:]),
+    )
+    # confidence scores are rounded when they're stored
+    difference = (new["confidence_score"] - old["confidence_score"]).abs().max()
+    check("the confidence scores are the same", difference < 1e-4, f"{difference:.1g}")
+    check("saving doesn't ask for a location", questions == [])
     app.close()
 
 
 def run(folder, function):
-    app = App(folder / "storage.json")
+    # don't use the real settings
+    app = App(folder / "storage.json", folder / "config.json")
 
     def run_safely():
         try:
@@ -389,6 +476,7 @@ else:
         shutil.copy(options.recording, folder / "recording.parquet")
         make_calibration_file(folder)
         make_training_folder(folder)
+        make_config(folder)
         run(folder, first_run)
         # a window can only be opened once in each process
         command = [sys.executable, *sys.argv, "--restarted-in", str(folder)]

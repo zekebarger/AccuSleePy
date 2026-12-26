@@ -1,5 +1,6 @@
 // Settings, in the same format as the desktop app's config.json
 import defaults from '../../accusleepy/default_config.json'
+import { isLocal, storeLocalConfig } from './local/server'
 import { getStorage } from './storage'
 
 export interface BrainState {
@@ -214,19 +215,38 @@ export function formatConfig(config: Config): string {
   return `${JSON.stringify(config, null, 4)}\n`
 }
 
-/** Get the settings stored in this browser, or the defaults. */
-export function loadConfig(): Config {
+/** Get the settings that were stored, or null if there aren't any. */
+function readStoredConfig(): string | null {
+  // the native window uses the same file as the Qt interface
+  if (isLocal()) return globalThis.accusleepyConfig ?? null
   try {
-    const text = getStorage().getItem(STORAGE_KEY)
-    if (text !== null) return parseConfig(text)
+    return getStorage().getItem(STORAGE_KEY)
   } catch (error) {
-    // storage can be disabled, and stored settings might not be valid any more
-    console.warn('Using the default settings:', error)
+    // storage can be disabled
+    console.warn("Couldn't look for settings:", error)
+    return null
   }
-  return DEFAULT_CONFIG
 }
 
-/** Store settings in this browser. This throws an error if storage is disabled. */
+/**
+ * Get the settings that were stored, or the defaults.
+ *
+ * @param onProblem called with an explanation if there are settings that aren't valid
+ */
+export function loadConfig(onProblem: (message: string) => void = () => {}): Config {
+  const text = readStoredConfig()
+  if (text === null) return DEFAULT_CONFIG
+  try {
+    return parseConfig(text)
+  } catch (error) {
+    console.warn('Using the default settings:', error)
+    onProblem(error instanceof Error ? error.message : String(error))
+    return DEFAULT_CONFIG
+  }
+}
+
+/** Store settings for next time. This throws an error if that isn't possible. */
 export function storeConfig(config: Config): void {
-  getStorage().setItem(STORAGE_KEY, JSON.stringify(config))
+  if (isLocal()) storeLocalConfig(formatConfig(config))
+  else getStorage().setItem(STORAGE_KEY, JSON.stringify(config))
 }

@@ -91,6 +91,20 @@ describe('settings', () => {
     expect(loadConfig()).toEqual(config)
   })
 
+  it('come from config.json in the native window', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('accusleepyItems', {})
+    vi.stubGlobal('accusleepyConfig', null)
+    const onProblem = vi.fn()
+    expect(loadConfig(onProblem)).toEqual(DEFAULT_CONFIG)
+    vi.stubGlobal('accusleepyConfig', formatConfig({ ...DEFAULT_CONFIG, epochs_to_show: 9 }))
+    expect(loadConfig(onProblem).epochs_to_show).toBe(9)
+    expect(onProblem).not.toHaveBeenCalled()
+    vi.stubGlobal('accusleepyConfig', formatConfig({ ...DEFAULT_CONFIG, epochs_to_show: 1 }))
+    expect(loadConfig(onProblem)).toEqual(DEFAULT_CONFIG)
+    expect(onProblem.mock.calls[0][0]).toContain('at least 3')
+  })
+
   it('use defaults if storage is disabled', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.stubGlobal('localStorage', {

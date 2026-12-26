@@ -35,6 +35,11 @@ function checkColumns(names: string[]): string | null {
   }
 }
 
+/** Explain why files can't be used, if they aren't recordings or label files. */
+export const describeUnrecognized = (files: Pick<AppFile, 'name'>[]): string =>
+  `Not a recording or label file: ${files.map(({ name }) => name).join(', ')}. Recordings need ` +
+  '“eeg” and “emg” columns, and label files need a “brain_state” column.'
+
 /**
  * Find out what a file is from its contents, since names aren't reliable.
  *

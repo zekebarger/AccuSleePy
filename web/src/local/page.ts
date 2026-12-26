@@ -1,14 +1,25 @@
 // Replaces parts of the page that don't work in the native window
 import { call, type LocalFile } from './server'
 
-/** Files that were chosen with our own dialog */
+/** Files that were chosen with our own dialog, or dropped on the window */
 const selections = new WeakMap<HTMLInputElement, LocalFile[]>()
 
 /**
- * Use Python's file dialog for an input, so that it knows where the files are.
+ * Select files that Python can read.
  *
  * The input gets empty files with the same names, so everything else about it still works.
  */
+export function selectFiles(input: HTMLInputElement, files: LocalFile[]): void {
+  selections.set(input, files)
+  const transfer = new DataTransfer()
+  for (const { name, lastModified } of files) {
+    transfer.items.add(new File([], name, { lastModified }))
+  }
+  input.files = transfer.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+/** Use Python's file dialog for an input, so that it knows where the files are. */
 function replaceFileDialog(input: HTMLInputElement, onError: (error: Error) => void): void {
   const choose = async () => {
     const files = input.webkitdirectory
@@ -19,13 +30,7 @@ function replaceFileDialog(input: HTMLInputElement, onError: (error: Error) => v
         })
     // a folder can be empty, but otherwise, this means that the user canceled
     if (!files || (files.length === 0 && !input.webkitdirectory)) return
-    selections.set(input, files)
-    const transfer = new DataTransfer()
-    for (const { name, lastModified } of files) {
-      transfer.items.add(new File([], name, { lastModified }))
-    }
-    input.files = transfer.files
-    input.dispatchEvent(new Event('change', { bubbles: true }))
+    selectFiles(input, files)
   }
   let choosing = false
   input.addEventListener('click', (event) => {
@@ -41,7 +46,7 @@ function replaceFileDialog(input: HTMLInputElement, onError: (error: Error) => v
   })
 }
 
-/** Get the files that were chosen with an input that uses our dialog. */
+/** Get the files that were selected with an input that uses our dialog. */
 export const getLocalFiles = (input: HTMLInputElement): LocalFile[] =>
   input.files?.length ? (selections.get(input) ?? []) : []
 
@@ -65,12 +70,4 @@ export function connectLocalPage(
     event.preventDefault()
     call('open-link', { url: link.href }).catch(onError)
   })
-
-  // Dropped files don't have a path, so Python couldn't read them. They'd also replace the page.
-  for (const type of ['dragover', 'drop'] as const) {
-    window.addEventListener(type, (event) => {
-      event.preventDefault()
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
-    })
-  }
 }

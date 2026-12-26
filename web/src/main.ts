@@ -5,10 +5,11 @@ import { ChannelPicker } from './channels'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
 import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
 import { LocalBackend } from './local/backend'
+import { connectDrops } from './local/drop'
 import { connectLocalPage } from './local/page'
 import { isLocal } from './local/server'
 import { encodeConfidence, RecoveryStore } from './recovery'
-import { canOverwriteFiles } from './save'
+import { canOverwriteFiles, LabelSaver, type SaveLocation } from './save'
 import { ScoringScreen } from './scoring'
 import { SettingsDialog } from './settings'
 import { connectSplitter } from './splitter'
@@ -65,10 +66,18 @@ if (isLocal()) {
     fileInputs.map((id) => getElement<HTMLInputElement>(id)),
     (error) => (training.hidden ? showError : showTrainingError)(error.message),
   )
+  connectDrops()
 }
 
 const channelPicker = new ChannelPicker(backend)
-let config: Config = loadConfig()
+let config: Config = loadConfig((problem) => {
+  // hosted settings can only be damaged by a new version of the app, but this file can be edited
+  if (!isLocal()) return
+  showError(
+    `The settings in config.json can’t be used, so these are the defaults. ${problem.replace(/\.$/, '')}. ` +
+      'Saving new settings will replace that file.',
+  )
+})
 
 function showError(message: string): void {
   errorText.textContent = message
@@ -102,7 +111,8 @@ async function open(request: AppOpenRequest): Promise<void> {
       // we can't tell how much of Python has loaded
       showProgress(`${STAGE_NAMES[stage]}…`, stage === 'start' ? null : fraction),
     )
-    showScoringScreen(recording, request)
+    const labelLocation = request.labels && (await backend.getLabelLocation(request.labels))
+    showScoringScreen(recording, request, labelLocation)
   } catch (error) {
     console.error(error)
     showError(error instanceof Error ? error.message : String(error))
@@ -164,7 +174,12 @@ function showWarnings(messages: string[]): void {
   warnings.hidden = messages.length === 0
 }
 
-function showScoringScreen(recording: PreparedRecording, request: AppOpenRequest): void {
+/** @param labelLocation the label file, if we can update it */
+function showScoringScreen(
+  recording: PreparedRecording,
+  request: AppOpenRequest,
+  labelLocation: SaveLocation | null,
+): void {
   const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
   const name = file.name.replace(/\.[^.]*$/, '')
   const labelName = labelFile?.name ?? `${name}_labels.csv`
@@ -175,9 +190,10 @@ function showScoringScreen(recording: PreparedRecording, request: AppOpenRequest
 
   start.hidden = true
   getElement('scoring').hidden = false
+  const saver = new LabelSaver(labelName, labelLocation)
   const digits = openedConfig.brain_states.map(({ digit }) => digit)
   const recovery = new RecoveryStore(file, epochLength, recording.labels.length, digits)
-  const screen = new ScoringScreen(recording, openedConfig, labelName, recovery)
+  const screen = new ScoringScreen(recording, openedConfig, saver, recovery)
   connectBackButton(screen)
   const getLabels = () => screen.state.labels
   new AutomaticScoringDialog(

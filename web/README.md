@@ -80,7 +80,7 @@ poetry run python -m accusleepy.window
 ```
 
 `tests/window/check.py` opens the window and checks that everything works in the system's web
-engine. It answers the file dialogs itself.
+engine. It answers the file dialogs itself, and doesn't use your own settings.
 
 ## Trained models
 
@@ -97,7 +97,10 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/local/` is the page's half of the native window, and `accusleepy/window/` is the other half.
   Python shows the file dialogs, and the page refers to files by ID, so it never sees where they are.
   Signals are sent in blocks, and Python frees them afterwards. Its server only accepts requests from
-  the window.
+  the window. `src/local/drop.ts` decides what to do with files that are dropped on the window. The
+  page can't find out where those are either, so Python gets the drop event from pywebview.
+- Labels are saved to the file they came from in the native window, unless it has other columns that
+  would be lost. Browsers don't let the page do this.
 - `src/worker/` runs in a web worker. It reads the files, then uses Pyodide to
   run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
   and the modules it needs, which are copied into the page during the build).
@@ -132,10 +135,11 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   visible.
 - `src/shortcuts.ts` decides what each key does, and `src/scoring.ts` does it.
 - `src/config.ts` has the settings. They use the same format as the desktop app's
-  `config.json`, and are kept in the browser's local storage.
+  `config.json`, and are kept in the browser's local storage. The native window uses the Qt
+  interface's `config.json` instead.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
-- `src/storage.ts` chooses where to keep all of this. The native window can't use local storage, so
+- `src/storage.ts` chooses where to keep everything except the settings. The native window can't use local storage, so
   Python keeps it in a file.
 - The user guide is in `index.html`.
 - `src/plots/` draws everything on canvases. Moving between epochs and changing

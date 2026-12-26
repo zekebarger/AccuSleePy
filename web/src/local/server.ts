@@ -5,6 +5,8 @@ import type { SaveLocation } from '../save'
 declare global {
   /** Everything in storage. Python adds this to the page, so it only exists in the native window. */
   var accusleepyItems: Record<string, string> | undefined
+  /** Contents of config.json, or null if it doesn't exist yet. Python adds this too. */
+  var accusleepyConfig: string | null | undefined
 }
 
 /** Check whether the page is in the native window, instead of a browser. */
@@ -43,11 +45,9 @@ export async function call<Output>(path: string, input: unknown = null): Promise
   return (await post(path, JSON.stringify(input))).json()
 }
 
-/** Ask where to save a file. This returns null if the user cancels. */
-export async function chooseLocalSaveLocation(suggestedName: string): Promise<SaveLocation | null> {
-  const location = await call<{ id: string; name: string } | null>('choose-save-location', {
-    suggestedName,
-  })
+/** Ask Python for a file that we can write to, if there is one. */
+async function getSaveLocation(path: string, input: unknown): Promise<SaveLocation | null> {
+  const location = await call<{ id: string; name: string } | null>(path, input)
   if (!location) return null
   return {
     name: location.name,
@@ -55,14 +55,32 @@ export async function chooseLocalSaveLocation(suggestedName: string): Promise<Sa
   }
 }
 
-/**
- * Store something for next time, or delete it if the value is null.
- *
- * This waits for the response, so that nothing is lost if the window is about to close.
- */
-export function storeItem(key: string, value: string | null): void {
+/** Ask where to save a file. This returns null if the user cancels. */
+export const chooseLocalSaveLocation = (suggestedName: string): Promise<SaveLocation | null> =>
+  getSaveLocation('choose-save-location', { suggestedName })
+
+/** Get the location of a label file, or null if replacing it would delete something else. */
+export const getLocalLabelLocation = ({ id }: LocalFile): Promise<SaveLocation | null> =>
+  getSaveLocation('label-location', { id })
+
+/** Send a request and wait for it, so that nothing is lost if the window is about to close. */
+function postNow(path: string, input: unknown): void {
   const request = new XMLHttpRequest()
-  request.open('POST', './api/store', false)
-  request.send(JSON.stringify({ key, value }))
-  if (request.status !== 200) throw new Error("The settings couldn't be stored")
+  request.open('POST', `./api/${path}`, false)
+  request.send(JSON.stringify(input))
+  if (request.status === 200) return
+  let message = `HTTP status ${request.status}`
+  try {
+    message = JSON.parse(request.responseText).message ?? message
+  } catch {
+    // the response didn't come from our code
+  }
+  throw new Error(message)
 }
+
+/** Store something for next time, or delete it if the value is null. */
+export const storeItem = (key: string, value: string | null): void =>
+  postNow('store', { key, value })
+
+/** Replace the settings in config.json, which the Qt interface uses too. */
+export const storeLocalConfig = (text: string): void => postNow('store-config', { text })

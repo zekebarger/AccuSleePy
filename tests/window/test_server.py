@@ -17,13 +17,13 @@ import accusleepy.window.server
 from accusleepy.brain_state_set import BrainState, BrainStateSet
 from accusleepy.classification import score_recording
 from accusleepy.constants import UNDEFINED_LABEL
-from accusleepy.fileio import EMGFilter
+from accusleepy.fileio import EMGFilter, load_config
 from accusleepy.model_file import write_model_file
 from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
 from accusleepy.session import RecordingSession
 from accusleepy.training import create_initial_parameters
-from accusleepy.window.files import Storage, write_file
+from accusleepy.window.files import ConfigFile, Storage, write_file
 from accusleepy.window.scoring import model_lock
 from accusleepy.window.server import Server
 
@@ -161,7 +161,9 @@ def server(tmp_path):
     (page / "sample" / "sample.parquet").write_text("abc")
     (page / "sample" / "sample_labels.csv").write_text("abc")
     (tmp_path / "secret.txt").write_text("secret")
-    server = Server(page, FakeDialogs(), Storage(tmp_path / "storage.json"))
+    storage = Storage(tmp_path / "storage.json")
+    config = ConfigFile(tmp_path / "config" / "config.json")
+    server = Server(page, FakeDialogs(), storage, config)
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
     server.shutdown()
@@ -210,7 +212,9 @@ def model(tmp_path):
 def test_page(client):
     response, contents = client.request("GET", "/")
     assert response.status == 200
-    assert "<head><script>window.accusleepyItems = {}</script>" in contents.decode()
+    values = '{"accusleepyItems": {}, "accusleepyConfig": null}'
+    start = f"<head><script>Object.assign(window, {values})</script>"
+    assert start in contents.decode()
     response, _ = client.request("GET", "/script.js")
     assert response.getheader("Content-Type") == "text/javascript"
 
@@ -264,6 +268,35 @@ def test_storage(client, server):
     assert contents.decode().count("</script>") == 1
 
 
+def test_config(client, server, monkeypatch):
+    """The Qt interface should be able to use settings from the page, and the reverse"""
+    path = server.config.path
+    monkeypatch.setattr("accusleepy.fileio.get_user_config_path", lambda: str(path))
+    settings = CONFIG | {"default_epoch_length": 4, "other": "é"}
+    settings["brain_states"] = [
+        CONFIG["brain_states"][0],
+        CONFIG["brain_states"][1] | {"name": "Réveil"},
+    ]
+    text = json.dumps(settings, ensure_ascii=False)
+    assert client.call("store-config", {"text": text}) == (200, None)
+    config = load_config()
+    assert [state.name for state in config.brain_state_set.brain_states] == [
+        "REM",
+        "Réveil",
+    ]
+    assert config.default_epoch_length == 4
+    # it opens the file with the system's encoding
+    assert path.read_bytes().isascii()
+    assert json.loads(server.config.read()) == settings
+
+    path.write_text("</script>")
+    _, contents = client.request("GET", "/")
+    assert '"accusleepyConfig": "\\u003c/script>"' in contents.decode()
+    # don't replace it with something that isn't valid
+    assert client.call("store-config", {"text": "{"})[0] == 500
+    assert path.read_text() == "</script>"
+
+
 @pytest.mark.parametrize("contents", ["", "{", "[]"])
 def test_damaged_storage(tmp_path, contents):
     path = tmp_path / "storage.json"
@@ -314,6 +347,49 @@ def test_save_errors(client, server, tmp_path):
     response, _ = client.request("POST", f"/api/save/{file_id}", b"abc")
     assert response.status == 500
     assert (tmp_path / "secret.txt").read_text() == "secret"
+
+
+def test_label_location(client, tmp_path):
+    """Labels can be saved to the file that they came from"""
+    path = tmp_path / "labels.csv"
+    path.write_text("brain_state,confidence_score\n1,0.5\n")
+    status, location = client.call("label-location", {"id": client.choose(path)})
+    assert (status, location["name"]) == (200, "labels.csv")
+    client.request("POST", f"/api/save/{location['id']}", b"new")
+    assert path.read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("header", ["brain_state,notes", "eeg,emg,brain_state", "eeg"])
+def test_keep_other_columns(client, tmp_path, header):
+    path = tmp_path / "labels.csv"
+    path.write_text(header + "\n")
+    file = {"id": client.choose(path)}
+    assert client.call("label-location", file) == (200, None)
+
+
+def test_keep_sample_labels(client, server):
+    """These are part of the package"""
+    (server.page / "sample" / "sample_labels.csv").write_text("brain_state\n1\n")
+    _, sample = client.call("sample")
+    assert client.call("label-location", sample["labels"]) == (200, None)
+
+
+def test_dropped_files(client, server, recording, tmp_path):
+    folder = tmp_path / "mouse"
+    folder.mkdir()
+    (folder / "labels.csv").write_text("brain_state\n1\n")
+    (folder / "notes.txt").write_text("abc")
+    dropped = server.describe_dropped_files([recording])
+    assert (dropped["hasFolder"], dropped["nMissing"]) == (False, 0)
+    [file] = dropped["files"]
+    assert "folder" not in file
+    assert client.call("channels", {"id": file["id"]}) == (200, None)
+    assert server.folder == str(tmp_path)
+
+    dropped = server.describe_dropped_files([folder, None, tmp_path / "missing.csv"])
+    assert (dropped["hasFolder"], dropped["nMissing"]) == (True, 2)
+    [file] = dropped["files"]
+    assert (file["name"], file["folder"]) == ("labels.csv", "mouse")
 
 
 def test_write_file(tmp_path):

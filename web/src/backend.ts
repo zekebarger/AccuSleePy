@@ -2,6 +2,7 @@
 import type { Config } from './config'
 import type { LocalFile } from './local/server'
 import type { EdfChannel } from './readers/edf'
+import type { SaveLocation } from './save'
 import type {
   OpenRequest,
   PreparedRecording,
@@ -84,6 +85,8 @@ export interface Backend {
   readLabels(file: AppFile): Promise<Float64Array>
   /** List the channels in an EDF file, or return null if it's another kind of file. */
   readChannels(file: AppFile): Promise<ChannelInfo[] | null>
+  /** Get a way to update a label file, or null if the user should choose where to save labels. */
+  getLabelLocation(file: AppFile): Promise<SaveLocation | null>
   getSample(): Promise<{ recording: AppFile; labels: AppFile }>
   /** @param epochLength one of INCLUDED_EPOCH_LENGTHS */
   getIncludedModel(epochLength: number): Promise<AppFile | Blob>

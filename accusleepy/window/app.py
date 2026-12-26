@@ -1,5 +1,6 @@
 """The native window"""
 
+import json
 import os
 import sys
 import threading
@@ -11,32 +12,42 @@ os.environ.setdefault("QT_API", "pyside6")
 import webview
 from platformdirs import user_data_dir
 
-from accusleepy.window.files import Storage
+from accusleepy.fileio import get_user_config_path
+from accusleepy.window.files import ConfigFile, Storage
 from accusleepy.window.server import Server
 
 # created by running "npm run build" in web/
 PAGE = Path(__file__).resolve().parents[2] / "web" / "dist"
 DEFAULT_STORAGE = Path(user_data_dir("accusleepy")) / "window.json"
+# the Qt interface uses this too
+DEFAULT_CONFIG = Path(get_user_config_path())
 
 
 class App:
     """The window and its server. This also shows the system's file dialogs for the server."""
 
-    def __init__(self, storage: Path = DEFAULT_STORAGE, page: Path = PAGE):
+    def __init__(
+        self,
+        storage: Path = DEFAULT_STORAGE,
+        config: Path = DEFAULT_CONFIG,
+        page: Path = PAGE,
+    ):
         """Create the window, without showing it yet
 
-        :param storage: file for settings and unsaved labels
+        :param storage: file for unsaved labels, and what the page remembers
+        :param config: file for the settings
         :param page: folder with the web app's page, after building it
         """
         if not (page / "index.html").is_file():
             raise FileNotFoundError(
                 f'{page} is missing. Run "npm install" and "npm run build" in web/.'
             )
-        self.server = Server(page, self, Storage(storage))
+        self.server = Server(page, self, Storage(storage), ConfigFile(config))
         self.window = webview.create_window(
             "AccuSleePy", self.server.url, width=1280, height=860
         )
         self.window.events.closing += self._on_closing
+        self.window.events.loaded += self._on_loaded
         self.is_closing = False
 
     def choose_files(
@@ -65,6 +76,26 @@ class App:
             return None
         # some platforms return a string
         return Path(paths if isinstance(paths, str) else paths[0])
+
+    def _on_loaded(self) -> None:
+        # the page is reloaded after closing a recording, and loses this each time
+        self.window.dom.document.events.drop += self._on_drop
+
+    def _on_drop(self, event: dict) -> None:
+        """Tell the page about files that were dropped on it, since it can't find out where they are
+
+        :param event: a drop event from the page. pywebview adds the location of each file.
+        """
+        files = event["dataTransfer"].get("files", [])
+        if not files:
+            # it was something else, like text
+            return
+        locations = [file.get("pywebviewFullPath") for file in files]
+        paths = [Path(location) if location else None for location in locations]
+        dropped = json.dumps(self.server.describe_dropped_files(paths))
+        self.window.evaluate_js(
+            f"dispatchEvent(new CustomEvent('files-dropped', {{ detail: {dropped} }})), 0"
+        )
 
     def _on_closing(self) -> bool:
         """Ask before closing the window, if there's something to lose

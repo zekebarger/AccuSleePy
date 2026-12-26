@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-/** A file that the user chose to save to. It can be replaced repeatedly. */
+/** A file that we can save to. It can be replaced repeatedly. */
 export interface SaveLocation {
   name: string
   write(contents: Blob | string): Promise<void>
@@ -44,15 +44,17 @@ async function chooseLabelLocation(suggestedName: string): Promise<SaveLocation 
  * Saves labels to a file.
  *
  * If the browser allows it, the user chooses a file the first time, and it's
- * updated after that. Otherwise, a new copy is downloaded every time, and there's
+ * updated after that. The native window can update the file that the labels came from. Otherwise, a new copy is downloaded every time, and there's
  * no way to know whether the user canceled the download.
  */
 export class LabelSaver {
   readonly #suggestedName: string
-  #location: SaveLocation | null = null
+  #location: SaveLocation | null
 
-  constructor(suggestedName: string) {
+  /** @param location the file to update, if we know which one already */
+  constructor(suggestedName: string, location: SaveLocation | null = null) {
     this.#suggestedName = suggestedName
+    this.#location = location
   }
 
   /** Name of the file that's updated by saving, or null if there isn't one */

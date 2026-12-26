@@ -35,7 +35,10 @@
       </section>
       <form id="open" autocomplete="off">
         <h1>AccuSleePy</h1>
-        <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
+        <p>
+          Label brain states in EEG and EMG recordings. Your files stay on your computer.
+          <span class="local-only">You can drop them anywhere on this window.</span>
+        </p>
         <fieldset>
           <div class="buttons">
             <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
@@ -123,7 +126,7 @@
         <h1>Train a model</h1>
         <button type="button" data-guide="guide-training">Guide</button>
       </header>
-      <form novalidate autocomplete="off">
+      <form id="training-form" novalidate autocomplete="off">
         <fieldset>
           <div class="row">
             <label>

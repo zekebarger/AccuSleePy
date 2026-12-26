@@ -49,8 +49,15 @@
 }
 
 /* things that don't make sense in the native window */
-[data-local] .hosted-only {
+[data-local] .hosted-only,
+:root:not([data-local]) .local-only {
   display: none !important;
+}
+
+/* where files would go if the user dropped them now */
+[data-dropping] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
 }
 
 body {

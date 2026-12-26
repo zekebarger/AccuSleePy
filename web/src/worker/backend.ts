@@ -103,6 +103,11 @@ export class WorkerBackend implements Backend {
     return (await isEdf(file as File)) ? (await readEdfHeader(file as File)).channels : null
   }
 
+  async getLabelLocation(): Promise<null> {
+    // files from an input can only be read
+    return null
+  }
+
   async getSample(): Promise<{ recording: File; labels: File }> {
     const [recording, labels] = await Promise.all([
       fetchSampleFile(SAMPLE_RECORDING),

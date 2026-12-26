@@ -31,10 +31,11 @@ from accusleepy.fileio import EMGFilter, Hyperparameters
 from accusleepy.recording_reader import (
     RECORDING_EXTENSIONS,
     RecordingSummary,
+    has_only_labels,
     identify_file,
     read_labels,
 )
-from accusleepy.window.files import ChosenFiles, Storage, write_file
+from accusleepy.window.files import ChosenFiles, ConfigFile, Storage, write_file
 from accusleepy.window.opening import (
     PROGRESS_INTERVAL,
     OpenRequest,
@@ -99,17 +100,21 @@ class Server(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, page: Path, dialogs: Dialogs, storage: Storage):
+    def __init__(
+        self, page: Path, dialogs: Dialogs, storage: Storage, config: ConfigFile
+    ):
         """Choose an unused port
 
         :param page: folder with the web app's page, after building it
         :param dialogs: shows file dialogs
-        :param storage: where to keep settings and unsaved labels
+        :param storage: where to keep unsaved labels, and what the page remembers
+        :param config: where to keep the settings
         """
         super().__init__(("127.0.0.1", 0), Handler)
         self.page = page.resolve()
         self.dialogs = dialogs
         self.storage = storage
+        self.config = config
         self.files = ChosenFiles()
         self.save_files = ChosenFiles()
         self.folder = ""  # where the user last opened a file
@@ -146,6 +151,27 @@ class Server(ThreadingHTTPServer):
             else modified,
         }
 
+    def describe_dropped_files(self, paths: list[Path | None]) -> dict:
+        """Let the page use files and folders that were dropped on the window
+
+        :param paths: locations of the files and folders, or None if we couldn't find out
+        :return: a DroppedFiles object (see web/src/local/drop.ts)
+        """
+        found = [path for path in paths if path is not None and path.exists()]
+        files = []
+        for path in found:
+            if path.is_dir():
+                files += self.describe_folder(path)
+            else:
+                files.append(self.describe_file(path))
+        if found:
+            self.folder = str(found[0].parent)
+        return {
+            "files": files,
+            "hasFolder": any(path.is_dir() for path in found),
+            "nMissing": len(paths) - len(found),
+        }
+
     # Everything the page can ask for. These get JSON from the page and return a response.
 
     def choose_files(self, request: dict) -> list[dict]:
@@ -165,6 +191,10 @@ class Server(ThreadingHTTPServer):
         if root is None:
             return None
         self.folder = str(root)
+        return self.describe_folder(root)
+
+    def describe_folder(self, root: Path) -> list[dict]:
+        """Let the page use the files in a folder that might be recordings or labels"""
         files = []
         for location, _, names in os.walk(root):
             folder = Path(location)
@@ -182,6 +212,18 @@ class Server(ThreadingHTTPServer):
             self.folder, Path(request["suggestedName"]).name
         )
         if path is None:
+            return None
+        return {"id": self.save_files.add(path), "name": path.name}
+
+    def get_label_location(self, request: dict) -> dict | None:
+        """Let the page save labels to the file they came from
+
+        :return: the same as choose_save_location(), or None if the file shouldn't be replaced
+        """
+        path = self.files[request["id"]]
+        # the sample is part of the page
+        is_in_page = path.resolve().is_relative_to(self.page)
+        if is_in_page or not has_only_labels(path):
             return None
         return {"id": self.save_files.add(path), "name": path.name}
 
@@ -230,6 +272,9 @@ class Server(ThreadingHTTPServer):
 
     def store(self, request: dict) -> None:
         self.storage.set(request["key"], request["value"])
+
+    def store_config(self, request: dict) -> None:
+        self.config.write(request["text"])
 
     def open_link(self, request: dict) -> None:
         if urlsplit(request["url"]).scheme == "https":
@@ -310,11 +355,13 @@ ACTIONS = {
     "/api/choose-files": Server.choose_files,
     "/api/choose-folder": Server.choose_folder,
     "/api/choose-save-location": Server.choose_save_location,
+    "/api/label-location": Server.get_label_location,
     "/api/sample": Server.get_sample,
     "/api/included-model": Server.get_included_model,
     "/api/channels": Server.read_channels,
     "/api/identify-files": Server.identify_files,
     "/api/store": Server.store,
+    "/api/store-config": Server.store_config,
     "/api/open-link": Server.open_link,
 }
 # These have the same names as in web/src/worker/protocol.ts, except for read-labels. The hosted app
@@ -408,13 +455,18 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(path.read_bytes(), CONTENT_TYPES.get(path.suffix, guess))
 
     def make_page(self) -> bytes:
-        """Add what's in storage to the page
+        """Add the settings and what's in storage to the page
 
         This is also how the page can tell that it's in our window.
         """
         page = (self.server.page / "index.html").read_text(encoding="utf-8")
-        items = json.dumps(self.server.storage.read()).replace("<", "\\u003c")
-        script = f"<script>window.accusleepyItems = {items}</script>"
+        values = {
+            "accusleepyItems": self.server.storage.read(),
+            "accusleepyConfig": self.server.config.read(),
+        }
+        # nothing in these should be able to end the script
+        contents = json.dumps(values).replace("<", "\\u003c")
+        script = f"<script>Object.assign(window, {contents})</script>"
         return page.replace("<head>", f"<head>{script}", 1).encode()
 
     def do_POST(self) -> None:

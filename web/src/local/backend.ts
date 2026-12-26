@@ -8,11 +8,12 @@ import {
   type FileContents,
   getOpenConfig,
 } from '../backend'
+import type { SaveLocation } from '../save'
 import { BLOCK_SIZE } from '../signal'
 import type { PreparedRecording, Stage } from '../worker/protocol'
 import { receiveOutput, receiveRecording } from './messages'
 import { getLocalFiles } from './page'
-import { call, type LocalFile, post } from './server'
+import { call, getLocalLabelLocation, type LocalFile, post } from './server'
 
 /** Convert the input of a task to JSON. Files are described by their IDs. */
 export const formatInput = (input: unknown): string =>
@@ -61,6 +62,10 @@ export class LocalBackend implements Backend {
 
   readChannels(file: LocalFile): Promise<ChannelInfo[] | null> {
     return call('channels', { id: file.id })
+  }
+
+  getLabelLocation(file: AppFile): Promise<SaveLocation | null> {
+    return getLocalLabelLocation(file as LocalFile)
   }
 
   getSample(): Promise<{ recording: LocalFile; labels: LocalFile }> {
