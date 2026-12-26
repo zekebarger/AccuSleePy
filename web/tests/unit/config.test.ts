@@ -22,8 +22,7 @@ describe('settings', () => {
   })
 
   it('keep values that are only used by the desktop app', () => {
-    const hyperparameters = { batch_size: 7 }
-    expect(parse({ hyperparameters }).hyperparameters).toEqual(hyperparameters)
+    expect(parse({ delete_training_images: false }).delete_training_images).toBe(false)
   })
 
   it('use defaults for missing values, like the desktop app', () => {
@@ -31,6 +30,13 @@ describe('settings', () => {
     const config = parseConfig(JSON.stringify({ brain_states, default_epoch_length: 4 }))
     expect(config).toEqual({ ...DEFAULT_CONFIG, default_epoch_length: 4 })
     expect(default_epoch_length).toBe(2.5)
+  })
+
+  it('use defaults for missing hyperparameters', () => {
+    expect(parse({ hyperparameters: { batch_size: 7 } }).hyperparameters).toEqual({
+      ...DEFAULT_CONFIG.hyperparameters,
+      batch_size: 7,
+    })
   })
 
   it('allow rounding error in frequencies', () => {
@@ -55,6 +61,12 @@ describe('settings', () => {
     [{ emg_filter: { order: 8, bp_lower: 0, bp_upper: 20 } }, 'higher than 0'],
     [{ emg_filter: { order: 0.5, bp_lower: 10, bp_upper: 20 } }, 'order'],
     [{ default_epoch_length: 0 }, 'epoch length'],
+    [{ hyperparameters: 5 }, 'expected format'],
+    [{ hyperparameters: { batch_size: 1.5 } }, 'batch size'],
+    [{ hyperparameters: { learning_rate: 0 } }, 'learning rate'],
+    [{ hyperparameters: { learning_rate: '0.1' } }, 'learning rate'],
+    [{ hyperparameters: { momentum: 1 } }, 'momentum'],
+    [{ hyperparameters: { training_epochs: 0 } }, 'training epochs'],
     [{ epochs_to_show: 1 }, 'at least 3'],
   ])('are checked (%#)', (changes, message) => {
     expect(() => parse(changes)).toThrow(message)

@@ -52,7 +52,7 @@ def check_label_validity(
 def check_label_counts(
     labels: np.ndarray, brain_state_set: BrainStateSet
 ) -> str | None:
-    """Check whether there are enough labels to create a calibration file
+    """Check whether there are enough labels for calibration or training
 
     :param labels: brain state labels
     :param brain_state_set: set of brain state options
@@ -64,7 +64,7 @@ def check_label_counts(
             if count < MIN_EPOCHS_PER_STATE:
                 return (
                     f"At least {MIN_EPOCHS_PER_STATE} labeled epochs "
-                    f"per brain state are required for calibration. Only "
+                    f"per brain state are required. Only "
                     f"{count} '{brain_state.name}' epoch(s) found."
                 )
     return None

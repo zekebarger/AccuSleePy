@@ -1,0 +1,157 @@
+"""Tests for reading recordings and labels. The hosted app's versions are in web/tests/unit."""
+
+from decimal import Decimal
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+import accusleepy.recording_reader
+from accusleepy.recording_reader import read_labels, read_recording
+
+EEG = [1.5, -2, 3e-2, 4]
+EMG = [5, 6, 7, 8.25]
+
+
+@pytest.fixture
+def write(tmp_path):
+    """Create a file, and get its location"""
+
+    def write(contents, name="recording.csv"):
+        path = tmp_path / name
+        if isinstance(contents, str):
+            contents = contents.encode()
+        path.write_bytes(contents)
+        return path
+
+    return write
+
+
+@pytest.fixture
+def write_parquet(tmp_path):
+    def write(columns, name="recording.parquet"):
+        path = tmp_path / name
+        pq.write_table(pa.table(columns), path)
+        return path
+
+    return write
+
+
+def check_signals(recording, eeg=EEG, emg=EMG):
+    assert recording.eeg.dtype == recording.emg.dtype == np.float32
+    np.testing.assert_array_equal(recording.eeg, np.float32(eeg))
+    np.testing.assert_array_equal(recording.emg, np.float32(emg))
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "eeg,emg\n1.5,5\n-2,6\n0.03,7\n4,8.25\n",
+        # in another order, with other columns
+        "time,emg,name,eeg\n0,5,a,1.5\n1,6,b,-2\n2,7,,3e-2\n3,8.25,d,4",
+        "\ufeffeeg,emg\r\n1.5,5\r\n-2,6\r\n\r\n0.03,7\r\n4,8.25\r\n",
+        '"eeg", emg\n"1.5",5\n-2,6\n0.03,7\n4,8.25\n',
+        # extra values at the ends of rows
+        "eeg,emg\n1.5,5,\n-2,6,\n0.03,7,\n4,8.25,\n",
+    ],
+)
+@pytest.mark.parametrize("chunk_rows", [3, 1000])
+def test_csv(write, monkeypatch, contents, chunk_rows):
+    monkeypatch.setattr(accusleepy.recording_reader, "CHUNK_ROWS", chunk_rows)
+    check_signals(read_recording(write(contents)))
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int16, np.int64])
+def test_parquet(write_parquet, monkeypatch, dtype):
+    monkeypatch.setattr(accusleepy.recording_reader, "CHUNK_ROWS", 3)
+    eeg, emg = np.array(EEG, dtype), np.array(EMG, dtype)
+    path = write_parquet({"emg": emg, "name": list("abcd"), "eeg": eeg})
+    check_signals(read_recording(path), eeg, emg)
+
+
+def test_parquet_decimals(write_parquet):
+    columns = {
+        name: [Decimal(str(value)) for value in values]
+        for name, values in (("eeg", EEG), ("emg", EMG))
+    }
+    check_signals(read_recording(write_parquet(columns)))
+
+
+def test_wrong_extension(write_parquet):
+    """The contents of a file matter more than its name"""
+    path = write_parquet({"eeg": EEG, "emg": EMG}, name="recording.csv")
+    check_signals(read_recording(path))
+
+
+def test_progress(write):
+    updates = []
+    read_recording(write("eeg,emg\n1,2\n"), on_progress=updates.append)
+    assert updates == [1]
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        ("", "The file is empty"),
+        ("eeg,emg\n", "The recording is empty"),
+        ("eeg;emg\n1;2\n", "must be separated by commas"),
+        ("EEG,emg\n1,2\n", 'no "eeg" column.*"EEG", "emg". Column names must be low'),
+        (
+            "time,eeg\n1,2\n",
+            'no "emg" column in this file. It contains: "time", "eeg"$',
+        ),
+        ("eeg,emg\n1,2\n3,\n", "EMG has 1 missing or invalid value. .* is sample 2."),
+        (
+            "eeg,emg\n1,2\nabc,2\ninf,3\n",
+            "EEG has 2 missing or invalid values. .* is sample 2.",
+        ),
+        ("eeg,emg\n1,True\n", "EMG has 1 missing or invalid value"),
+        (b"PAR1 this is damaged PAR1", "might be damaged or incomplete"),
+    ],
+)
+def test_errors(write, contents, message):
+    with pytest.raises(ValueError, match=message):
+        read_recording(write(contents))
+
+
+def test_parquet_errors(write_parquet):
+    with pytest.raises(ValueError, match="EEG has 4 missing or invalid values"):
+        read_recording(write_parquet({"eeg": list("1234"), "emg": EMG}))
+    with pytest.raises(ValueError, match=r"EMG has 1 missing .* is sample 3\."):
+        read_recording(write_parquet({"eeg": EEG, "emg": [1, 2, None, 4]}))
+    with pytest.raises(ValueError, match='no "emg" column'):
+        read_recording(write_parquet({"eeg": EEG}))
+
+
+def test_other_files(write):
+    with pytest.raises(ValueError, match=r"must be a \.csv, \.parquet, or \.edf file"):
+        read_recording(write("eeg,emg\n1,2\n", name="recording.txt"))
+    with pytest.raises(ValueError, match="isn't an EDF file"):
+        read_recording(write("eeg,emg\n1,2\n", name="recording.edf"), (0, 1))
+
+
+def test_labels(write):
+    labels, confidence = read_labels(write("brain_state\n1\n-1\n"))
+    np.testing.assert_array_equal(labels, [1, -1])
+    assert confidence is None
+
+    contents = "confidence_score,brain_state\n0.5,1\n,abc\n"
+    labels, confidence = read_labels(write(contents))
+    np.testing.assert_array_equal(labels, [1, np.nan])
+    np.testing.assert_array_equal(confidence, [0.5, np.nan])
+
+    with pytest.raises(ValueError, match='no "brain_state" column'):
+        read_labels(write("labels\n1\n"))
+
+
+def test_same_as_qt(write):
+    """These should match the functions that the Qt interface uses"""
+    from accusleepy.fileio import load_recording
+
+    rng = np.random.default_rng(0)
+    signals = pd.DataFrame(rng.normal(size=(5000, 2)) * 100, columns=["eeg", "emg"])
+    path = write(signals.to_csv(index=False))
+    recording = read_recording(path)
+    check_signals(recording, *load_recording(str(path)))

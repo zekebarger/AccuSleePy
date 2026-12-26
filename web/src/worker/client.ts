@@ -27,14 +27,26 @@ export class TaskRunner {
     })
   }
 
-  /** @throws an error with a message for the user, if the task fails */
+  /**
+   * @param signal cancels the task. Only the ones related to training will actually stop early.
+   * @throws an error with a message for the user if the task fails, or the signal's reason if
+   *   it was canceled
+   */
   run<Name extends TaskName>(
     name: Name,
     input: Tasks[Name]['input'],
     onProgress: (fraction: number) => void = () => {},
+    signal?: AbortSignal,
   ): Promise<Tasks[Name]['output']> {
     const id = this.#nTasks++
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted()
+      signal?.addEventListener('abort', () => {
+        // ignore anything else that happens
+        if (!this.#pending.delete(id)) return
+        this.#worker.postMessage({ type: 'cancel-task', id } satisfies WorkerRequest)
+        reject(signal.reason)
+      })
       this.#pending.set(id, { resolve, reject, onProgress })
       this.#worker.postMessage({ type: 'task', id, name, input } satisfies WorkerRequest)
     })

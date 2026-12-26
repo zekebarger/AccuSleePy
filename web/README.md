@@ -1,6 +1,7 @@
 # AccuSleePy web app
 
-A browser-based interface for labeling recordings manually or automatically, hosted at
+A browser-based interface for labeling recordings manually or automatically, and training
+classification models, hosted at
 https://accusleep.info. The page is entirely static, and
 recordings never leave the user's computer.
 
@@ -56,15 +57,30 @@ The script's `--help` has the command for the 48-hour stress test.
 The sample recording in `public/sample`, which visitors can try, is real. It's the
 first hour of Mouse01, Day1 from the 4-hour recordings in the
 [public AccuSleep dataset](https://osf.io/py5eb/), created by
-`scripts/make_sample.py`. If you change it, update `SAMPLE` in `src/main.ts`.
+`scripts/make_sample.py`. If you change its settings, update `SAMPLE` in `src/main.ts`.
 
 `scripts/make_test_model.py` creates the classification model used by the tests. Its
 weights are random, so its labels are meaningless. `scripts/make_expected_scores.py`
 scores the sample recording with the desktop app's code, and a browser test checks that
-the web app gets the same results.
+the web app gets the same results. `scripts/make_training_fixture.py` trains a model for a
+few steps with PyTorch, and a unit test checks that the web app does the same thing. Run
+`npm run format` after creating any of these files.
 
 To see how long it takes to load files and update the plots, add `?performance`
-to the URL.
+to the URL. This also lets the browser tests see the app's state.
+
+## Native window
+
+The same page can be shown in a window, where Python opens and processes recordings instead of
+Pyodide. This will replace the Qt interface, but it isn't finished: automatic scoring and training
+are hidden there. After `npm run build`, run this from the root of the repository:
+
+```shell
+poetry run python -m accusleepy.window
+```
+
+`tests/window/check.py` opens the window and checks that everything works in the system's web
+engine. It answers the file dialogs itself.
 
 ## Trained models
 
@@ -75,6 +91,13 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 
 ## How it works
 
+- `src/backend.ts` describes what the page needs to open recordings. There are two versions:
+  `src/worker/backend.ts` uses the web worker, and `src/local/backend.ts` uses Python on the same
+  computer, when the page is in the native window.
+- `src/local/` is the page's half of the native window, and `accusleepy/window/` is the other half.
+  Python shows the file dialogs, and the page refers to files by ID, so it never sees where they are.
+  Signals are sent in blocks, and Python frees them afterwards. Its server only accepts requests from
+  the window.
 - `src/worker/` runs in a web worker. It reads the files, then uses Pyodide to
   run the same preprocessing code as the desktop app (`accusleepy/preprocessing.py`
   and the modules it needs, which are copied into the page during the build).
@@ -84,10 +107,22 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.
+- `src/training.ts` is the screen for training models. It keeps the list of recordings, and
+  the processed version of each one, so that nothing has to be processed twice.
+  `src/matching.ts` identifies files by their contents, matches recordings with label files, and
+  checks everything it can without reading the signals.
+- `src/worker/training.ts` trains models. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
+  a whole training step written out as ordinary operations. It's created by
+  `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
+  creates the starting weights and calibrates confidence scores, and
+  `accusleepy/model_file.py` saves the result as a `.pth` file.
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
   The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks
   that a model matches the recording and settings.
+- `src/worker/preparation.ts` reads a recording and gets it ready to be plotted or used for
+  training. Python only keeps track of one recording at a time, so training replaces the one
+  that's open. The two can't happen together, since closing a recording reloads the page.
 - `src/readers/` reads CSV, Parquet, and EDF files incrementally. The EEG and EMG can
   have different sampling rates in EDF files, and are never resampled to match.
 - `src/channels.ts` has the menus for choosing which channels in an EDF file to use.
@@ -98,6 +133,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   `config.json`, and are kept in the browser's local storage.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
+- `src/storage.ts` chooses where to keep all of this. The native window can't use local storage, so
+  Python keeps it in a file.
 - The user guide is in `index.html`.
 - `src/plots/` draws everything on canvases. Moving between epochs and changing
   labels never involves Python.

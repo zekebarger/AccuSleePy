@@ -1,6 +1,9 @@
 // Lets the user choose which channels in an EDF file are the EEG and EMG
+
+import type { AppFile, Backend, ChannelInfo } from './backend'
 import { getElement } from './dom'
-import { type ChannelChoice, type EdfChannel, isEdf, readEdfHeader } from './readers/edf'
+import type { ChannelChoice } from './readers/edf'
+import { getStorage } from './storage'
 
 const STORAGE_KEY = 'accusleepy.edf-channels'
 
@@ -19,7 +22,7 @@ const PATTERNS = { eeg: /eeg/i, emg: /emg/i }
  * @returns the channel's position, or -1 if it isn't clear
  */
 export function guessChannel(
-  channels: Pick<EdfChannel, 'label'>[],
+  channels: Pick<ChannelInfo, 'label'>[],
   signal: keyof ChannelChoice,
   previous?: string,
 ): number {
@@ -28,17 +31,27 @@ export function guessChannel(
   return channels.findIndex(({ label }) => PATTERNS[signal].test(label))
 }
 
-function loadNames(): Partial<ChannelNames> {
+/** Get the names of the channels that were used last time, if there are any. */
+export function loadChannelNames(): Partial<ChannelNames> {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') ?? {}
+    return JSON.parse(getStorage().getItem(STORAGE_KEY) ?? '{}') ?? {}
   } catch {
     // storage can be disabled
     return {}
   }
 }
 
+/** Select channels with these names next time. */
+export function storeChannelNames(names: ChannelNames): void {
+  try {
+    getStorage().setItem(STORAGE_KEY, JSON.stringify(names))
+  } catch (error) {
+    console.warn("Couldn't remember the channels:", error)
+  }
+}
+
 /** Describe a channel, e.g. "EEG Fpz-Cz (256 Hz, uV)". */
-export function describeChannel({ label, unit, samplingRate }: EdfChannel): string {
+export function describeChannel({ label, unit, samplingRate }: ChannelInfo): string {
   const rate = `${Number(samplingRate.toFixed(2))} Hz`
   return `${label} (${unit ? `${rate}, ${unit}` : rate})`
 }
@@ -51,30 +64,35 @@ export class ChannelPicker {
     emg: getElement<HTMLSelectElement>('emg-channel'),
   }
   readonly #samplingRate = getElement<HTMLInputElement>('sampling-rate')
-  #channels: EdfChannel[] | null = null
-  #file: File | undefined
+  readonly #backend: Backend
+  #channels: ChannelInfo[] | null = null
+  #file: AppFile | undefined
   /** resolves when the menus match the file that was selected most recently */
   ready: Promise<void> = Promise.resolve()
 
+  constructor(backend: Backend) {
+    this.#backend = backend
+  }
+
   /** Update the menus after the user selects a recording. */
-  setFile(file: File | undefined): void {
+  setFile(file: AppFile | undefined): void {
     this.#file = file
     this.ready = this.#update(file)
   }
 
-  async #update(file: File | undefined): Promise<void> {
-    let channels: EdfChannel[] | null = null
+  async #update(file: AppFile | undefined): Promise<void> {
+    let channels: ChannelInfo[] | null = null
     try {
-      if (file && (await isEdf(file))) channels = (await readEdfHeader(file)).channels
+      if (file) channels = await this.#backend.readChannels(file)
     } catch (error) {
-      // the worker will report this when it tries to open the file
+      // this will be reported when we try to open the file
       console.warn("Couldn't read the header:", error)
     }
     // the user might have selected another file while we were reading this one
     if (file !== this.#file) return this.ready
 
     this.#channels = channels
-    const names = loadNames()
+    const names = loadChannelNames()
     for (const signal of ['eeg', 'emg'] as const) {
       const menu = this.#menus[signal]
       const placeholder = new Option('Choose a channel', '')
@@ -102,14 +120,9 @@ export class ChannelPicker {
   remember(): void {
     const { choice } = this
     if (!choice || !this.#channels) return
-    const names: ChannelNames = {
+    storeChannelNames({
       eeg: this.#channels[choice.eeg].label,
       emg: this.#channels[choice.emg].label,
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(names))
-    } catch (error) {
-      console.warn("Couldn't remember the channels:", error)
-    }
+    })
   }
 }

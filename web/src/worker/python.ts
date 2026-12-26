@@ -5,7 +5,7 @@ import type { Weight } from './inference'
 
 // Parts of the Python package to include. These only depend on numpy and scipy.
 const sources = import.meta.glob<string>(
-  '../../../accusleepy/{__init__,bouts,brain_state_set,constants,inference,model_file,multitaper,preprocessing,validation}.py',
+  '../../../accusleepy/{__init__,bouts,brain_state_set,constants,inference,model_file,multitaper,preprocessing,session,training,validation}.py',
   { query: '?raw', import: 'default', eager: true },
 )
 
@@ -30,6 +30,7 @@ export interface Bridge {
     emgSamplingRate: number,
     epochLength: number,
     config: string,
+    forTraining: boolean,
   ): [nEpochs: number, eeg: SignalPlan, emg: SignalPlan]
   resample(
     read: Reader,
@@ -40,9 +41,6 @@ export interface Bridge {
   check_labels(
     labels: Float64Array,
     confidence: Float64Array | undefined,
-    nSamples: number,
-    samplingRate: number,
-    epochLength: number,
   ): [
     labels: Int8Array<ArrayBuffer>,
     confidence: Float64Array<ArrayBuffer> | undefined,
@@ -50,19 +48,9 @@ export interface Bridge {
   ]
   make_spectrogram(
     read: Reader,
-    nSamples: number,
-    samplingRate: number,
-    epochLength: number,
     onProgress: ProgressHandler,
   ): [spectrogram: Floats, ranges: [base: FrequencyRangeTuple, all: FrequencyRangeTuple]]
-  make_emg_power(
-    read: Reader,
-    nSamples: number,
-    samplingRate: number,
-    epochLength: number,
-    config: string,
-    onProgress: ProgressHandler,
-  ): Floats
+  make_emg_power(read: Reader, onProgress: ProgressHandler): Floats
   /** @returns metadata as JSON, the height of the model's input, and its weights */
   read_model(contents: Uint8Array): [info: string, imageHeight: number, weights: Weight[]]
   create_calibration(
@@ -81,6 +69,33 @@ export interface Bridge {
     onlyOverwriteUndefined: boolean,
     minBoutLength: number,
   ): [labels: Int8Array<ArrayBuffer>, confidence: Float64Array<ArrayBuffer>]
+  /** @throws if there aren't enough of them to use the recording for training */
+  check_training_labels(labels: Int8Array): void
+  create_training_image(
+    labels: Int8Array,
+    epochsPerImage: number,
+  ): [
+    image: Uint8Array<ArrayBuffer>,
+    height: number,
+    classes: Int8Array<ArrayBuffer>,
+    hadZeroVariance: boolean,
+  ]
+  create_parameters(nClasses: number): Weight[]
+  convert_parameters(parameters: Weight[]): Weight[]
+  calibrate_model(
+    logits: Float32Array,
+    classes: Uint8Array,
+    nClasses: number,
+  ): [temperature: number, correct: number[], total: number[]]
+  /** @param temperature undefined if the model wasn't calibrated */
+  write_model(
+    parameters: Weight[],
+    temperature: number | undefined,
+    nSteps: number,
+    epochLength: number,
+    epochsPerImage: number,
+    brainStates: string,
+  ): Uint8Array<ArrayBuffer>
 }
 
 export const parseModelInfo = (info: string): ModelInfo => JSON.parse(info)

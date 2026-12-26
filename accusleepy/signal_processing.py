@@ -335,6 +335,10 @@ def create_training_images(
             )
             failed_recordings.append(recording.name)
 
+    # there's nothing to split or count if every recording was skipped
+    if not filenames:
+        return failed_recordings, np.zeros(brain_state_set.n_classes), any_zero_variance
+
     annotations = pd.DataFrame({FILENAME_COL: filenames, LABEL_COL: all_labels})
 
     # split into training and calibration sets, if necessary

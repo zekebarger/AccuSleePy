@@ -48,6 +48,11 @@
   display: none !important;
 }
 
+/* things that aren't available in the native window yet, or don't make sense there */
+[data-local] .hosted-only {
+  display: none !important;
+}
+
 body {
   margin: 0;
 }
@@ -350,6 +355,187 @@ button.dismiss {
 
 #open #copies-only {
   display: block;
+}
+
+#training {
+  width: min(1040px, calc(100vw - 32px));
+  margin: 24px auto 48px;
+}
+
+#training > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+#training h1,
+#training h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+#training h2:focus {
+  outline: none;
+}
+
+#training form,
+#training-result {
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+#training-result {
+  margin-top: 16px;
+}
+
+#training fieldset {
+  /* otherwise, a wide table would make this wider than the screen */
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#training fieldset .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+#training fieldset .row label,
+#training details label {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+#training details label {
+  margin: 12px 0;
+}
+
+#training summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+#training small,
+#training-empty,
+#training-count,
+#model-save-status {
+  color: var(--muted);
+}
+
+#training small {
+  font-size: 12px;
+}
+
+#training details,
+#training-message,
+#training-table,
+#training-progress,
+#training-error {
+  margin: 14px 0;
+}
+
+#training input[type="number"],
+#training select {
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--field);
+}
+
+#training input[type="number"] {
+  width: 110px;
+}
+
+#training .button {
+  position: relative;
+}
+
+#training .button:has(:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#clear-training {
+  margin-left: auto;
+}
+
+#training-table {
+  overflow-x: auto;
+}
+
+#training table {
+  border-collapse: collapse;
+}
+
+#training-table table {
+  width: 100%;
+}
+
+#training :is(th, td) {
+  padding: 6px 14px 6px 0;
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  font-weight: 400;
+}
+
+#training thead :is(th, td) {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#training tbody th {
+  overflow-wrap: anywhere;
+}
+
+#training-table td select {
+  display: block;
+  width: 190px;
+}
+
+#training-table td select + select {
+  margin-top: 4px;
+}
+
+#training-table .problem {
+  color: var(--error-text);
+}
+
+#training button.dismiss:hover:enabled {
+  background: var(--control-hover);
+}
+
+#training-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+#training-progress span,
+#training-progress small {
+  grid-column: 1 / -1;
+}
+
+#training-progress span {
+  overflow-wrap: anywhere;
+}
+
+#training-progress progress {
+  width: 100%;
+}
+
+#confirm-training {
+  width: min(440px, calc(100vw - 32px));
 }
 
 #scoring {

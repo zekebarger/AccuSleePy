@@ -9,7 +9,13 @@ const ZERO = 48
 
 const POWERS_OF_10 = Array.from({ length: 23 }, (_, i) => Number(`1e${i}`))
 
+/** How much of a file to read when we only need the names of its columns */
+const MAX_HEADER_BYTES = 2 ** 16
+
 const decoder = new TextDecoder()
+
+/** Columns that CSV and Parquet recordings need */
+export const SIGNAL_COLUMNS = ['eeg', 'emg']
 
 export type ColumnHandler = (values: Float64Array[]) => void
 
@@ -88,6 +94,13 @@ function parseHeader(line: Uint8Array): string[] {
     position = end + 1
   }
   return names
+}
+
+/** Get the names of the columns in a CSV file, by only reading the beginning of it. */
+export async function readCsvHeader(file: Blob): Promise<string[]> {
+  const bytes = new Uint8Array(await file.slice(0, MAX_HEADER_BYTES).arrayBuffer())
+  const end = bytes.indexOf(NEWLINE)
+  return parseHeader(end === -1 ? bytes : bytes.subarray(0, end))
 }
 
 /** Find a column, or explain what's wrong with the file. */

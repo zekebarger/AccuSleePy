@@ -51,7 +51,10 @@ export class SettingsDialog {
     this.#onClick('#reset-settings', () => this.#show(DEFAULT_CONFIG))
     this.#onClick('#export-settings', () => {
       const edited = this.#read()
-      if (edited) download(formatConfig(edited), 'config.json', 'application/json')
+      if (!edited) return
+      download(formatConfig(edited), 'config.json', 'application/json').catch((error) =>
+        this.#showError(error),
+      )
     })
     const importInput = this.#dialog.querySelector<HTMLInputElement>('#import-settings')!
     importInput.addEventListener('change', async () => {

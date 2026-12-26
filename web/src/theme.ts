@@ -1,4 +1,5 @@
 import { setPalette } from './plots/colors'
+import { getStorage } from './storage'
 
 /** Key in local storage. index.html also uses this, to set the theme before the page appears. */
 const STORAGE_KEY = 'accusleepy.theme'
@@ -15,7 +16,7 @@ function toggleTheme(): void {
   const theme = isDark() ? 'light' : 'dark'
   root.dataset.theme = theme
   try {
-    localStorage.setItem(STORAGE_KEY, theme)
+    getStorage().setItem(STORAGE_KEY, theme)
   } catch (error) {
     console.warn("Couldn't remember the theme:", error)
   }

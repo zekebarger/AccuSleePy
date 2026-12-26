@@ -1,0 +1,98 @@
+import { describe, expect, test, vi } from 'vitest'
+import { receiveRecording } from '../../src/local/messages'
+import { LocalServerStorage } from '../../src/storage'
+
+/** Create part of the response, in the same way as send_message() in Python. */
+function encode(message: object, values: ArrayBuffer = new ArrayBuffer(0)): Uint8Array {
+  const header = new TextEncoder().encode(JSON.stringify({ ...message, bytes: values.byteLength }))
+  const output = new Uint8Array(4 + header.length + values.byteLength)
+  new DataView(output.buffer).setUint32(0, header.length, true)
+  output.set(header, 4)
+  output.set(new Uint8Array(values), 4 + header.length)
+  return output
+}
+
+/** Divide the response into chunks, like the network does. */
+function makeStream(parts: Uint8Array[], chunkSize: number): ReadableStream<Uint8Array> {
+  const bytes = new Uint8Array(parts.flatMap((part) => [...part]))
+  let position = 0
+  return new ReadableStream({
+    pull(controller) {
+      if (position >= bytes.length) controller.close()
+      else controller.enqueue(bytes.slice(position, position + chunkSize))
+      position += chunkSize
+    },
+  })
+}
+
+const array = (name: string, values: { buffer: ArrayBufferLike }) =>
+  encode({ type: 'array', name }, values.buffer as ArrayBuffer)
+
+const signal = { length: 3, samplesPerEpoch: 1, display: { center: 0, scale: 1 } }
+const RESPONSE = [
+  encode({ type: 'progress', stage: 'read', fraction: 0.5 }),
+  array('eeg', new Float32Array([1, 2])),
+  array('eeg', new Float32Array([3])),
+  array('emg', new Float32Array([4, 5, 6])),
+  array('spectrogram', new Float32Array([7, 8])),
+  array('emgPower', new Float32Array([9])),
+  array('labels', new Int8Array([1, -1, 2])),
+  encode({ type: 'opened', recording: { eeg: signal, emg: signal, warnings: ['é'] } }),
+]
+
+describe('receiveRecording', () => {
+  test.each([1, 7, 10_000])('combine the messages, with chunks of %i bytes', async (size) => {
+    const onProgress = vi.fn()
+    const recording = await receiveRecording(makeStream(RESPONSE, size), onProgress)
+    expect(onProgress.mock.calls).toEqual([['read', 0.5]])
+    expect(recording.eeg).toEqual({
+      ...signal,
+      blocks: [Float32Array.of(1, 2), Float32Array.of(3)],
+    })
+    expect(recording.emg.blocks).toEqual([Float32Array.of(4, 5, 6)])
+    expect(recording.spectrogram).toEqual(Float32Array.of(7, 8))
+    expect(recording.emgPower).toEqual(Float32Array.of(9))
+    expect(recording.labels).toEqual(Int8Array.of(1, -1, 2))
+    expect(recording.confidence).toBeNull()
+    expect(recording.warnings).toEqual(['é'])
+  })
+
+  test('include confidence scores', async () => {
+    const parts = RESPONSE.toSpliced(-1, 0, array('confidence', new Float64Array([0.5, NaN, 1])))
+    const { confidence } = await receiveRecording(makeStream(parts, 5), () => {})
+    expect(confidence).toEqual(Float64Array.of(0.5, NaN, 1))
+  })
+
+  test('show errors from Python', async () => {
+    const parts = [...RESPONSE.slice(0, 3), encode({ type: 'error', message: 'Too short' })]
+    await expect(receiveRecording(makeStream(parts, 9), () => {})).rejects.toThrow('Too short')
+  })
+
+  test('notice if the response is incomplete', async () => {
+    const parts = RESPONSE.slice(0, 4)
+    const partial = [...parts, RESPONSE[4].slice(0, -3)]
+    await expect(receiveRecording(makeStream(parts, 9), () => {})).rejects.toThrow('stopped')
+    await expect(receiveRecording(makeStream(partial, 9), () => {})).rejects.toThrow('incomplete')
+  })
+})
+
+test('replace local storage', () => {
+  const store = vi.fn()
+  const storage = new LocalServerStorage({ a: '1' }, store)
+  expect(storage.getItem('a')).toBe('1')
+  expect(storage.getItem('b')).toBeNull()
+  storage.setItem('b', '2')
+  expect([storage.length, storage.key(0), storage.key(1), storage.key(2)]).toEqual([
+    2,
+    'a',
+    'b',
+    null,
+  ])
+  storage.removeItem('a')
+  storage.removeItem('a')
+  expect(storage.getItem('a')).toBeNull()
+  expect(store.mock.calls).toEqual([
+    ['b', '2'],
+    ['a', null],
+  ])
+})

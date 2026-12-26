@@ -30,7 +30,7 @@ Please contact zekebarger (at) gmail (dot) com with any questions or comments ab
 
 ## Installation
 
-A web version is now available at [accusleep.info](https://accusleep.info). Some features are not yet implemented. If you want to train your own model or score recordings in batches, follow the instructions below to install the desktop version.
+A web version is now available at [accusleep.info](https://accusleep.info). It can score recordings manually or automatically, and train models. If you want to score recordings in batches or train models for real-time scoring, follow the instructions below to install the desktop version.
 
 - make sure you have python 3.11, 3.12, 3.13, or 3.14 (but not 3.14.1)
 - (recommended) create a new virtual environment (using

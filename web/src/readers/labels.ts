@@ -1,6 +1,7 @@
+import type { BrainState } from '../config'
 import { concatenate, readCsv } from './csv'
 
-const LABEL_COLUMN = 'brain_state'
+export const LABEL_COLUMN = 'brain_state'
 const CONFIDENCE_COLUMN = 'confidence_score'
 
 export interface LabelFile {
@@ -25,6 +26,21 @@ export async function readLabels(file: File): Promise<LabelFile> {
         : null,
   }
 }
+
+/** Count how many epochs have each label that's needed for calibration or training. */
+export function countLabels(labels: ArrayLike<number>, brainStates: BrainState[]) {
+  return brainStates
+    .filter((state) => state.is_scored)
+    .map(({ name, digit }) => {
+      let count = 0
+      for (let i = 0; i < labels.length; i++) if (labels[i] === digit) count++
+      return { name, count }
+    })
+}
+
+/** Describe the output of countLabels(), e.g. "REM: 12, Wake: 1,200". */
+export const describeCounts = (counts: ReturnType<typeof countLabels>) =>
+  counts.map(({ name, count }) => `${name}: ${count.toLocaleString('en')}`).join(', ')
 
 /** Create the contents of a label file, in the same format as the desktop app. */
 export function formatLabels(

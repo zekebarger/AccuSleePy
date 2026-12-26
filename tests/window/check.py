@@ -1,0 +1,270 @@
+"""Check that the window works in this operating system's web engine
+
+    python tests/window/check.py RECORDING [--gui qt]
+
+Run "npm run build" in web/ first. pytest doesn't run this, since it needs a display.
+
+The recording should have a sampling rate of 512 Hz and 2.5-second epochs. It's copied to a
+temporary folder first. This opens the window twice, and answers its dialogs automatically.
+"""
+
+import argparse
+import http.client
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from accusleepy.window.app import App
+
+parser = argparse.ArgumentParser()
+parser.add_argument("recording", type=Path)
+parser.add_argument("--gui")
+parser.add_argument("--restarted-in", type=Path)
+options = parser.parse_args()
+failures = []
+
+
+def check(name, passed, detail=""):
+    """:param passed: if this is a function, wait for a while until it returns True"""
+    if callable(passed):
+        start = time.time()
+        while not (result := passed()) and time.time() - start < 10:
+            time.sleep(0.05)
+        passed = result
+    print("PASS" if passed else "FAIL", name, detail, flush=True)
+    if not passed:
+        failures.append(name)
+
+
+def wait(window, expression, timeout=60):
+    start = time.time()
+    while time.time() - start < timeout:
+        if window.evaluate_js(expression):
+            return time.time() - start
+        time.sleep(0.05)
+    raise TimeoutError(expression)
+
+
+def press(window, key, code, command=True):
+    """Press a key with the command key on a Mac, through the menus. Elsewhere, only tell the page."""
+    if sys.platform == "darwin" and options.gui is None:
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        def post():
+            app = AppKit.NSApplication.sharedApplication()
+            app.activateIgnoringOtherApps_(True)
+            app.windows()[0].makeKeyAndOrderFront_(None)
+            for kind in (AppKit.NSEventTypeKeyDown, AppKit.NSEventTypeKeyUp):
+                make = AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_
+                flags = AppKit.NSEventModifierFlagCommand if command else 0
+                number = app.windows()[0].windowNumber()
+                event = make(
+                    kind, (0, 0), flags, 0, number, None, key, key, False, code
+                )
+                app.postEvent_atStart_(event, False)
+
+        AppHelper.callAfter(post)
+    else:
+        ctrl = "true" if command else "false"
+        window.evaluate_js(
+            f"dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', ctrlKey: {ctrl} }})), 0"
+        )
+    time.sleep(0.4)
+
+
+def check_server(server):
+    def status(path, cookie=server.token, host=server.host, method="GET", origin=None):
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        headers = {"Host": host}
+        if cookie:
+            headers["Cookie"] = f"accusleepy_token={cookie}"
+        if origin:
+            headers["Origin"] = origin
+        connection.request(
+            method, path, body=b"{}" if method == "POST" else None, headers=headers
+        )
+        return connection.getresponse().status
+
+    check("server: allowed with the token", status("/") == 200)
+    check("server: refused without the token", status("/", cookie=None) == 403)
+    check(
+        "server: refused with the wrong token",
+        status("/?token=abc", cookie="abc") == 403,
+    )
+    check(
+        "server: refused for another host name", status("/", host="example.com") == 403
+    )
+    check("server: other files are hidden", status("/../package.json") == 404)
+    check(
+        "server: other files are hidden (encoded)",
+        status("/%2e%2e/package.json") == 404,
+    )
+    other_site = status("/api/store", method="POST", origin="https://example.com")
+    check("server: refused from another site", other_site == 403)
+
+
+def first_run(app, folder):
+    window = app.window
+    recording = folder / "recording.parquet"
+    saved = folder / "recording_labels.csv"
+    dialogs = []
+    opened = [recording]
+
+    def answer(kind, directory="", save_filename="", **_):
+        dialogs.append((directory, save_filename))
+        if save_filename:
+            return (str(Path(directory) / save_filename),)
+        return (str(opened[0]),)
+
+    window.create_file_dialog = answer
+    wait(window, "!!document.getElementById('open')")
+    print("web engine:", window.evaluate_js("navigator.userAgent"))
+    check("the page has a secure context", window.evaluate_js("isSecureContext"))
+    check_server(app.server)
+
+    hidden = [
+        window.evaluate_js(f"document.getElementById('{name}').offsetParent === null")
+        for name in ("welcome", "open-training", "open-automatic")
+    ]
+    check("features that aren't available are hidden", all(hidden), str(hidden))
+
+    # open a recording
+    window.evaluate_js("document.getElementById('recording').click(), 0")
+    size = recording.stat().st_size / 1e6
+    seconds = wait(window, "document.getElementById('recording').files.length === 1")
+    check(
+        "recording was chosen with our dialog",
+        True,
+        f"{size:.0f} MB, {seconds:.2f} s",
+    )
+    window.evaluate_js("""document.getElementById('sampling-rate').value = 512
+      document.getElementById('epoch-length').value = 2.5
+      document.querySelector('#open [type=submit]').click(), 0""")
+    seconds = wait(window, "!document.getElementById('scoring').hidden", 200)
+    check("recording was opened", True, f"{seconds:.1f} s")
+
+    # label, undo, and save it
+    status = "document.getElementById('save-status').textContent"
+    press(window, "2", 19, command=False)
+    check(
+        "a key labels an epoch",
+        lambda: window.evaluate_js(status) == "Unsaved changes",
+    )
+    press(window, "z", 6)
+    can_undo = (
+        "document.getElementById('undo').getAttribute('aria-disabled') !== 'true'"
+    )
+    check("ctrl/cmd + Z undoes it", lambda: not window.evaluate_js(can_undo))
+    press(window, "2", 19, command=False)
+    press(window, "s", 1)
+    wait(window, f"{status}.startsWith('Saved')", 20)
+    check("ctrl/cmd + S saves", saved.exists(), window.evaluate_js(status))
+    check(
+        "the dialog started next to the recording",
+        dialogs[-1] == (str(folder), saved.name),
+    )
+    lines = saved.read_text().splitlines()
+    check(
+        "the label file is correct",
+        lines[:3] == ["brain_state", "2", "-1"],
+        str(len(lines)),
+    )
+    press(window, "3", 20, command=False)
+    press(window, "s", 1)
+    check(
+        "saving again updates the file",
+        lambda: saved.read_text().splitlines()[1] == "3",
+    )
+    check("saving again doesn't ask", len(dialogs) == 2)
+
+    # try to close it with unsaved changes
+    questions = []
+
+    def refuse(title, _):
+        questions.append(title)
+        return False
+
+    window.create_confirmation_dialog = refuse
+    press(window, "1", 18, command=False)
+    window.evaluate_js("document.querySelector('.theme').click(), 0")
+    time.sleep(1.5)
+    check("closing is delayed", app._on_closing() is False)
+    check("closing asks about unsaved changes", lambda: len(questions) == 1)
+    check("the window stays open if the user cancels", not app.is_closing)
+    if sys.platform == "darwin" and options.gui is None:
+        press(window, "w", 13)
+        time.sleep(1)
+        check("cmd + W asks before closing", len(questions) == 2 and not app.is_closing)
+    window.create_confirmation_dialog = lambda *_: True
+    app.close()
+
+
+def second_run(app, folder):
+    window = app.window
+    window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
+    wait(window, "!!document.getElementById('open')")
+    check(
+        "the settings are kept",
+        window.evaluate_js("document.documentElement.dataset.theme") == "dark",
+    )
+    # this comes with the page
+    window.evaluate_js("document.getElementById('open-sample').click(), 0")
+    wait(window, "!document.getElementById('scoring').hidden")
+    name = window.evaluate_js("document.getElementById('label-name').textContent")
+    check("the sample recording can be opened", name == "sample_labels.csv", name)
+    window.evaluate_js("document.getElementById('close-recording').click(), 0")
+    wait(window, "document.getElementById('scoring').hidden")
+
+    window.evaluate_js("document.getElementById('recording').click(), 0")
+    wait(window, "document.getElementById('recording').files.length === 1")
+    window.evaluate_js("""document.getElementById('sampling-rate').value = 512
+      document.getElementById('epoch-length').value = 2.5
+      document.querySelector('#open [type=submit]').click(), 0""")
+    wait(window, "!document.getElementById('scoring').hidden", 200)
+    check(
+        "unsaved labels can be restored",
+        lambda: window.evaluate_js("document.getElementById('recover').open"),
+    )
+    app.close()
+
+
+def run(folder, function):
+    app = App(folder / "storage.json")
+
+    def run_safely():
+        try:
+            function(app, folder)
+        except Exception as error:
+            check(f"finished ({type(error).__name__}: {error})", False)
+            app.is_closing = True
+            app.window.destroy()
+
+    def give_up():
+        print("FAIL took too long", flush=True)
+        os._exit(1)
+
+    timer = threading.Timer(280, give_up)
+    timer.daemon = True
+    timer.start()
+    app.run(run_safely, gui=options.gui)
+
+
+if options.restarted_in:
+    run(options.restarted_in, second_run)
+else:
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name).resolve()
+        shutil.copy(options.recording, folder / "recording.parquet")
+        run(folder, first_run)
+        # a window can only be opened once in each process
+        command = [sys.executable, *sys.argv, "--restarted-in", str(folder)]
+        if subprocess.run(command).returncode != 0:
+            failures.append("second run")
+print("failures:", failures)
+sys.exit(1 if failures else 0)

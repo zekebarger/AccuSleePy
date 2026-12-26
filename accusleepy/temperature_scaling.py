@@ -4,8 +4,10 @@ import logging
 
 import numpy as np
 import torch
-from torch import nn, optim
+from torch import nn
 from torch.nn import functional as F
+
+from accusleepy.training import find_temperature
 
 logger = logging.getLogger(__name__)
 
@@ -85,16 +87,9 @@ class ModelWithTemperature(nn.Module):
         )
 
         # Next: optimize the temperature w.r.t. NLL
-        # https://github.com/gpleiss/temperature_scaling/issues/34
-        optimizer = optim.LBFGS([self.temperature], lr=0.01, max_iter=100)
-
-        def eval():
-            optimizer.zero_grad()
-            loss = nll_criterion(self.temperature_scale(logits), labels)
-            loss.backward()
-            return loss
-
-        optimizer.step(eval)
+        temperature = find_temperature(logits.cpu().numpy(), labels.cpu().numpy())
+        with torch.no_grad():
+            self.temperature.fill_(temperature)
 
         # Calculate NLL and ECE after temperature scaling
         after_temperature_nll = nll_criterion(
