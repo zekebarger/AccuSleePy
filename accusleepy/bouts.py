@@ -79,8 +79,27 @@ def find_short_bouts(
     return bouts
 
 
+def find_blocks(bouts: list[Bout]) -> list[list[Bout]]:
+    """Divide bouts with the same length into groups that are consecutive
+
+    :param bouts: list of brain state bouts
+    :return: list of groups, each of which is sorted by start time
+    """
+    remaining = sorted(bouts, key=attrgetter("start_index"))
+    blocks = []
+    start = 0
+    while start < len(remaining):
+        end = find_last_adjacent_bout(remaining, start) + 1
+        blocks.append(remaining[start:end])
+        start = end
+    return blocks
+
+
 def enforce_min_bout_length(
-    labels: np.ndarray, epoch_length: int | float, min_bout_length: int | float
+    labels: np.ndarray,
+    epoch_length: int | float,
+    min_bout_length: int | float,
+    keep: np.ndarray | None = None,
 ) -> np.ndarray:
     """Ensure brain state bouts meet the min length requirement
 
@@ -94,57 +113,48 @@ def enforce_min_bout_length(
     ...AAABABAAA...  -> ...AAAAAAAAA...
     ...AAABABABBB... -> ...AAAAABBBBB...
 
+    If any epoch in a short bout, or in a group of consecutive short bouts,
+    has a label that should be kept, none of them are changed.
+
     :param labels: brain state labels (digits in the 0-9 range)
     :param epoch_length: epoch length, in seconds
     :param min_bout_length: minimum bout length, in seconds
+    :param keep: whether to keep the label of each epoch. By default, any of
+        them can change.
     :return: updated brain state labels
     """
     # if the recording is very short or the minimum bout length
     # is one epoch long, don't change anything
     if labels.size < 3 or epoch_length == min_bout_length:
         return labels
+    if keep is None:
+        keep = np.zeros(labels.size, dtype=bool)
 
     # get minimum number of epochs in a bout
     min_epochs = int(np.ceil(min_bout_length / epoch_length))
     # get set of states in the labels
     brain_states = set(labels.tolist())
 
+    # Each change can affect which bouts are too short, so find them again
+    # after changing the shortest ones. This always reduces the number of bouts.
     while True:
         bouts = find_short_bouts(labels, min_epochs, brain_states)
-        if len(bouts) == 0:
-            break
+        blocks = []
+        for length in sorted({bout.length for bout in bouts}):
+            blocks = [
+                block
+                for block in find_blocks([b for b in bouts if b.length == length])
+                if not keep[block[0].start_index : block[-1].end_index].any()
+            ]
+            if blocks:
+                break
+        if not blocks:
+            return labels
 
-        # only keep the shortest bouts
-        min_length_in_list = np.min([bout.length for bout in bouts])
-        bouts = [i for i in bouts if i.length == min_length_in_list]
-        # sort by start index
-        sorted_bouts = sorted(bouts, key=attrgetter("start_index"))
-
-        while len(sorted_bouts) > 0:
-            # get row index of latest adjacent bout (of same length)
-            last_adjacent_bout_index = find_last_adjacent_bout(sorted_bouts, 0)
-            # if there's an even number of adjacent bouts
-            if (last_adjacent_bout_index + 1) % 2 == 0:
-                midpoint = sorted_bouts[
-                    round((last_adjacent_bout_index + 1) / 2)
-                ].start_index
-                labels[sorted_bouts[0].start_index : midpoint] = sorted_bouts[
-                    0
-                ].surrounding_state
-                labels[midpoint : sorted_bouts[last_adjacent_bout_index].end_index] = (
-                    sorted_bouts[last_adjacent_bout_index].surrounding_state
-                )
-            else:
-                labels[
-                    sorted_bouts[0].start_index : sorted_bouts[
-                        last_adjacent_bout_index
-                    ].end_index
-                ] = sorted_bouts[0].surrounding_state
-
-            # delete the bouts we just fixed
-            if last_adjacent_bout_index == len(sorted_bouts) - 1:
-                sorted_bouts = []
-            else:
-                sorted_bouts = sorted_bouts[(last_adjacent_bout_index + 1) :]
-
-    return labels
+        for block in blocks:
+            start, end = block[0].start_index, block[-1].end_index
+            # if there's an even number of bouts, put a transition in the middle
+            is_even = len(block) % 2 == 0
+            midpoint = block[len(block) // 2].start_index if is_even else end
+            labels[start:midpoint] = block[0].surrounding_state
+            labels[midpoint:end] = block[-1].surrounding_state

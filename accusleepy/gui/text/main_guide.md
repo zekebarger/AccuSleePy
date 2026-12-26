@@ -167,7 +167,8 @@ Instructions for automatic scoring using this interface are below.
 6. Set the minimum bout length, in seconds. A typical value could be 5.
     Following automatic labeling, any brain state bout shorter than this
     duration will be reassigned to the surrounding state (if the states
-    on either side of the bout are the same).
+    on either side of the bout are the same). If you only overwrite
+    undefined epochs, existing labels will not be reassigned.
 7. Click "Score all automatically" to score all recordings in the
     recording list. To inspect the results, select a recording
     in the list and click "Score manually".

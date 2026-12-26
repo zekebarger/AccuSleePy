@@ -475,8 +475,7 @@ export class BatchScreen {
     })
     if (replaced.length === 0) return true
     const text = isChecked('batch-only-undefined')
-      ? 'Undefined epochs will get new labels. Other epochs can also change, but only if they’re in ' +
-        'a bout that’s too short.'
+      ? 'Undefined epochs will get new labels. Other epochs won’t change.'
       : 'All of the existing labels will be replaced. This can’t be undone.'
     return confirmChoice(
       `Replace ${formatCount(replaced.length, 'label file')}?`,

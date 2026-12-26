@@ -79,7 +79,7 @@ def test_interpret_model_output(sample_brain_state_set):
         (False, 2.5, [1, 1, 2, 1, 1, 3]),
         (False, 5, [1, 1, 1, 1, 1, 3]),
         (True, 2.5, [3, 1, 2, 1, 2, 3]),
-        # existing labels can also be part of a short bout
+        # new labels can be changed to match existing ones
         (True, 5, [3, 1, 1, 2, 2, 3]),
     ],
 )
@@ -98,6 +98,22 @@ def test_finalize_labels(only_overwrite_undefined, min_bout_length, expected):
 
     np.testing.assert_array_equal(labels, expected)
     np.testing.assert_array_equal(existing_labels, original)
+
+
+@pytest.mark.parametrize(
+    "only_overwrite_undefined,expected",
+    [(True, [1, 1, 2, 1, 1, 1, 1, 1]), (False, [1] * 8)],
+)
+def test_finalize_labels_with_short_bouts(only_overwrite_undefined, expected):
+    """Existing labels are kept even if they're in a short bout"""
+    labels = finalize_labels(
+        labels=np.array([1, 1, 1, 1, 1, 2, 1, 1]),
+        existing_labels=np.array([-1, -1, 2, -1, -1, -1, -1, -1]),
+        only_overwrite_undefined=only_overwrite_undefined,
+        epoch_length=2.5,
+        min_bout_length=5,
+    )
+    np.testing.assert_array_equal(labels, expected)
 
 
 def test_modules_for_web_app_have_few_dependencies():
