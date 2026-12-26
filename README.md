@@ -62,8 +62,8 @@ please consult the [developer guide](docs/developer_guide.md).
 
 ## Changelog
 
-- 1.0.0: New interface that matches the web app, support for EDF files, included classification models,
-    updates from within the app. **The `accusleepy.gui` module was removed.**
+- 1.0.0: New desktop interface, EDF support, built-in classification models,
+    in-app updates. **`accusleepy.gui` was removed.**
 - 0.14.0: Automatic scoring and model training in the web app, more accurate confidence scores, bugfixes
 - 0.13.1: First version of web app, improve memory efficiency, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
