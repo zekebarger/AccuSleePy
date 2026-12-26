@@ -2,6 +2,7 @@
 import type { AppFile, AppTaskRunner, Backend } from './backend'
 import type { Config } from './config'
 import { getElement, openDialog } from './dom'
+import type { LocalFile } from './local/server'
 import { checkModel, INCLUDED_EPOCH_LENGTHS } from './model'
 import { formatCalibration } from './readers/calibration'
 import { countLabels, describeCounts } from './readers/labels'
@@ -38,6 +39,8 @@ interface RecordingInfo {
   config: Config
   /** get the current labels */
   getLabels: () => Int8Array
+  /** called after the user saves a calibration file, if we know where it is */
+  onCalibrationSaved: (file: LocalFile) => void
 }
 
 const isChecked = (id: string) => getElement<HTMLInputElement>(id).checked
@@ -189,7 +192,9 @@ export class AutomaticScoringDialog {
     this.#error.hidden = true
     try {
       const contents = formatCalibration(await this.#getCalibration())
-      await download(contents, `${this.#recording.name}_calibration.csv`, 'text/csv')
+      const name = `${this.#recording.name}_calibration.csv`
+      const saved = await download(contents, name, 'text/csv')
+      if (saved?.file) this.#recording.onCalibrationSaved(saved.file)
     } catch (error) {
       this.#showError(error)
     }

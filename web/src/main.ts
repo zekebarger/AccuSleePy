@@ -1,14 +1,20 @@
 import './style.css'
 import { AutomaticScoringDialog } from './automatic'
 import type { AppOpenRequest, Backend } from './backend'
-import { BatchScreen } from './batch'
 import { ChannelPicker } from './channels'
 import { type Config, DEFAULT_CONFIG, loadConfig } from './config'
-import { clearFocusWhenDialogsClose, getElement, openDialog, showFilename } from './dom'
+import {
+  clearFocusWhenDialogsClose,
+  getElement,
+  openDialog,
+  showFilename,
+  updateProgress,
+} from './dom'
 import { LocalBackend } from './local/backend'
 import { connectDrops } from './local/drop'
 import { connectLocalPage } from './local/page'
 import { isLocal } from './local/server'
+import type { Row } from './recordings'
 import { encodeConfidence, RecoveryStore } from './recovery'
 import { canOverwriteFiles, LabelSaver, type SaveLocation } from './save'
 import { ScoringScreen } from './scoring'
@@ -16,9 +22,9 @@ import { SettingsDialog } from './settings'
 import { connectSplitter } from './splitter'
 import { getStorage } from './storage'
 import { connectTheme } from './theme'
-import { TrainingScreen } from './training'
 import { WorkerBackend } from './worker/backend'
 import type { PreparedRecording, Stage } from './worker/protocol'
+import { type ProgressHandler, Workspace } from './workspace'
 
 const STAGE_NAMES: Record<Stage, string> = {
   read: 'Reading the recording',
@@ -39,12 +45,8 @@ const samplingRateInput = getElement<HTMLInputElement>('sampling-rate')
 const epochLengthInput = getElement<HTMLInputElement>('epoch-length')
 const fieldset = form.querySelector('fieldset')!
 const progress = getElement('progress')
-const progressBar = progress.querySelector('progress')!
-const progressText = progress.querySelector('span')!
 const errorText = getElement('error')
 const guide = getElement<HTMLDialogElement>('guide')
-const training = getElement('training')
-const batch = getElement('batch')
 
 /** Keys in local storage that are set after the user dismisses these messages */
 const WELCOME_KEY = 'accusleepy.welcome-dismissed'
@@ -55,38 +57,15 @@ const showPerformance = new URLSearchParams(location.search).has('performance')
 let openedAt = 0
 
 const backend: Backend = isLocal() ? new LocalBackend() : new WorkerBackend(showError)
-if (isLocal()) {
-  const fileInputs = [
-    'recording',
-    'labels',
-    'model-file',
-    'calibration-file',
-    'add-files',
-    'add-folder',
-    'batch-add-files',
-    'batch-add-folder',
-    'batch-model-file',
-    'open-list',
-  ]
-  connectLocalPage(
-    fileInputs.map((id) => getElement<HTMLInputElement>(id)),
-    ({ message }) => {
-      if (!training.hidden) trainingScreen.showError(message)
-      else if (!batch.hidden) batchScreen?.showError(message)
-      else showError(message)
-    },
-  )
-  connectDrops()
-}
 
 const channelPicker = new ChannelPicker(backend)
+let configProblem: string | null = null
 let config: Config = loadConfig((problem) => {
   // hosted settings can only be damaged by a new version of the app, but this file can be edited
   if (!isLocal()) return
-  showError(
+  configProblem =
     `The settings in config.json can’t be used, so these are the defaults. ${problem.replace(/\.$/, '')}. ` +
-      'Saving new settings will replace that file.',
-  )
+    'Saving new settings will replace that file.'
 })
 
 function showError(message: string): void {
@@ -96,33 +75,34 @@ function showError(message: string): void {
   fieldset.disabled = false
 }
 
-/** @param fraction null if the duration is unknown */
-function showProgress(text: string, fraction: number | null): void {
-  // changing this only when necessary avoids repeating it to screen readers
-  if (progressText.textContent !== text) progressText.textContent = text
-  if (fraction === null) progressBar.removeAttribute('value')
-  else progressBar.value = fraction
-}
-
-function startOpening(): void {
+/** Open a recording from the start page. If this fails, the error is shown there. */
+async function runOnStartPage(action: (onProgress: ProgressHandler) => Promise<void>) {
   errorText.hidden = true
   progress.hidden = false
   fieldset.disabled = true
-  openedAt = performance.now()
-}
-
-async function open(request: AppOpenRequest): Promise<void> {
   try {
-    const recording = await backend.open(request, (stage, fraction) =>
-      // we can't tell how much of Python has loaded
-      showProgress(`${STAGE_NAMES[stage]}…`, stage === 'start' ? null : fraction),
-    )
-    const labelLocation = request.labels && (await backend.getLabelLocation(request.labels))
-    showScoringScreen(recording, request, labelLocation)
+    await action((text, fraction) => updateProgress(progress, text, fraction))
   } catch (error) {
     console.error(error)
     showError(error instanceof Error ? error.message : String(error))
   }
+}
+
+/** @param row where the recording is in the list. The hosted app doesn't have one. */
+async function open(
+  request: AppOpenRequest,
+  onProgress: ProgressHandler,
+  row: Row | null = null,
+): Promise<void> {
+  openedAt = performance.now()
+  const recording = await backend.open(request, (stage, fraction) =>
+    // we can't tell how much of Python has loaded
+    onProgress(`${STAGE_NAMES[stage]}…`, stage === 'start' ? null : fraction),
+  )
+  // the label file in the list might not exist yet
+  const labels = row?.labels ?? request.labels
+  const labelLocation = labels && (await backend.getLabelLocation(labels))
+  showScoringScreen(recording, { ...request, labels }, labelLocation, row)
 }
 
 recordingInput.addEventListener('change', () =>
@@ -135,43 +115,45 @@ form.addEventListener('submit', async (event) => {
   await channelPicker.ready
   const recording = backend.getFile(recordingInput)
   if (!recording || fieldset.disabled || !form.reportValidity()) return
-  startOpening()
   channelPicker.remember()
-  await open({
+  const request = {
     recording,
     labels: backend.getFile(labelsInput) ?? null,
     samplingRate: samplingRateInput.valueAsNumber,
     channels: channelPicker.choice,
     epochLength: epochLengthInput.valueAsNumber,
     config,
-  })
+  }
+  await runOnStartPage((onProgress) => open(request, onProgress))
 })
 
-getElement('open-sample').addEventListener('click', async () => {
-  startOpening()
-  showProgress('Downloading the sample recording…', null)
-  try {
-    const { recording, labels } = await backend.getSample()
-    const { samplingRate, epochLength } = SAMPLE
-    // the user's brain states might not match the ones in the sample
-    const sampleConfig = {
-      ...config,
-      brain_states: DEFAULT_CONFIG.brain_states,
-      emg_filter: DEFAULT_CONFIG.emg_filter,
-    }
-    await open({
-      recording,
-      labels,
-      samplingRate,
-      channels: null,
-      epochLength,
-      config: sampleConfig,
-    })
-  } catch (error) {
-    console.error(error)
-    showError("The sample recording couldn't be downloaded. Check your internet connection.")
+async function openSample(onProgress: ProgressHandler): Promise<void> {
+  onProgress('Downloading the sample recording…', null)
+  const { recording, labels } = await backend.getSample().catch((error) => {
+    throw new Error(
+      "The sample recording couldn't be downloaded. Check your internet connection.",
+      { cause: error },
+    )
+  })
+  const { samplingRate, epochLength } = SAMPLE
+  // the user's brain states might not match the ones in the sample
+  const sampleConfig = {
+    ...config,
+    brain_states: DEFAULT_CONFIG.brain_states,
+    emg_filter: DEFAULT_CONFIG.emg_filter,
   }
-})
+  const request = {
+    recording,
+    labels,
+    samplingRate,
+    channels: null,
+    epochLength,
+    config: sampleConfig,
+  }
+  await open(request, onProgress)
+}
+
+getElement('open-sample').addEventListener('click', () => void runOnStartPage(openSample))
 
 /** Show a message above the plots, or hide it if there's nothing to say. */
 function showWarnings(messages: string[]): void {
@@ -180,11 +162,15 @@ function showWarnings(messages: string[]): void {
   warnings.hidden = messages.length === 0
 }
 
-/** @param labelLocation the label file, if we can update it */
+/**
+ * @param labelLocation the label file, if we can update it
+ * @param row where the recording is in the list. This keeps track of the files that are saved.
+ */
 function showScoringScreen(
   recording: PreparedRecording,
   request: AppOpenRequest,
   labelLocation: SaveLocation | null,
+  row: Row | null,
 ): void {
   const { recording: file, labels: labelFile, epochLength, config: openedConfig } = request
   const name = file.name.replace(/\.[^.]*$/, '')
@@ -195,8 +181,11 @@ function showScoringScreen(
   showWarnings(recording.warnings)
 
   start.hidden = true
+  workspace.hide()
   getElement('scoring').hidden = false
-  const saver = new LabelSaver(labelName, labelLocation)
+  const saver = new LabelSaver(labelName, labelLocation, ({ file }) => {
+    if (row && file) row.labels = file
+  })
   const digits = openedConfig.brain_states.map(({ digit }) => digit)
   const recovery = new RecoveryStore(file, epochLength, recording.labels.length, digits)
   const screen = new ScoringScreen(recording, openedConfig, saver, recovery)
@@ -204,7 +193,15 @@ function showScoringScreen(
   const getLabels = () => screen.state.labels
   new AutomaticScoringDialog(
     backend,
-    { name, epochLength, config: openedConfig, getLabels },
+    {
+      name,
+      epochLength,
+      config: openedConfig,
+      getLabels,
+      onCalibrationSaved: (calibration) => {
+        if (row) row.calibration = calibration
+      },
+    },
     ({ labels, confidence, warning }) => {
       if (warning !== null) showWarnings([warning])
       screen.applyScores(labels, confidence)
@@ -316,37 +313,54 @@ const settings = new SettingsDialog(config, (newConfig) => {
     epochLengthInput.value = String(newConfig.default_epoch_length)
   }
   config = newConfig
-  trainingScreen.setConfig(newConfig)
-  batchScreen?.setConfig(newConfig)
+  workspace.setConfig(newConfig)
 })
 for (const button of document.querySelectorAll('[data-settings]')) {
   button.addEventListener('click', () => settings.open())
 }
 
-const trainingScreen = new TrainingScreen(backend, config, () => {
-  training.hidden = true
-  start.hidden = false
-})
-getElement('open-training').addEventListener('click', () => {
-  start.hidden = true
-  training.hidden = false
-  scrollTo(0, 0)
-  trainingScreen.open(samplingRateInput.value)
-})
+if (isLocal()) {
+  const fileInputs = [
+    'add-recordings',
+    'open-list',
+    'choose-labels',
+    'choose-calibration',
+    'batch-model-file',
+    'model-file',
+    'calibration-file',
+  ]
+  connectLocalPage(
+    fileInputs.map((id) => getElement<HTMLInputElement>(id)),
+    (error) => workspace.showError(error),
+  )
+}
 
-// browsers can't save labels next to recordings
-const batchScreen = isLocal()
-  ? new BatchScreen(backend, config, () => {
-      batch.hidden = true
-      start.hidden = false
-    })
-  : null
-getElement('open-batch').addEventListener('click', () => {
-  start.hidden = true
-  batch.hidden = false
-  scrollTo(0, 0)
-  batchScreen?.open(samplingRateInput.value)
+const workspace = new Workspace({
+  backend,
+  config,
+  onOpen: (request, row) =>
+    workspace.run((onProgress) => open({ ...request, config }, onProgress, row), false),
+  onClose: () => {
+    start.hidden = false
+  },
 })
+if (isLocal()) {
+  connectDrops((files) => workspace.addDroppedFiles(files))
+  getElement('open-sample-from-list').addEventListener('click', async () => {
+    if (await workspace.confirmLeaving()) await workspace.run(openSample, false)
+  })
+  // this is the first screen, so it needs the links from the start page
+  getElement('workspace').append(start.querySelector('nav')!)
+  start.hidden = true
+  workspace.show()
+  if (configProblem !== null) workspace.showError(configProblem)
+} else {
+  getElement('open-training').addEventListener('click', () => {
+    start.hidden = true
+    scrollTo(0, 0)
+    workspace.show(samplingRateInput.value)
+  })
+}
 
 for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {
   button.addEventListener('click', openGuide)

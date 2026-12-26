@@ -1,21 +1,15 @@
-// The screen for training a classification model
-import type { AppTrainingRecording, Backend } from './backend'
+// Trains a classification model with every recording in the list
+import type { AppFile, AppTrainingRecording, LabelContents } from './backend'
+import { describeLabels } from './batch'
+import { checkLabelsForTraining, countEpochs, isMissing } from './checking'
 import type { Config } from './config'
-import {
-  closeConfirmation,
-  confirmChoice,
-  createListItem,
-  getElement,
-  setButtonText,
-  updateProgress,
-} from './dom'
+import { confirmChoice, createListItem, getElement, setText } from './dom'
 import { isLocal } from './local/server'
-import { type AddedFile, checkLabelsForTraining, countEpochs, describeLocation } from './matching'
 import type { ChannelChoice } from './readers/edf'
-import { countLabels, describeCounts } from './readers/labels'
+import { formatCount, type Row, type RowStatus } from './recordings'
 import { download } from './save'
-import { formatCount, isMissing, RecordingTable, type Row, type RowStatus } from './table'
 import type { TrainedModel } from './worker/protocol'
+import type { ActionContext, ProgressHandler } from './workspace'
 
 /** How long to wait before estimating how much time is left, in milliseconds */
 const MIN_ESTIMATE_TIME = 3000
@@ -33,7 +27,8 @@ interface ProcessingOptions {
 /** The result of processing a recording. It can be used again if the options are the same. */
 interface ProcessingResult {
   options: string
-  labels: AddedFile
+  /** this is a different object if the label file was replaced */
+  labels: LabelContents
   output: AppTrainingRecording | null
   /** why it couldn't be processed */
   error: string | null
@@ -64,114 +59,53 @@ export function formatPercent(count: number, total: number): string {
   return `${(Math.floor((count / total) * 1000) / 10).toFixed(1)}%`
 }
 
-export class TrainingScreen {
-  readonly #backend: Backend
-  readonly #onClose: () => void
-  readonly #form = getElement('training').querySelector('form')!
-  readonly #fieldset = this.#form.querySelector('fieldset')!
-  readonly #epochLength = getElement<HTMLInputElement>('training-epoch-length')
-  readonly #samplingRate = getElement<HTMLInputElement>('training-sampling-rate')
+export class ModelTraining {
+  readonly #context: ActionContext
+  readonly #hasScoredLabels: (file: AppFile) => boolean
   readonly #epochsPerImage = getElement<HTMLSelectElement>('epochs-per-image')
   readonly #calibrationFraction = getElement<HTMLSelectElement>('calibration-fraction')
   readonly #startButton = getElement<HTMLButtonElement>('start-training')
-  readonly #progress = getElement('training-progress')
-  readonly #error = getElement('training-error')
   readonly #resultSection = getElement('training-result')
   readonly #saveStatus = getElement('model-save-status')
-  readonly #table: RecordingTable
-  #config: Config
   /** what happened the last time that each recording was processed */
   readonly #results = new WeakMap<Row, ProcessingResult>()
-  /** for canceling the current run, if there is one */
-  #controller: AbortController | null = null
   #model: { file: TrainedModel['file']; name: string; saved: boolean } | null = null
 
-  constructor(backend: Backend, config: Config, onClose: () => void) {
-    this.#backend = backend
-    this.#config = config
-    this.#onClose = onClose
-    // Firefox can remember what was in the form before the page was reloaded
-    this.#form.reset()
-    this.#epochLength.value = String(config.default_epoch_length)
-
-    this.#table = new RecordingTable({
-      name: 'training',
-      inputs: ['add-files', 'add-folder'],
-      backend,
-      samplingRate: this.#samplingRate,
-      onChange: () => this.#update(),
-      onError: (message) => this.showError(message),
-    })
-    // this includes the menus and fields in the table
-    this.#form.addEventListener('input', () => this.#update())
-    this.#form.addEventListener('submit', (event) => {
-      event.preventDefault()
-      void this.#start()
-    })
-    getElement('cancel-training').addEventListener('click', () => this.#controller?.abort())
+  /** @param hasScoredLabels whether a model's labels were just saved to a file */
+  constructor(context: ActionContext, hasScoredLabels: (file: AppFile) => boolean) {
+    this.#context = context
+    this.#hasScoredLabels = hasScoredLabels
+    this.#startButton.addEventListener('click', () => void this.#start())
     getElement('save-model').addEventListener('click', () => void this.#save())
-    getElement('close-training').addEventListener('click', () => void this.#close())
-    window.addEventListener('beforeunload', (event) => {
-      if (this.#controller || this.#hasUnsavedModel) event.preventDefault()
-    })
   }
 
-  get #hasUnsavedModel(): boolean {
+  get hasUnsavedModel(): boolean {
     return this.#model !== null && !this.#model.saved
   }
 
-  /** Use new settings. This can't happen during training. */
-  setConfig(config: Config): void {
-    // keep what the user entered, unless they changed the default
-    if (config.default_epoch_length !== this.#config.default_epoch_length) {
-      this.#epochLength.value = String(config.default_epoch_length)
-    }
-    this.#config = config
-    this.#update()
-  }
-
-  /** @param samplingRate what the user entered on the start page, which might be empty */
-  open(samplingRate: string): void {
-    if (this.#samplingRate.value === '') {
-      this.#samplingRate.value = samplingRate
-      this.#samplingRate.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-    this.#update()
-  }
-
-  async #close(): Promise<void> {
-    if (this.#controller) {
-      const stop = await confirmChoice(
-        'Stop training?',
-        'The model isn’t finished yet, so you’ll have to start again.',
-        ['Keep training', 'Stop training'],
+  /** If there's a model that wasn't saved, make sure that it's OK to lose it. Then, hide it. */
+  async confirmDiscard(): Promise<boolean> {
+    if (this.hasUnsavedModel) {
+      const confirmed = await confirmChoice(
+        'Continue without saving the model?',
+        'You haven’t saved the model that you trained, and it will be lost.',
+        ['Keep the model', 'Continue without saving'],
       )
-      if (!stop) return
-      this.#controller?.abort()
-    } else if (!(await this.#confirmDiscard())) {
-      return
+      if (!confirmed) return false
     }
-    this.#clearResult()
-    this.#onClose()
-  }
-
-  /** Make sure that it's OK to lose the current model, if there is one. */
-  async #confirmDiscard(): Promise<boolean> {
-    if (!this.#hasUnsavedModel) return true
-    return confirmChoice(
-      'Continue without saving the model?',
-      'You haven’t saved the model that you trained, and it will be lost.',
-      ['Keep the model', 'Continue without saving'],
-    )
+    this.#model = null
+    this.#resultSection.hidden = true
+    return true
   }
 
   #getOptions(row: Row): ProcessingOptions {
-    const { brain_states, emg_filter } = this.#config
+    const { list, getConfig, getEpochLength } = this.#context
+    const { brain_states, emg_filter } = getConfig()
     return {
       // EDF files have their own
-      samplingRate: row.recording.edf ? 0 : this.#table.getSamplingRate(row),
-      channels: this.#table.getChannels(row),
-      epochLength: this.#epochLength.valueAsNumber,
+      samplingRate: row.recording.edf ? 0 : list.getSamplingRate(row),
+      channels: list.getChannels(row),
+      epochLength: getEpochLength(),
       epochsPerImage: Number(this.#epochsPerImage.value),
       brain_states,
       emg_filter,
@@ -181,116 +115,101 @@ export class TrainingScreen {
   /** Get the output from last time, if nothing has changed. */
   #getResult(row: Row): ProcessingResult | null {
     const result = this.#results.get(row)
-    if (!result || result.labels !== row.labels) return null
+    if (!result || !row.labels) return null
+    if (result.labels !== this.#context.list.getLabelContents(row.labels)) return null
     return result.options === JSON.stringify(this.#getOptions(row)) ? result : null
   }
 
-  /** Check a recording and its labels, without reading the signals. */
-  #getStatus(row: Row): RowStatus {
+  /** Check whether a recording's labels seem to have come from a model. */
+  #hasModelLabels({ labels }: Row): boolean {
+    if (!labels || isMissing(labels)) return false
+    const contents = this.#context.list.getLabelContents(labels)
+    const hasConfidence = contents !== null && 'labels' in contents && contents.hasConfidence
+    return hasConfidence || this.#hasScoredLabels(labels)
+  }
+
+  getStatus(row: Row): RowStatus {
     const { recording, labels } = row
-    const problem = (text: string): RowStatus => ({ usable: false, text })
-    const { epochLength, samplingRate } = this.#getOptions(row)
-    if (!recording.problem && !(epochLength > 0)) return problem('Enter the epoch length')
-    const recordingProblem = this.#table.getProblem(row)
-    if (recordingProblem) return problem(recordingProblem)
-    if (!labels || isMissing(labels.file)) {
-      return problem(this.#table.hasLabelFiles ? 'Choose a label file' : 'Add a label file')
-    }
-    const contents = this.#table.getLabelContents(labels)
-    if (!contents) return { usable: null, text: 'Reading the labels…' }
+    const problem = (text: string, summary = 'Problem'): RowStatus => ({
+      usable: false,
+      summary,
+      text,
+    })
+    if (!labels) return problem('To train a model, choose a label file.', 'Needs label file')
+    if (isMissing(labels)) return problem('The label file doesn’t exist', 'Needs labels')
+    const contents = this.#context.list.getLabelContents(labels)
+    if (!contents) return { usable: null, summary: 'Checking…', text: 'Reading the labels…' }
     if ('error' in contents) return problem(contents.error)
-    const { brain_states } = this.#config
+    const { samplingRate, epochLength, brain_states } = this.#getOptions(row)
     const nEpochs = countEpochs(recording, samplingRate, epochLength)
     const message = checkLabelsForTraining(contents.labels, brain_states, nEpochs)
     if (message) return problem(message)
     const error = this.#getResult(row)?.error
-    if (error) return problem(error)
-    return { usable: true, text: describeCounts(countLabels(contents.labels, brain_states)) }
+    // this wasn't found until it was processed, so it doesn't prevent the others from being used
+    if (error) return { usable: true, summary: 'Skipped', text: error, isProblem: true }
+    const note = this.#hasModelLabels(row) ? ' These labels seem to have come from a model.' : ''
+    const text = `Ready for training. Labels: ${describeLabels(contents.labels, brain_states)}`
+    return { usable: true, summary: 'Ready', text: note ? `${text}.${note}` : text }
   }
 
-  /** Check everything again, after something changes. */
-  #update(): void {
-    const states = this.#config.brain_states.filter((state) => state.is_scored)
+  update(usable: Row[], isReady: boolean): void {
+    const { list, getConfig } = this.#context
+    const states = getConfig().brain_states.filter((state) => state.is_scored)
     getElement('training-states').textContent = new Intl.ListFormat('en').format(
       states.map(({ name }) => name),
     )
-    const { usable, isReady } = this.#table.update((row) => this.#getStatus(row))
-    const nUsable = usable.length
-    const total = this.#table.rows.length
-    this.#startButton.disabled = !isReady || nUsable === 0
-    setButtonText(
-      this.#startButton,
-      nUsable > 0 && nUsable < total
-        ? `Train with ${nUsable} of ${formatCount(total, 'recording')}`
-        : 'Train',
+    const { rows } = list
+    const nProblems = isReady ? rows.length - usable.length : 0
+    this.#startButton.disabled = !isReady || rows.length === 0 || nProblems > 0
+    const blocked =
+      `${formatCount(nProblems, 'recording')} can’t be used yet. Fix or remove ` +
+      `${nProblems === 1 ? 'it' : 'them'} first.`
+    setText(getElement('training-blocked'), nProblems > 0 ? blocked : '')
+
+    const nFromModel = rows.filter((row) => this.#hasModelLabels(row)).length
+    const warning = getElement('training-warning')
+    warning.hidden = nFromModel === 0
+    setText(
+      warning,
+      `The labels for ${formatCount(nFromModel, 'recording')} seem to have come from a model. ` +
+        'Check them first, or the new model will learn the same mistakes.',
     )
   }
 
-  showError(message: string): void {
-    this.#error.textContent = message
-    this.#error.hidden = false
-  }
-
-  /** @param fraction null if the duration is unknown */
-  #showProgress(text: string, fraction: number | null): void {
-    updateProgress(this.#progress, text, fraction)
-  }
-
   async #start(): Promise<void> {
-    // pressing enter can submit the form even if its fields are disabled
-    if (this.#controller || this.#startButton.disabled) return
-    if (!(await this.#confirmDiscard())) return
-    this.#clearResult()
-    const controller = new AbortController()
-    this.#controller = controller
-    this.#error.hidden = true
-    this.#fieldset.disabled = true
-    this.#progress.hidden = false
-    try {
-      await this.#train(controller.signal)
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        this.showError(getMessage(error))
-      }
-    } finally {
-      this.#controller = null
-      this.#fieldset.disabled = false
-      this.#progress.hidden = true
-      // it might be asking whether to stop
-      closeConfirmation()
-      this.#update()
-    }
+    if (!(await this.confirmDiscard())) return
+    await this.#context.run((onProgress, signal) => this.#train(onProgress, signal))
   }
 
-  async #train(signal: AbortSignal): Promise<void> {
-    const rows = this.#table.rows.filter((row) => this.#getStatus(row).usable)
-    const epochLength = this.#epochLength.valueAsNumber
+  async #train(onProgress: ProgressHandler, signal: AbortSignal): Promise<void> {
+    const { backend, list, getConfig, getEpochLength, update } = this.#context
+    const rows = [...list.rows]
+    const epochLength = getEpochLength()
     const epochsPerImage = Number(this.#epochsPerImage.value)
     const calibrationFraction = Number(this.#calibrationFraction.value)
-    const { brain_states: brainStates, hyperparameters } = this.#config
-    this.#table.rememberChannels(rows)
+    const { brain_states: brainStates, hyperparameters } = getConfig()
+    list.rememberChannels(rows)
 
     // if this fails, it isn't because of one of the recordings
-    this.#showProgress('Loading the software for training…', null)
-    await this.#backend.tasks.run('prepare-training', null, undefined, signal)
+    onProgress('Loading the software for training…', null)
+    await backend.tasks.run('prepare-training', null, undefined, signal)
     for (const [i, row] of rows.entries()) {
-      if (this.#getResult(row)) continue
-      const text = `Processing recording ${i + 1} of ${rows.length}: ${describeLocation(row.recording)}`
-      this.#showProgress(text, i / rows.length)
-      await this.#process(row, signal, (fraction) =>
-        this.#showProgress(text, (i + fraction) / rows.length),
-      )
-      this.#update()
+      // if it failed last time, the problem might have been temporary
+      if (this.#getResult(row)?.output) continue
+      const text = `Processing recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
+      onProgress(text, i / rows.length)
+      await this.#process(row, signal, (fraction) => onProgress(text, (i + fraction) / rows.length))
+      update()
     }
 
     const outputs = rows.map((row) => this.#getResult(row)?.output)
     const recordings = outputs.filter((output) => output != null)
     if (recordings.length === 0) {
-      throw new Error('None of the recordings could be used. The table explains why.')
+      throw new Error('None of the recordings could be used. Select one to see why.')
     }
-    this.#showProgress('Training…', 0)
+    onProgress('Training…', 0)
     const start = performance.now()
-    const model = await this.#backend.tasks.run(
+    const model = await backend.tasks.run(
       'train',
       {
         recordings,
@@ -302,43 +221,40 @@ export class TrainingScreen {
       },
       (fraction) => {
         const timeLeft = describeTimeLeft(fraction, performance.now() - start)
-        this.#showProgress(timeLeft ? `Training… ${timeLeft}` : 'Training…', fraction)
+        onProgress(timeLeft ? `Training… ${timeLeft}` : 'Training…', fraction)
       },
       signal,
     )
     this.#showResult(model, epochLength, rows)
   }
 
-  /** Convert a recording to images. If this fails, the error is shown in the table. */
+  /** Convert a recording to images. If this fails, its status explains why. */
   async #process(
     row: Row,
     signal: AbortSignal,
     onProgress: (fraction: number) => void,
   ): Promise<void> {
-    const { recording, labels } = row
-    if (!labels) return
+    const { backend, list, getConfig } = this.#context
+    const contents = list.getLabelContents(row.labels!)
+    // these were checked before the button was enabled
+    if (!contents || 'error' in contents) return
     const options = this.#getOptions(row)
     const { brain_states, emg_filter, ...others } = options
-    const { epochs_to_show } = this.#config
+    const { epochs_to_show } = getConfig()
     const result: ProcessingResult = {
       options: JSON.stringify(options),
-      labels,
+      labels: contents,
       output: null,
       error: null,
     }
     try {
       const request = {
         ...others,
-        recording: recording.file,
-        labels: labels.file,
+        recording: row.recording.file,
+        labels: row.labels!,
         config: { brain_states, emg_filter, epochs_to_show },
       }
-      result.output = await this.#backend.tasks.run(
-        'process-recording',
-        request,
-        onProgress,
-        signal,
-      )
+      result.output = await backend.tasks.run('process-recording', request, onProgress, signal)
     } catch (error) {
       signal.throwIfAborted()
       result.error = getMessage(error)
@@ -346,11 +262,11 @@ export class TrainingScreen {
     this.#results.set(row, result)
   }
 
-  /** @param rows recordings that seemed to be usable before they were processed */
+  /** @param rows every recording, including the ones that were skipped */
   #showResult({ file, agreement }: TrainedModel, epochLength: number, rows: Row[]): void {
     this.#model = { file, name: getModelName(epochLength, new Date()), saved: false }
     const results = rows.map((row) => ({
-      path: describeLocation(row.recording),
+      name: this.#context.list.getName(row),
       result: this.#results.get(row)!,
     }))
     const nUsed = results.filter(({ result }) => result.output).length
@@ -358,18 +274,19 @@ export class TrainingScreen {
     getElement('training-summary').textContent =
       `It was trained with ${formatCount(nUsed, 'recording')}.` +
       (nSkipped > 0 ? ` ${formatCount(nSkipped, 'recording')} couldn’t be used:` : '')
-    const problems = results.flatMap(({ path, result }) =>
+    const problems = results.flatMap(({ name, result }) =>
       [result.error, ...(result.output?.warnings ?? [])]
         .filter((text) => text !== null)
-        .map((text) => `${path}: ${text}`),
+        .map((text) => `${name}: ${text}`),
     )
     getElement('training-problems').replaceChildren(...problems.map(createListItem))
 
     const section = getElement('training-agreement')
     section.hidden = agreement === null
     if (agreement) {
-      const names = this.#config.brain_states
-        .filter((state) => state.is_scored)
+      const names = this.#context
+        .getConfig()
+        .brain_states.filter((state) => state.is_scored)
         .map(({ name }) => name)
       const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
       const all = {
@@ -393,20 +310,15 @@ export class TrainingScreen {
     this.#resultSection.querySelector('h2')!.focus()
   }
 
-  #clearResult(): void {
-    this.#model = null
-    this.#resultSection.hidden = true
-  }
-
   async #save(): Promise<void> {
     const model = this.#model
     if (!model) return
     try {
-      const name = await download(model.file, model.name, 'application/octet-stream')
-      if (name === null) return
+      const saved = await download(model.file, model.name, 'application/octet-stream')
+      if (!saved) return
       model.saved = true
       this.#saveStatus.textContent = isLocal()
-        ? `Saved to ${name}`
+        ? `Saved to ${saved.name}`
         : 'Saved to your downloads folder'
     } catch (error) {
       this.#saveStatus.textContent = `The model couldn’t be saved: ${getMessage(error)}`

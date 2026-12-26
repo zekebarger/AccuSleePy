@@ -64,17 +64,12 @@ class FakeDialogs:
 
     def __init__(self):
         self.files: list[Path] = []
-        self.folder: Path | None = None
         self.save_location: Path | None = None
         self.calls = []
 
     def choose_files(self, *args):
         self.calls.append(args)
         return self.files
-
-    def choose_folder(self, *args):
-        self.calls.append(args)
-        return self.folder
 
     def choose_save_location(self, *args):
         self.calls.append(args)
@@ -111,7 +106,7 @@ class Client:
     def choose(self, path):
         self.server.dialogs.files = [path]
         _, files = self.call(
-            "choose-files", {"extensions": [".csv"], "multiple": False}
+            "choose-files", {"extensions": [".csv"], "multiple": False, "near": None}
         )
         return files[0]["id"]
 
@@ -315,7 +310,7 @@ def test_damaged_storage(tmp_path, contents):
 
 
 def test_choose_files(client, server, recording):
-    options = {"extensions": [".csv", ".edf"], "multiple": True}
+    options = {"extensions": [".csv", ".edf"], "multiple": True, "near": None}
     assert client.call("choose-files", options) == (200, [])
     server.dialogs.files = [recording]
     _, [file] = client.call("choose-files", options)
@@ -325,6 +320,10 @@ def test_choose_files(client, server, recording):
     # the next dialog should start in the same folder
     client.call("choose-files", options)
     assert server.dialogs.calls[-1] == (str(recording.parent), [".csv", ".edf"], True)
+    # or in the folder of a file that was chosen earlier
+    server.folder = "somewhere else"
+    client.call("choose-files", options | {"near": file["id"]})
+    assert server.dialogs.calls[-1][0] == str(recording.parent)
 
 
 def test_save(client, server, tmp_path):
@@ -333,11 +332,15 @@ def test_save(client, server, tmp_path):
     assert server.dialogs.calls[-1] == ("", "labels.csv")
     server.dialogs.save_location = tmp_path / "labels.csv"
     _, location = client.call("choose-save-location", options)
-    assert location["name"] == "labels.csv"
+    assert location["file"]["name"] == "labels.csv"
+    assert not location["file"]["exists"]
     for contents in (b"abc", b"\x00\xff\r\n"):
         response, _ = client.request("POST", f"/api/save/{location['id']}", contents)
         assert response.status == 200
         assert (tmp_path / "labels.csv").read_bytes() == contents
+    # the page can use the file now
+    [status] = client.call("check-label-files", {"ids": [location["file"]["id"]]})[1]
+    assert status["exists"]
 
 
 def test_save_errors(client, server, tmp_path):
@@ -361,7 +364,20 @@ def test_label_location(client, tmp_path):
     path = tmp_path / "labels.csv"
     path.write_text("brain_state,confidence_score\n1,0.5\n")
     status, location = client.call("label-location", {"id": client.choose(path)})
-    assert (status, location["name"]) == (200, "labels.csv")
+    assert (status, location["file"]["name"]) == (200, "labels.csv")
+    client.request("POST", f"/api/save/{location['id']}", b"new")
+    assert path.read_bytes() == b"new"
+
+
+def test_new_label_location(client, server, recording, tmp_path):
+    """The user can choose where to save labels before there are any"""
+    path = tmp_path / "new.csv"
+    server.dialogs.save_location = path
+    options = {"recording": client.choose(recording), "suggestedName": "new.csv"}
+    _, file = client.call("choose-label-file", options)
+    _, location = client.call("label-location", {"id": file["id"]})
+    assert location["file"] == file
+    assert not path.exists()
     client.request("POST", f"/api/save/{location['id']}", b"new")
     assert path.read_bytes() == b"new"
 
@@ -389,14 +405,11 @@ def test_dropped_files(client, server, recording, tmp_path):
     dropped = server.describe_dropped_files([recording])
     assert (dropped["hasFolder"], dropped["nMissing"]) == (False, 0)
     [file] = dropped["files"]
-    assert "folder" not in file
     assert client.call("channels", {"id": file["id"]}) == (200, None)
     assert server.folder == str(tmp_path)
 
     dropped = server.describe_dropped_files([folder, None, tmp_path / "missing.csv"])
-    assert (dropped["hasFolder"], dropped["nMissing"]) == (True, 2)
-    [file] = dropped["files"]
-    assert (file["name"], file["folder"]) == ("labels.csv", "mouse")
+    assert dropped == {"files": [], "hasFolder": True, "nMissing": 2}
 
 
 def test_write_file(tmp_path):
@@ -658,33 +671,6 @@ def make_training_request(recordings, training_epochs=20, **options):
     }
 
 
-def test_choose_folder(client, server, training_folder):
-    """List the files that might be useful"""
-    assert client.call("choose-folder") == (200, None)
-    server.dialogs.folder = training_folder
-    _, files = client.call("choose-folder")
-    folders = {file["folder"]: Path(file["location"]).parent for file in files}
-    assert folders == {
-        "data/Day1": training_folder / "Day1",
-        "data/Day2": training_folder / "Day2",
-    }
-    assert sorted((file["folder"], file["name"]) for file in files) == [
-        ("data/Day1", "calibration.csv"),
-        ("data/Day1", "labels.csv"),
-        ("data/Day1", "recording.parquet"),
-        ("data/Day2", "labels.csv"),
-        ("data/Day2", "recording.parquet"),
-    ]
-    # the next dialog should start in the same folder
-    client.call("choose-folder")
-    assert server.dialogs.calls[-1] == (str(training_folder),)
-
-    empty = training_folder / "empty"
-    empty.mkdir()
-    server.dialogs.folder = empty
-    assert client.call("choose-folder") == (200, [])
-
-
 def test_identify_files(client, training_folder):
     folder = training_folder / "Day1"
     names = ("recording.parquet", "labels.csv", "calibration.csv")
@@ -703,10 +689,17 @@ def test_identify_files(client, training_folder):
 def test_read_labels(client, tmp_path):
     path = tmp_path / "labels.csv"
     path.write_text("brain_state\n1\nabc\n2.5\n")
+    confident = tmp_path / "confident.csv"
+    confident.write_text("brain_state,confidence_score\n1,0.5\n")
     # the page checks whether these are valid
     request = {"id": client.choose(path)}
     messages, _ = client.get_messages("task/read-labels", request)
     assert messages[0]["format"] == "float64"
+    assert messages[1]["output"] == {"hasConfidence": False}
+    messages, _ = client.get_messages(
+        "task/read-labels", {"id": client.choose(confident)}
+    )
+    assert messages[1]["output"] == {"hasConfidence": True}
     _, contents = client.request("POST", "/api/task/read-labels", json.dumps(request))
     assert np.array([1, np.nan, 2.5]).tobytes() in contents
 
@@ -959,27 +952,27 @@ def test_score_file_read_only(score_file, tmp_path):
 
 
 def test_label_files(client, server, recording, tmp_path):
-    """Suggest a name, or let the user choose one, before the file exists"""
-    file_id = client.choose(recording)
-    _, [file] = client.call("default-label-files", {"ids": [file_id]})
-    assert (file["name"], file["exists"]) == ("recording_labels.csv", False)
-    path = tmp_path / "recording_labels.csv"
-    path.write_text("brain_state,notes\n1,abc\n")
-    # it's still the same file
-    _, [found] = client.call("default-label-files", {"ids": [file_id]})
-    assert (found["id"], found["exists"]) == (file["id"], True)
-    assert client.choose(path) == file["id"]
-    _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
-    assert status == {"exists": True, "hasOtherColumns": True}
-
-    options = {"recording": file_id, "suggestedName": "recording_labels.csv"}
+    """The user can choose a label file before it exists"""
+    options = {
+        "recording": client.choose(recording),
+        "suggestedName": "recording_labels.csv",
+    }
     assert client.call("choose-label-file", options) == (200, None)
     assert server.dialogs.calls[-1] == (str(tmp_path), "recording_labels.csv")
-    server.dialogs.save_location = tmp_path / "new.csv"
+    path = tmp_path / "new.csv"
+    server.dialogs.save_location = path
     _, file = client.call("choose-label-file", options)
     assert (file["name"], file["exists"]) == ("new.csv", False)
     _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
     assert status == {"exists": False, "hasOtherColumns": False}
+
+    path.write_text("brain_state,notes\n1,abc\n")
+    # it's still the same file
+    _, found = client.call("choose-label-file", options)
+    assert (found["id"], found["exists"]) == (file["id"], True)
+    assert client.choose(path) == file["id"]
+    _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
+    assert status == {"exists": True, "hasOtherColumns": True}
 
 
 def test_recording_lists(client, server, training_folder, tmp_path):
@@ -1004,10 +997,11 @@ def test_recording_lists(client, server, training_folder, tmp_path):
     assert opened["nEmpty"] == 1
     first, second, third = opened["recordings"]
     assert first["recording"]["location"] == recordings[0].recording_file
-    assert [
-        (row["recording"]["folder"], row["recording"]["exists"])
-        for row in opened["recordings"]
-    ] == [("data/Day1", True), ("data/Day2", True), ("data/Day1", False)]
+    assert [row["recording"]["exists"] for row in opened["recordings"]] == [
+        True,
+        True,
+        False,
+    ]
     assert (second["labels"]["name"], second["labels"]["exists"]) == ("new.csv", False)
     assert first["calibration"] == second["calibration"]
     assert first["calibration"]["exists"]

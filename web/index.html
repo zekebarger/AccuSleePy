@@ -9,6 +9,8 @@
     />
     <title>AccuSleePy</title>
     <script>
+      // The native window has its own items. style.css hides anything that isn't available there.
+      if (window.accusleepyItems) document.documentElement.dataset.local = ''
       // Set the theme before anything is displayed. The rest of this is in theme.ts.
       try {
         // the native window has its own storage (see storage.ts)
@@ -22,7 +24,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <main id="start">
+    <main id="start" class="hosted-only">
       <section id="welcome" class="hosted-only" aria-labelledby="welcome-title" hidden>
         <h2 id="welcome-title">AccuSleep now works in your browser!</h2>
         <p>
@@ -37,14 +39,12 @@
         <h1>AccuSleePy</h1>
         <p>
           Label brain states in EEG and EMG recordings. Your files stay on your computer.
-          <span class="local-only">You can drop them anywhere on this window.</span>
         </p>
         <fieldset>
           <div class="buttons">
             <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
             <button id="open-sample" type="button">Try a sample recording</button>
             <button id="open-training" type="button">Train a model</button>
-            <button id="open-batch" type="button" class="local-only">Score multiple recordings</button>
           </div>
           <label class="file">
             <span>Recording <small>EDF, or CSV/Parquet with “eeg” and “emg” columns</small></span>
@@ -105,7 +105,10 @@
               d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"
             />
           </svg>
-          <a href="https://github.com/zekebarger/AccuSleePy">Desktop app + source code</a>
+          <a href="https://github.com/zekebarger/AccuSleePy"
+            ><span class="hosted-only">Desktop app + source code</span
+            ><span class="local-only">Source code</span></a
+          >
         </span>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
@@ -121,239 +124,272 @@
       </nav>
     </main>
 
-    <main id="training" hidden>
+    <!-- This is the first screen in the native window. In the hosted app, it's only for training. -->
+    <main id="workspace" hidden>
       <header>
-        <button type="button" id="close-training"><span aria-hidden="true">←</span> Back</button>
-        <h1>Train a model</h1>
-        <button type="button" data-guide="guide-training">Guide</button>
+        <button type="button" id="close-workspace" class="hosted-only">
+          <span aria-hidden="true">←</span> Back
+        </button>
+        <h1>
+          <span class="hosted-only">Train a model</span><span class="local-only">AccuSleePy</span>
+        </h1>
+        <button type="button" data-guide="guide-training" class="hosted-only">Guide</button>
+        <span class="buttons local-only">
+          <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
+          <button type="button" id="open-sample-from-list">Try a sample recording</button>
+        </span>
       </header>
-      <form id="training-form" novalidate autocomplete="off">
+      <form id="workspace-form" novalidate autocomplete="off">
         <fieldset>
           <div class="row">
             <label>
               Epoch length (sec)
-              <input id="training-epoch-length" type="number" min="0.1" step="any" />
+              <input id="workspace-epoch-length" type="number" min="0.1" step="any" />
             </label>
             <label>
               Default sampling rate (Hz)
-              <input id="training-sampling-rate" type="number" min="1" step="any" />
+              <input id="workspace-sampling-rate" type="number" min="1" step="any" />
             </label>
           </div>
-          <p>
-            The model will score <span id="training-states"></span>.
-            <button type="button" class="link" data-settings>Change this in the settings</button>
-          </p>
-          <div class="buttons">
-            <label class="button">
-              Add files…
-              <input
-                id="add-files"
-                type="file"
-                accept=".csv,.parquet,.edf"
-                multiple
-                class="visually-hidden"
-              />
-            </label>
-            <label class="button">
-              Add folder…
-              <input id="add-folder" type="file" webkitdirectory class="visually-hidden" />
-            </label>
-            <span id="training-count" role="status"></span>
-            <button type="button" id="clear-training" hidden>Remove all</button>
+          <div id="recordings">
+            <section aria-labelledby="recordings-title">
+              <h2 id="recordings-title">
+                Recordings <span id="recordings-count" role="status"></span>
+              </h2>
+              <p id="recordings-empty">
+                <span class="local-only">
+                  Add recordings to get started. You can also drop them anywhere on this window.
+                </span>
+                <span class="hosted-only">
+                  Add recordings, then choose a label file for each one. Your browser might call this
+                  “uploading”, but your files stay on your computer.
+                </span>
+              </p>
+              <ul
+                id="recording-list"
+                role="listbox"
+                tabindex="0"
+                aria-labelledby="recordings-title"
+                hidden
+              ></ul>
+              <div class="buttons">
+                <label class="button">
+                  Add…
+                  <input
+                    id="add-recordings"
+                    type="file"
+                    accept=".csv,.parquet,.edf"
+                    multiple
+                    class="visually-hidden"
+                    aria-label="Add recordings"
+                  />
+                </label>
+                <button type="button" id="remove-recording" disabled>Remove</button>
+                <button type="button" id="clear-recordings" disabled>Remove all</button>
+              </div>
+              <div class="buttons local-only">
+                <label class="button">
+                  Open list…
+                  <input id="open-list" type="file" accept=".json" class="visually-hidden" />
+                </label>
+                <button type="button" id="save-list" disabled>Save list…</button>
+              </div>
+            </section>
+            <section id="details" aria-labelledby="details-name" hidden>
+              <h2 id="details-name"></h2>
+              <p id="details-location" class="path local-only"></p>
+              <label class="field">
+                <span>Sampling rate (Hz)</span>
+                <input id="details-sampling-rate" type="number" min="1" step="any" />
+              </label>
+              <!-- EDF files contain their sampling rate, so these replace it -->
+              <div id="details-channels" hidden>
+                <label class="field">
+                  <span>EEG channel</span>
+                  <select id="details-eeg"></select>
+                </label>
+                <label class="field">
+                  <span>EMG channel</span>
+                  <select id="details-emg"></select>
+                </label>
+              </div>
+              <div class="field" role="group" aria-labelledby="details-labels-title">
+                <span id="details-labels-title">Labels</span>
+                <div>
+                  <span id="details-labels" class="path"></span>
+                  <div class="buttons">
+                    <label class="button">
+                      Choose…
+                      <input
+                        id="choose-labels"
+                        type="file"
+                        accept=".csv"
+                        class="visually-hidden"
+                        aria-label="Choose a label file"
+                      />
+                    </label>
+                    <button type="button" id="create-labels" class="local-only">New file…</button>
+                    <button type="button" id="clear-labels" aria-label="Clear the label file">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="field local-only" role="group" aria-labelledby="details-calibration-title">
+                <span id="details-calibration-title">Calibration</span>
+                <div>
+                  <span id="details-calibration" class="path"></span>
+                  <div class="buttons">
+                    <label class="button">
+                      Choose…
+                      <input
+                        id="choose-calibration"
+                        type="file"
+                        accept=".csv"
+                        class="visually-hidden"
+                        aria-label="Choose a calibration file for this recording"
+                      />
+                    </label>
+                    <button type="button" id="clear-calibration" aria-label="Clear the calibration file">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p id="details-status" role="status" hidden></p>
+              <button type="button" id="open-recording" class="primary local-only">
+                Score manually
+              </button>
+            </section>
           </div>
-          <p id="training-empty">
-            Add recordings and their label files. If you add a folder, everything inside of it is
-            included.
-            <span class="hosted-only">
-              Your browser might call this “uploading”, but your files stay on your computer.
-            </span>
-          </p>
-          <p id="training-message" class="notice" role="status" hidden></p>
-          <div id="training-table" hidden>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Recording</th>
-                  <th scope="col">Sampling rate or channels</th>
-                  <th scope="col">Labels</th>
-                  <th scope="col">Status</th>
-                  <td></td>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <details>
-            <summary>More options</summary>
-            <label>
-              Epochs per image
-              <select id="epochs-per-image">
-                <option>9</option>
-                <option>11</option>
-                <option>13</option>
-                <option>15</option>
-              </select>
-              <small>How many epochs the model sees at once, centered on the one it’s scoring</small>
-            </label>
-            <label>
-              Calibrate confidence scores
-              <select id="calibration-fraction">
-                <option value="0">No</option>
-                <option value="0.1">With 10% of epochs</option>
-                <option value="0.15" selected>With 15% of epochs</option>
-                <option value="0.2">With 20% of epochs</option>
-                <option value="0.3">With 30% of epochs</option>
-                <option value="0.4">With 40% of epochs</option>
-                <option value="0.5">With 50% of epochs</option>
-              </select>
-              <small>These epochs aren’t used for training</small>
-            </label>
-          </details>
-          <div class="buttons">
-            <button type="submit" class="primary" id="start-training">Train</button>
+          <p id="recordings-message" class="notice" role="status" hidden></p>
+          <div id="actions">
+            <div role="tablist" class="local-only" aria-label="Use every recording to">
+              <button type="button" role="tab" id="batch-tab" aria-controls="batch-panel">
+                Score automatically
+              </button>
+              <button type="button" role="tab" id="training-tab" aria-controls="training-panel">
+                Train a model
+              </button>
+            </div>
+            <!-- This saves labels next to each recording, which browsers can't do. See batch.ts. -->
+            <div id="batch-panel" role="tabpanel" aria-labelledby="batch-tab" class="local-only">
+              <div id="batch-model" role="radiogroup" aria-labelledby="batch-model-title">
+                <span id="batch-model-title">Model</span>
+                <label>
+                  <input id="batch-use-included-model" type="radio" name="batch-model" checked />
+                  Included model
+                </label>
+                <label>
+                  <input id="batch-use-model-file" type="radio" name="batch-model" /> Model file
+                </label>
+                <input
+                  id="batch-model-file"
+                  type="file"
+                  accept=".pth"
+                  aria-label="Choose a model file"
+                />
+              </div>
+              <p id="batch-model-status" role="status" hidden></p>
+              <div id="batch-options">
+                <label>
+                  <input id="batch-only-undefined" type="checkbox" /> Only overwrite undefined epochs
+                </label>
+                <label>
+                  <input id="batch-include-confidence" type="checkbox" /> Include confidence scores
+                </label>
+                <label>
+                  Minimum bout length (sec)
+                  <input id="batch-min-bout-length" type="number" min="0" step="any" />
+                </label>
+              </div>
+              <button type="button" class="primary" id="start-batch">Score</button>
+            </div>
+            <div id="training-panel" role="tabpanel" aria-labelledby="training-tab">
+              <p>
+                The model will score <span id="training-states"></span>.
+                <button type="button" class="link" data-settings>Change this in the settings</button>
+              </p>
+              <details>
+                <summary>More options</summary>
+                <label>
+                  Epochs per image
+                  <select id="epochs-per-image">
+                    <option>9</option>
+                    <option>11</option>
+                    <option>13</option>
+                    <option>15</option>
+                  </select>
+                  <small>How many epochs the model sees at once, centered on the one it’s scoring</small>
+                </label>
+                <label>
+                  Calibrate confidence scores
+                  <select id="calibration-fraction">
+                    <option value="0">No</option>
+                    <option value="0.1">With 10% of epochs</option>
+                    <option value="0.15" selected>With 15% of epochs</option>
+                    <option value="0.2">With 20% of epochs</option>
+                    <option value="0.3">With 30% of epochs</option>
+                    <option value="0.4">With 40% of epochs</option>
+                    <option value="0.5">With 50% of epochs</option>
+                  </select>
+                  <small>These epochs aren’t used for training</small>
+                </label>
+              </details>
+              <p id="training-warning" class="notice" role="status" hidden></p>
+              <div class="buttons">
+                <button type="button" class="primary" id="start-training">Train</button>
+                <span id="training-blocked" role="status"></span>
+              </div>
+              <section id="training-result" aria-labelledby="training-result-title" hidden>
+                <h2 id="training-result-title" tabindex="-1">Your model is ready</h2>
+                <p id="training-summary"></p>
+                <ul id="training-problems"></ul>
+                <div id="training-agreement">
+                  <p>
+                    Some epochs were set aside instead of being used for training. This is how often the model
+                    agreed with your labels in those epochs:
+                  </p>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Brain state</th>
+                        <th scope="col">Agreement</th>
+                        <th scope="col">Epochs</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                  <p>
+                    This is probably optimistic, because these epochs came from the same recordings. The best
+                    test is to score a recording that wasn’t used for training.
+                  </p>
+                </div>
+                <div class="buttons">
+                  <button type="button" id="save-model" class="primary">Save model</button>
+                  <span id="model-save-status" role="status"></span>
+                </div>
+                <p class="hosted-only">
+                  To use the model, save it, go back, and open a recording. Then, click “Score
+                  automatically” and choose this model file. It also works in the desktop app.
+                </p>
+                <p class="local-only">
+                  To use the model, save it, and then choose this file as the model for automatic
+                  scoring.
+                </p>
+              </section>
+            </div>
           </div>
         </fieldset>
-        <div id="training-progress" hidden>
+        <div id="workspace-progress" hidden>
           <span role="status"></span>
-          <progress max="1" aria-label="Training progress"></progress>
-          <button type="button" id="cancel-training">Cancel</button>
-          <small class="hosted-only">Keep this tab visible. Training can be much slower if you switch to another one.</small>
+          <progress max="1" aria-label="Progress"></progress>
+          <button type="button" id="cancel-action">Cancel</button>
+          <small class="hosted-only">
+            Keep this tab visible. Training can be much slower if you switch to another one.
+          </small>
         </div>
-        <p id="training-error" role="alert" class="error" hidden></p>
-      </form>
-      <section id="training-result" aria-labelledby="training-result-title" hidden>
-        <h2 id="training-result-title" tabindex="-1">Your model is ready</h2>
-        <p id="training-summary"></p>
-        <ul id="training-problems"></ul>
-        <div id="training-agreement">
-          <p>
-            Some epochs were set aside instead of being used for training. This is how often the model
-            agreed with your labels in those epochs:
-          </p>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Brain state</th>
-                <th scope="col">Agreement</th>
-                <th scope="col">Epochs</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-          <p>
-            This is probably optimistic, because these epochs came from the same recordings. The best
-            test is to score a recording that wasn’t used for training.
-          </p>
-        </div>
-        <div class="buttons">
-          <button type="button" id="save-model" class="primary">Save model</button>
-          <span id="model-save-status" role="status"></span>
-        </div>
-        <p>
-          To use the model, save it, go back, and open a recording. Then, click “Score automatically”
-          and choose this model file. It also works in the desktop app.
-        </p>
-      </section>
-    </main>
-
-    <!-- This needs to know where files are, so it's only in the native window. See batch.ts. -->
-    <main id="batch" hidden>
-      <header>
-        <button type="button" id="close-batch"><span aria-hidden="true">←</span> Back</button>
-        <h1>Score multiple recordings</h1>
-        <button type="button" data-guide="guide-batch">Guide</button>
-      </header>
-      <form id="batch-form" novalidate autocomplete="off">
-        <fieldset>
-          <div class="row">
-            <label>
-              Epoch length (sec)
-              <input id="batch-epoch-length" type="number" min="0.1" step="any" />
-            </label>
-            <label>
-              Default sampling rate (Hz)
-              <input id="batch-sampling-rate" type="number" min="1" step="any" />
-            </label>
-          </div>
-          <div id="batch-model" role="radiogroup" aria-labelledby="batch-model-title">
-            <span id="batch-model-title">Model</span>
-            <label>
-              <input id="batch-use-included-model" type="radio" name="batch-model" checked />
-              Included model
-            </label>
-            <label>
-              <input id="batch-use-model-file" type="radio" name="batch-model" /> Model file
-            </label>
-            <input id="batch-model-file" type="file" accept=".pth" aria-label="Choose a model file" />
-          </div>
-          <p id="batch-model-status" role="status" hidden></p>
-          <div class="buttons">
-            <label class="button">
-              Add files…
-              <input
-                id="batch-add-files"
-                type="file"
-                accept=".csv,.parquet,.edf"
-                multiple
-                class="visually-hidden"
-              />
-            </label>
-            <label class="button">
-              Add folder…
-              <input id="batch-add-folder" type="file" webkitdirectory class="visually-hidden" />
-            </label>
-            <label class="button">
-              Open list…
-              <input id="open-list" type="file" accept=".json" class="visually-hidden" />
-            </label>
-            <button type="button" id="save-list">Save list…</button>
-            <span id="batch-count" role="status"></span>
-            <button type="button" id="clear-batch" hidden>Remove all</button>
-          </div>
-          <p id="batch-empty">
-            Add recordings and their calibration files, or open a list of recordings. If you add a
-            folder, everything inside of it is included.
-          </p>
-          <p id="batch-message" class="notice" role="status" hidden></p>
-          <div id="batch-table" hidden>
-            <small id="batch-selection"></small>
-            <table>
-              <thead>
-                <tr>
-                  <td><input type="checkbox" aria-label="Select all recordings" /></td>
-                  <th scope="col">Recording</th>
-                  <th scope="col">Sampling rate or channels</th>
-                  <th scope="col">Save labels to</th>
-                  <th scope="col">Calibration file</th>
-                  <th scope="col">Status</th>
-                  <td></td>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <div id="batch-options">
-            <label>
-              <input id="batch-only-undefined" type="checkbox" /> Only overwrite undefined epochs
-            </label>
-            <label>
-              <input id="batch-include-confidence" type="checkbox" /> Include confidence scores
-            </label>
-            <label>
-              Minimum bout length (sec)
-              <input id="batch-min-bout-length" type="number" min="0" step="any" />
-            </label>
-          </div>
-          <div class="buttons">
-            <button type="submit" class="primary" id="start-batch">Score</button>
-          </div>
-        </fieldset>
-        <div id="batch-progress" hidden>
-          <span role="status"></span>
-          <progress max="1" aria-label="Scoring progress"></progress>
-          <button type="button" id="cancel-batch">Cancel</button>
-        </div>
-        <p id="batch-error" role="alert" class="error" hidden></p>
+        <p id="workspace-error" role="alert" class="error" hidden></p>
       </form>
     </main>
 
@@ -777,10 +813,42 @@
       </p>
 
       <div class="local-only">
+        <h3 id="guide-list">The list of recordings</h3>
+        <p>
+          The first screen has a list of recordings. Select one to see its details, which you can change:
+        </p>
+        <ul>
+          <li>
+            <strong>Sampling rate:</strong> this is the same as the default, unless you change it. EDF
+            files have menus for choosing the EEG and EMG channels instead.
+          </li>
+          <li>
+            <strong>Labels:</strong> choose a label file, or click <strong>New file</strong> to decide
+            where new labels will be saved. If you score a recording manually without choosing a file,
+            you can choose one when you save, and it’s added to the list.
+          </li>
+          <li>
+            <strong>Calibration:</strong> choose a calibration file for scoring the recording
+            automatically. If you create one after opening the recording, it’s added to the list.
+          </li>
+        </ul>
+        <p>
+          Click <strong>Score manually</strong> to open the recording. The buttons at the bottom of the
+          screen use every recording in the list. Next to each one, you can see whether it’s ready for the
+          tab that’s selected.
+        </p>
+        <p>
+          The list is lost when you close the window, so save it if you want to use it again. For example,
+          you could save a list of the recordings that you used to train a model. Lists from older versions
+          of AccuSleePy work too. They contain the locations of your files, so they stop working if you
+          move those. They don’t include the epoch length, the model, or the channels you chose in EDF
+          files.
+        </p>
+
         <h3 id="guide-batch">Scoring multiple recordings</h3>
         <p>
-          You can score many recordings at once, using the same model and epoch length for all of them.
-          Click <strong>Score multiple recordings</strong> on the start page.
+          You can score every recording in the list at once, using the same model and epoch length for all
+          of them.
         </p>
         <ol>
           <li>
@@ -789,59 +857,43 @@
             <strong>Save calibration file</strong>.
           </li>
           <li>
-            Add the recordings and calibration files. If a calibration file is named like
-            <code>mouse_calibration.csv</code> for a recording named <code>mouse.csv</code>, and is in
-            the same folder, it’s chosen automatically. Otherwise, choose one from the menu in the
-            table. To use one file for several recordings, select them first.
-          </li>
-          <li>
-            Check where the labels will be saved. By default, it’s a file next to the recording, named
-            like <code>mouse_labels.csv</code>. If the file already exists, it will be replaced, but
-            you can choose to only overwrite undefined epochs. When you choose an existing file yourself,
-            the file with the same name is chosen for other recordings that don’t have labels yet, unless
-            there are several recordings in the same folder.
+            Go back to the list, and choose a calibration file and a label file for each recording. The
+            labels will be saved to that file. If it already exists, it will be replaced, but you can
+            choose to only overwrite undefined epochs.
           </li>
           <li>
             Click <strong>Score</strong>. You’ll see which files would be replaced before anything
             happens. Each label file is saved as soon as it’s ready. Recordings that can’t be scored
-            are skipped, and the table explains why.
+            are skipped. Select one to see why.
           </li>
+          <li>Open the recordings to check their labels.</li>
         </ol>
-        <p>
-          The list is lost when you open a recording or close the window, so save it if you want to use
-          it again. Lists from older versions of AccuSleePy work too. They contain the
-          locations of your files, so they stop working if you move those. They don’t include the
-          epoch length, the model, or the channels you chose in EDF files.
-        </p>
       </div>
 
       <h3 id="guide-training">Training a model</h3>
       <p>
         You can train your own model if the included ones don’t work well for your recordings, or if
-        you use a different epoch length or different brain states. Click
-        <strong>Train a model</strong> on the start page.
+        you use a different epoch length or different brain states.
       </p>
       <ol>
         <li>
-          Add recordings, and a label file for each one. Every recording needs at least 3 epochs of
-          each brain state that’s scored, but many more are better. Use recordings from several
+          <span class="hosted-only">Click <strong>Train a model</strong> on the start page.</span>
+          Add recordings, then select each one and choose its label file. Every recording needs at least 3
+          epochs of each brain state that’s scored, but many more are better. Use recordings from several
           subjects, so that the model works for new ones. If a recording’s sampling rate is
-          different from the others, change it in the table.
+          different from the others, change it after selecting the recording.
         </li>
         <li>
-          Check the table. Label files are chosen automatically if they’re named like
-          <code>mouse_labels.csv</code> for a recording named <code>mouse.csv</code>, or if a folder
-          contains only one recording and one label file. When you choose a file yourself, the
-          file with the same name is chosen for other recordings that don’t have labels yet, unless
-          there are several recordings in the same folder.
+          Use labels that you’ve checked. If they came from a model, the new one will learn its mistakes.
         </li>
         <li>
-          Click <strong>Train</strong>. This can take several minutes.
+          Click <strong>Train</strong>. If you can’t, there’s a problem with one of the recordings. Select
+          it to see why, and then fix or remove it. Training can take several minutes.
           <span class="hosted-only">
             Keep the tab visible, since some browsers slow down the ones that you can’t see. If you want
             to do something else, move it to its own window, and don’t cover it completely.
           </span>
-          Recordings that can’t be used are left out, and you’ll see why.
+          Some problems are only found after it starts. Those recordings are left out, and you’ll see why.
         </li>
         <li>
           Save the model. It’s one file, which works here and in the desktop app.

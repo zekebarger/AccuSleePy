@@ -4,9 +4,9 @@ import {
   type AppTaskRunner,
   type Backend,
   type ChannelInfo,
-  type ChosenFile,
   type FileContents,
   getOpenConfig,
+  type LabelContents,
 } from '../backend'
 import type { SaveLocation } from '../save'
 import { BLOCK_SIZE } from '../signal'
@@ -48,16 +48,16 @@ export class LocalBackend implements Backend {
     return getLocalFiles(input)[0]
   }
 
-  getFiles(input: HTMLInputElement): ChosenFile[] {
-    return getLocalFiles(input).map((file) => ({ file, folder: file.folder ?? '' }))
+  getFiles(input: HTMLInputElement): LocalFile[] {
+    return getLocalFiles(input)
   }
 
   identifyFiles(files: AppFile[]): Promise<FileContents[]> {
     return call('identify-files', { ids: files.map((file) => (file as LocalFile).id) })
   }
 
-  async readLabels(file: AppFile): Promise<Float64Array> {
-    return (await runTask<{ labels: Float64Array }>('read-labels', file)).labels
+  readLabels(file: AppFile): Promise<LabelContents> {
+    return runTask('read-labels', file)
   }
 
   readChannels(file: LocalFile): Promise<ChannelInfo[] | null> {

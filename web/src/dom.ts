@@ -4,13 +4,14 @@ export function getElement<T extends HTMLElement>(id: string): T {
 }
 
 /**
- * Change the text of a button, if it's different.
+ * Change the text of something, if it's different.
  *
  * Clicking a button while a field is focused can update the button before the mouse is
- * released. WebKit ignores the click if the text was replaced, even with the same text.
+ * released. WebKit ignores the click if the text was replaced, even with the same text. This also
+ * avoids repeating it to screen readers.
  */
-export function setButtonText(button: HTMLButtonElement, text: string): void {
-  if (button.textContent !== text) button.textContent = text
+export function setText(element: HTMLElement, text: string): void {
+  if (element.textContent !== text) element.textContent = text
 }
 
 /**
@@ -95,9 +96,7 @@ export function createListItem(text: string): HTMLLIElement {
  * @param fraction null if the duration is unknown
  */
 export function updateProgress(element: HTMLElement, text: string, fraction: number | null): void {
-  const label = element.querySelector('span')!
-  // changing this only when necessary avoids repeating it to screen readers
-  if (label.textContent !== text) label.textContent = text
+  setText(element.querySelector('span')!, text)
   const bar = element.querySelector('progress')!
   if (fraction === null) bar.removeAttribute('value')
   else bar.value = fraction
@@ -108,4 +107,32 @@ export function showFilename(id: string, name: string): void {
   const element = getElement(id)
   element.textContent = name
   element.title = name
+}
+
+type Field = HTMLInputElement | HTMLSelectElement
+const isToggle = (field: Field) => field.type === 'checkbox' || field.type === 'radio'
+const getFields = (form: HTMLFormElement) =>
+  [...form.elements].filter(
+    (element): element is Field =>
+      (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) &&
+      element.type !== 'file',
+  )
+
+/** Get what the user entered in each field that has an ID, except for files. */
+export function getFormValues(form: HTMLFormElement): Record<string, string | boolean> {
+  const getValue = (field: Field) =>
+    isToggle(field) ? (field as HTMLInputElement).checked : field.value
+  return Object.fromEntries(getFields(form).map((field) => [field.id, getValue(field)]))
+}
+
+/** Fill in fields with the output of getFormValues(). This doesn't cause any events. */
+export function setFormValues(
+  form: HTMLFormElement,
+  values: Record<string, string | boolean>,
+): void {
+  for (const field of getFields(form)) {
+    const value = values[field.id]
+    if (typeof value === 'boolean') (field as HTMLInputElement).checked = value
+    else if (value !== undefined) field.value = value
+  }
 }

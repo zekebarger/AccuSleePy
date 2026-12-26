@@ -4,11 +4,11 @@ import {
   type AppTaskRunner,
   type Backend,
   type ChannelInfo,
-  type ChosenFile,
   type FileContents,
   getOpenConfig,
+  type LabelContents,
 } from '../backend'
-import { identifyFile } from '../matching'
+import { identifyFile } from '../checking'
 import { getIncludedModelPath } from '../model'
 import { isEdf, readEdfHeader } from '../readers/edf'
 import { readLabels } from '../readers/labels'
@@ -76,12 +76,8 @@ export class WorkerBackend implements Backend {
     return input.files?.[0]
   }
 
-  getFiles(input: HTMLInputElement): ChosenFile[] {
-    return [...(input.files ?? [])].map((file) => ({
-      file,
-      // this is empty if the user chose individual files
-      folder: file.webkitRelativePath.split('/').slice(0, -1).join('/'),
-    }))
+  getFiles(input: HTMLInputElement): File[] {
+    return [...(input.files ?? [])]
   }
 
   identifyFiles(files: AppFile[]): Promise<FileContents[]> {
@@ -95,8 +91,9 @@ export class WorkerBackend implements Backend {
     )
   }
 
-  async readLabels(file: AppFile): Promise<Float64Array> {
-    return (await readLabels(file as File)).labels
+  async readLabels(file: AppFile): Promise<LabelContents> {
+    const { labels, confidence } = await readLabels(file as File)
+    return { labels, hasConfidence: confidence !== null }
   }
 
   async readChannels(file: AppFile): Promise<ChannelInfo[] | null> {

@@ -1,13 +1,11 @@
 // Lets the user open files by dropping them on the native window
-import type { FileContents } from '../backend'
 import { getElement } from '../dom'
-import { describeUnrecognized } from '../matching'
 import { selectFiles } from './page'
-import { call, type LocalFile } from './server'
+import type { LocalFile } from './server'
 
 /** Files that were dropped on the window. Python sends this, since it knows where they are. */
 export interface DroppedFiles {
-  /** these include everything useful in folders */
+  /** these don't include anything in folders */
   files: LocalFile[]
   hasFolder: boolean
   /** number of files that Python couldn't find */
@@ -16,12 +14,13 @@ export interface DroppedFiles {
 
 /** Forms that accept files, and where each one shows errors */
 const ERRORS = {
-  open: 'error',
-  'training-form': 'training-error',
-  'batch-form': 'batch-error',
+  'workspace-form': 'workspace-error',
   automatic: 'automatic-error',
 }
 type Destination = keyof typeof ERRORS
+
+/** Uses recordings, and the label file or calibration file that goes with one of them */
+type AddFiles = (files: LocalFile[]) => Promise<void>
 
 /** Find out which form would get files if they were dropped now, if there is one. */
 function getDestination(): Destination | null {
@@ -38,29 +37,14 @@ function getDestination(): Destination | null {
 const select = (id: string, files: LocalFile[]) =>
   selectFiles(getElement<HTMLInputElement>(id), files)
 
-/** Choose a recording, its labels, or both. */
-async function selectRecording({ files, hasFolder }: DroppedFiles): Promise<void> {
-  if (hasFolder) throw new Error('Drop a recording or label file here, instead of a folder.')
-  const contents = await call<FileContents[]>('identify-files', { ids: files.map(({ id }) => id) })
-  const unrecognized = files.filter((_, i) => [null, 'calibration'].includes(contents[i] as string))
-  if (unrecognized.length > 0) throw new Error(describeUnrecognized(unrecognized))
-  const labels = files.filter((_, i) => contents[i] === 'labels')
-  const recordings = files.filter((file) => !labels.includes(file))
-  if (recordings.length > 1 || labels.length > 1) {
-    throw new Error('Only one recording and one label file can be opened at a time.')
-  }
-  if (recordings.length > 0) select('recording', recordings)
-  if (labels.length > 0) select('labels', labels)
-}
-
 /** Choose a model, a calibration file, or both. */
-function selectForScoring({ files, hasFolder }: DroppedFiles): void {
+function selectForScoring(files: LocalFile[]): void {
   const find = (extension: string) =>
     files.filter(({ name }) => name.toLowerCase().endsWith(extension))
   const models = find('.pth')
   const calibration = find('.csv')
   const nUsed = models.length + calibration.length
-  if (hasFolder || nUsed < files.length || models.length > 1 || calibration.length > 1) {
+  if (nUsed < files.length || models.length > 1 || calibration.length > 1) {
     throw new Error('Drop a model (.pth), a calibration file (.csv), or one of each here.')
   }
   if (calibration.length > 0) select('calibration-file', calibration)
@@ -68,7 +52,7 @@ function selectForScoring({ files, hasFolder }: DroppedFiles): void {
 }
 
 /** Open a list of recordings, or add recordings and choose a model. */
-function selectForBatch({ files, hasFolder }: DroppedFiles): void {
+async function selectForWorkspace(files: LocalFile[], addFiles: AddFiles): Promise<void> {
   const find = (extension: string) =>
     files.filter(({ name }) => name.toLowerCase().endsWith(extension))
   const lists = find('.json')
@@ -83,26 +67,26 @@ function selectForBatch({ files, hasFolder }: DroppedFiles): void {
   }
   if (models.length > 0) select('batch-model-file', models)
   const others = files.filter((file) => !models.includes(file))
-  if (others.length > 0 || hasFolder) {
-    select(hasFolder ? 'batch-add-folder' : 'batch-add-files', others)
-  }
+  if (others.length > 0) await addFiles(others)
 }
 
-async function receive(destination: Destination, dropped: DroppedFiles): Promise<void> {
-  const { files, hasFolder, nMissing } = dropped
+async function receive(
+  destination: Destination,
+  { files, hasFolder, nMissing }: DroppedFiles,
+  addFiles: AddFiles,
+): Promise<void> {
   if (nMissing > 0) {
     throw new Error(
       "Some of those files couldn't be found. Use the buttons to choose them instead.",
     )
   }
-  if (destination === 'open') await selectRecording(dropped)
-  else if (destination === 'automatic') selectForScoring(dropped)
-  else if (destination === 'batch-form') selectForBatch(dropped)
-  else select(hasFolder ? 'add-folder' : 'add-files', files)
+  if (hasFolder) throw new Error('Folders can’t be used. Drop the files inside of it instead.')
+  if (destination === 'automatic') selectForScoring(files)
+  else await selectForWorkspace(files, addFiles)
 }
 
 /** Accept files that are dropped anywhere on the window. */
-export function connectDrops(): void {
+export function connectDrops(addFiles: AddFiles): void {
   const highlight = (id: Destination | null) => {
     for (const other of Object.keys(ERRORS)) {
       getElement(other).toggleAttribute('data-dropping', other === id)
@@ -131,7 +115,7 @@ export function connectDrops(): void {
     if (!destination) return
     const errorText = getElement(ERRORS[destination])
     errorText.hidden = true
-    receive(destination, (event as CustomEvent<DroppedFiles>).detail).catch((error) => {
+    receive(destination, (event as CustomEvent<DroppedFiles>).detail, addFiles).catch((error) => {
       errorText.textContent = error instanceof Error ? error.message : String(error)
       errorText.hidden = false
     })

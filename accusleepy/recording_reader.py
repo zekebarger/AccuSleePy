@@ -298,13 +298,13 @@ def identify_file(
 ) -> RecordingSummary | Literal["labels", "calibration"] | None:
     """Find out what a file is from its contents, since names aren't reliable
 
-    The hosted web app's version of this is in web/src/matching.ts.
+    The hosted web app's version of this is in web/src/checking.ts.
 
     :param path: location of the file
     :return: information about a recording, "labels", "calibration", or None if it's something
         else
     """
-    # don't read every file in a folder
+    # only files with these extensions can be recordings, and the others are CSV files
     if path.suffix.lower() not in RECORDING_EXTENSIONS:
         return None
     if is_edf(str(path)):

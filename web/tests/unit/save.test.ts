@@ -4,6 +4,15 @@ import { LabelSaver } from '../../src/save'
 
 afterEach(() => vi.unstubAllGlobals())
 
+const makeFile = (name: string) => ({
+  id: name,
+  name,
+  location: `/${name}`,
+  size: 0,
+  lastModified: 0,
+  exists: false,
+})
+
 test("use Python's dialog in the native window, even if the browser has its own", async () => {
   const showSaveFilePicker = vi.fn()
   vi.stubGlobal('window', { showSaveFilePicker })
@@ -15,14 +24,19 @@ test("use Python's dialog in the native window, even if the browser has its own"
     return Response.json(path.endsWith('choose-save-location') ? location : null)
   })
 
-  const saver = new LabelSaver('labels.csv')
+  const onSaved = vi.fn()
+  const saver = new LabelSaver('labels.csv', null, onSaved)
   const labels = Int8Array.of(1, -1)
   // the user cancels, then chooses a file, which is used again the next time
   expect(await saver.save(labels, null)).toBeNull()
-  location = { id: 'abc', name: 'other.csv' }
+  expect(onSaved).not.toHaveBeenCalled()
+  const file = makeFile('other.csv')
+  location = { id: 'abc', file }
   expect(await saver.save(labels, null)).toBe('Saved to other.csv')
   expect(await saver.save(labels, null)).toBe('Saved to other.csv')
   expect(saver.filename).toBe('other.csv')
+  expect(onSaved).toHaveBeenCalledTimes(2)
+  expect(onSaved.mock.lastCall![0].file).toEqual({ ...file, exists: true })
   const choose = ['./api/choose-save-location', '{"suggestedName":"labels.csv"}']
   const save = ['./api/save/abc', 'brain_state\n1\n-1\n']
   expect(requests).toEqual([choose, choose, save, save])
@@ -35,16 +49,20 @@ test('update the file that labels came from, but ask if that fails', async () =>
   const requests: string[] = []
   vi.stubGlobal('fetch', async (path: string) => {
     requests.push(path.replace('./api/', ''))
-    if (path.endsWith('label-location')) return Response.json({ id: 'abc', name: 'old.csv' })
-    if (path.endsWith('choose-save-location')) return Response.json({ id: 'def', name: 'new.csv' })
+    if (path.endsWith('label-location'))
+      return Response.json({ id: 'abc', file: makeFile('old.csv') })
+    if (path.endsWith('choose-save-location'))
+      return Response.json({ id: 'def', file: makeFile('new.csv') })
     if (path.endsWith('save/abc') && requests.length > 2) {
       return Response.json({ message: 'It was deleted' }, { status: 500 })
     }
     return Response.json(null)
   })
 
-  const file = { id: '1', name: 'old.csv', location: '/old.csv', size: 1, lastModified: 0 }
-  const saver = new LabelSaver('old.csv', await new LocalBackend().getLabelLocation(file))
+  const saver = new LabelSaver(
+    'old.csv',
+    await new LocalBackend().getLabelLocation(makeFile('old.csv')),
+  )
   const labels = Int8Array.of(1)
   expect(saver.filename).toBe('old.csv')
   expect(await saver.save(labels, null)).toBe('Saved to old.csv')

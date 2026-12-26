@@ -96,8 +96,7 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   computer, when the page is in the native window.
 - `src/local/` is the page's half of the native window, and `accusleepy/window/` is the other half.
   Python shows the file dialogs, and the page refers to files by ID, so it can only use the ones that
-  the user chose. It also gets their locations, but only to display them and to find out which files
-  are in the same folder.
+  the user chose. It also gets their locations, but only to display them.
   Signals are sent in blocks, and Python frees them afterwards. Its server only accepts requests from
   the window. `src/local/drop.ts` decides what to do with files that are dropped on the window. The
   page can't find out where those are either, so Python gets the drop event from pywebview.
@@ -112,16 +111,18 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   desktop app: `accusleepy/model_file.py` gets the weights, which are inputs to a fixed
   ONNX file, `ssann.onnx`. If the layers in `accusleepy/models.py` ever change, update
   `scripts/make_model_graph.py` and run it.
-- `src/training.ts` is the screen for training models. It keeps the processed version of each
-  recording, so that nothing has to be processed twice.
-  `src/matching.ts` identifies files by their contents, matches recordings with label files, and
-  checks everything it can without reading the signals. In the native window, `identify_file()` in
-  `accusleepy/recording_reader.py` identifies files, and Python keeps the processed recordings.
-- `src/table.ts` is the table of recordings, which the training screen shares with `src/batch.ts`, the
-  screen for scoring multiple recordings. That one is only in the native window, because it saves
-  labels next to each recording. It can open and save the same lists of recordings as the Qt interface.
-  Python processes, scores, and saves one recording at a time (`score_file()` in
-  `accusleepy/window/scoring.py`), and the page only gets the labels.
+- `src/workspace.ts` is the screen with a list of recordings, and the things that can be done with all of
+  them. It's the first screen in the native window. In the hosted app, it's only for training models.
+  Closing a recording reloads the page, so in the native window, the list is kept in session storage.
+- `src/recordings.ts` is the list, and the panel with the details of the recording that's selected. In the
+  native window, it can open and save the same lists of recordings as the Qt interface.
+- `src/training.ts` trains a model with the recordings in the list. It keeps the processed version of each
+  one, so that nothing has to be processed twice. In the native window, Python keeps them.
+- `src/batch.ts` scores all of the recordings in the list. This is only in the native window, because it
+  saves labels next to each recording. Python processes, scores, and saves one recording at a time
+  (`score_file()` in `accusleepy/window/scoring.py`), and the page only gets the labels.
+- `src/checking.ts` identifies files by their contents, and checks everything it can without reading the
+  signals. In the native window, `identify_file()` in `accusleepy/recording_reader.py` identifies files.
 - `src/worker/training.ts` trains models. ONNX Runtime can't calculate gradients in browsers, so `training_step.onnx` has
   a whole training step written out as ordinary operations. It's created by
   `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`

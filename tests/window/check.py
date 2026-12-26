@@ -164,6 +164,33 @@ def drop(window, *paths):
     )
 
 
+def click(window, name):
+    window.evaluate_js(f"document.getElementById('{name}').click(), 0")
+
+
+def fill(window, name, value):
+    window.evaluate_js(f"""{{
+      const field = document.getElementById('{name}')
+      field.value = '{value}'
+      field.dispatchEvent(new Event('input', {{ bubbles: true }}))
+    }}""")
+
+
+def get_text(window, name):
+    return window.evaluate_js(f"document.getElementById('{name}').textContent")
+
+
+def is_hidden(name):
+    """Get an expression for checking whether something is hidden"""
+    return f"document.getElementById('{name}').hidden"
+
+
+# the status of each recording in the list
+STATUSES = (
+    "[...document.querySelectorAll('#recording-list small')].map((s) => s.textContent)"
+)
+
+
 def check_settings(window, folder):
     """The settings should come from the same file as the Qt interface's"""
     window.evaluate_js("document.querySelector('[data-settings]').click(), 0")
@@ -256,32 +283,36 @@ def first_run(app, folder):
         return (str(opened[0]),)
 
     window.create_file_dialog = answer
-    wait(window, "!!document.getElementById('open')")
+    wait(window, "!!document.getElementById('workspace')")
     print("web engine:", window.evaluate_js("navigator.userAgent"))
     check("the page has a secure context", window.evaluate_js("isSecureContext"))
     check_server(app.server)
 
     hidden = [
         window.evaluate_js(f"document.getElementById('{name}').offsetParent === null")
-        for name in ("welcome",)
+        for name in ("start", "close-workspace")
     ]
     check("messages for the hosted app are hidden", all(hidden), str(hidden))
 
     check_settings(window, folder)
 
     # open a recording
-    window.evaluate_js("document.getElementById('recording').click(), 0")
+    click(window, "add-recordings")
     size = recording.stat().st_size / 1e6
-    seconds = wait(window, "document.getElementById('recording').files.length === 1")
+    seconds = wait(window, f"{STATUSES}.length === 1")
+    location = get_text(window, "details-location")
     check(
-        "recording was chosen with our dialog",
-        True,
+        "recording was added with our dialog",
+        location == str(recording),
         f"{size:.0f} MB, {seconds:.2f} s",
     )
-    window.evaluate_js("""document.getElementById('sampling-rate').value = 512
-      document.getElementById('epoch-length').value = 2.5
-      document.querySelector('#open [type=submit]').click(), 0""")
-    seconds = wait(window, "!document.getElementById('scoring').hidden", 200)
+    click(window, "open-recording")
+    error = get_text(window, "workspace-error")
+    check("the sampling rate is needed", error == "Enter the sampling rate", error)
+    fill(window, "workspace-sampling-rate", 512)
+    fill(window, "workspace-epoch-length", 2.5)
+    click(window, "open-recording")
+    seconds = wait(window, f"!{is_hidden('scoring')}")
     check("recording was opened", True, f"{seconds:.1f} s")
 
     # label, undo, and save it
@@ -379,71 +410,74 @@ def make_training_folder(folder):
 
 
 def check_training(window, folder):
-    """Train a model, starting from the first screen"""
+    """Train a model with one recording"""
     model = folder / "model.pth"
-    added = str(folder / "training" / "Day1" / "recording.parquet")
-    text = "document.getElementById('{}').textContent"
-    hidden = "document.getElementById('{}').hidden"
+    data = folder / "training" / "Day1"
+    recording, labels = data / "recording.parquet", data / "labels.csv"
+    answers = {".parquet": recording, ".csv": labels}
 
-    def answer(kind, directory="", save_filename="", **_):
-        return (str(model if save_filename else folder / "training"),)
+    def answer(kind, directory="", save_filename="", file_types=(), **_):
+        if save_filename:
+            return (str(model),)
+        # only recordings can be Parquet files
+        kind = ".parquet" if ".parquet" in file_types[0] else ".csv"
+        return (str(answers[kind]),)
 
     window.create_file_dialog = answer
-    window.evaluate_js("document.getElementById('open-training').click(), 0")
-    window.evaluate_js("""document.getElementById('training-sampling-rate').value = 512
-      document.getElementById('add-folder').click(), 0""")
-    row = "document.querySelector('#training-table tbody tr')"
-    wait(window, f"!!{row}")
-    name = window.evaluate_js(f"{row}.querySelector('th').textContent")
-    check("a folder was added", name == added, name)
+    click(window, "training-tab")
+    fill(window, "workspace-sampling-rate", 512)
+    click(window, "add-recordings")
+    wait(window, f"{STATUSES}.join() === '⚠ Needs label file'")
     start = "document.getElementById('start-training')"
+    check("labels are needed", window.evaluate_js(f"{start}.disabled"))
+    click(window, "choose-labels")
     wait(window, f"!{start}.disabled")
-    status = window.evaluate_js(f"{row}.textContent")
-    check("the labels were matched and counted", "REM: " in status, status)
+    status = get_text(window, "details-status")
+    check("the labels were counted", "REM: " in status, status)
 
     # add it again, by dropping it on the window
-    window.evaluate_js("document.getElementById('clear-training').click(), 0")
-    check("the recording was removed", not window.evaluate_js(f"!!{row}"))
-    drop(window, folder / "training")
-    wait(window, f"!!{row} && !{start}.disabled")
-    name = window.evaluate_js(f"{row}.querySelector('th').textContent")
-    check("folders can be dropped", name == added, name)
+    click(window, "clear-recordings")
+    check("the recording was removed", window.evaluate_js(f"{STATUSES}.length === 0"))
+    drop(window, recording, labels)
+    wait(window, f"!{start}.disabled")
+    location = get_text(window, "details-location")
+    check("a recording can be dropped", location == str(recording), location)
+    location = get_text(window, "details-labels")
+    check("its labels can be dropped with it", location == str(labels), location)
+    drop(window, data)
+    wait(window, f"!{is_hidden('workspace-error')}")
+    problem = get_text(window, "workspace-error")
+    check("folders can't be dropped", "Folders" in problem, problem)
 
     # cancel it, which closes the connection to Python
     window.evaluate_js(f"{start}.click(), 0")
-    progress = "document.querySelector('#training-progress progress')"
-    is_training = f"{text.format('training-progress')}.includes('Training…')"
+    progress = "document.querySelector('#workspace-progress progress')"
+    is_training = "document.getElementById('workspace-progress').textContent.includes('Training…')"
     wait(window, f"{is_training} && {progress}.value > 0")
     check("training started", model_lock.locked())
-    window.evaluate_js("document.getElementById('cancel-training').click(), 0")
+    click(window, "cancel-action")
     check("training can be canceled", lambda: not model_lock.locked())
     check(
         "the page is ready to start again",
-        lambda: window.evaluate_js(hidden.format("training-progress")),
+        lambda: window.evaluate_js(is_hidden("workspace-progress")),
     )
 
     window.evaluate_js(f"{start}.click(), 0")
-    finished = f"!{hidden.format('training-result')}"
-    failed = f"!{hidden.format('training-error')}"
-    seconds = wait(window, f"{finished} || {failed}", 200)
-    problem = window.evaluate_js(text.format("training-error"))
-    check("a model was trained", problem == "", f"{seconds:.1f} s {problem}")
-    window.evaluate_js("document.getElementById('save-model').click(), 0")
-    saved = text.format("model-save-status")
+    finished = f"!{is_hidden('training-result')} || !{is_hidden('workspace-error')}"
+    seconds = wait(window, finished, 200)
+    failed = not window.evaluate_js(is_hidden("workspace-error"))
+    problem = get_text(window, "workspace-error") if failed else ""
+    check("a model was trained", not failed, f"{seconds:.1f} s {problem}")
+    click(window, "save-model")
     check(
         "the model was saved",
-        lambda: window.evaluate_js(saved) == "Saved to model.pth",
+        lambda: get_text(window, "model-save-status") == "Saved to model.pth",
     )
     check("the model can be opened", load_model(str(model))[1] == 2.5)
-    window.evaluate_js("document.getElementById('close-training').click(), 0")
-    check(
-        "the first screen is shown again",
-        lambda: not window.evaluate_js(hidden.format("start")),
-    )
 
 
 def check_batch(window, folder):
-    """Score a list of recordings, starting from the first screen"""
+    """Score a list of recordings, and then look at one of them"""
     old, new = folder / "old.csv", folder / "training" / "Day1" / "new.csv"
     calibration = str(folder / "calibration.csv")
     recordings = [
@@ -455,22 +489,19 @@ def check_batch(window, folder):
     path = folder / "list.json"
     save_recording_list(str(path), recordings)
 
-    window.evaluate_js("document.getElementById('open-batch').click(), 0")
+    click(window, "batch-tab")
     drop(window, path)
-    row = "document.querySelectorAll('#batch-table tbody tr')"
     start = "document.getElementById('start-batch')"
-    error = "document.getElementById('batch-error')"
-    model_status = "document.getElementById('batch-model-status')"
-    wait(window, f"{row}.length === 2 && {model_status}.hidden && !{start}.disabled")
+    is_ready = f"{is_hidden('batch-model-status')} && !{start}.disabled"
+    wait(window, f"{STATUSES}.length === 2 && {is_ready}")
     text = window.evaluate_js(f"{start}.textContent")
     check("a list can be dropped", text == "Score 1 of 2 recordings", text)
     window.create_file_dialog = lambda *_, **__: (calibration,)
-    window.evaluate_js("""{
-      const [menu] = document.querySelectorAll('tr:nth-child(2) [aria-label^="Calibration file"]')
-      menu.value = 'choose'
-      menu.dispatchEvent(new Event('input', { bubbles: true }))
-    }""")
-    wait(window, f"{start}.textContent === 'Score' && !{start}.disabled")
+    window.evaluate_js("document.querySelectorAll('#recording-list li')[1].click(), 0")
+    location = get_text(window, "details-labels")
+    check("the second one was selected", location.startswith(str(new)), location)
+    click(window, "choose-calibration")
+    wait(window, f"{start}.textContent === 'Score' && {is_ready}")
     window.evaluate_js(f"{start}.click(), 0")
     dialog = "document.getElementById('confirm')"
     wait(window, f"{dialog}.open")
@@ -481,9 +512,9 @@ def check_batch(window, folder):
     check("files that would be replaced are listed", names == str(old), names)
     check("nothing has changed yet", old.read_bytes() == old_contents)
     window.evaluate_js(f"{dialog}.querySelectorAll('button')[1].click(), 0")
-    message = "document.getElementById('batch-message')"
-    seconds = wait(window, f"!{message}.hidden || !{error}.hidden")
-    text = window.evaluate_js(f"{message}.textContent + {error}.textContent")
+    message = f"!{is_hidden('recordings-message')} || !{is_hidden('workspace-error')}"
+    seconds = wait(window, message)
+    text = get_text(window, "recordings-message")
     check("both were scored", text == "2 recordings were scored.", f"{seconds:.1f} s")
     labels = [pd.read_csv(name) for name in (old, new)]
     check("the labels are the same", labels[0].equals(labels[1]))
@@ -491,49 +522,62 @@ def check_batch(window, folder):
 
     saved = folder / "saved.json"
     window.create_file_dialog = lambda *_, **__: (str(saved),)
-    window.evaluate_js("document.getElementById('save-list').click(), 0")
+    click(window, "save-list")
     check("the list was saved", saved.exists)
     recordings[1].calibration_file = calibration
     check("the list is correct", load_recording_list(str(saved)) == recordings)
-    window.evaluate_js("document.getElementById('close-batch').click(), 0")
-    wait(window, "!document.getElementById('start').hidden")
+
+    # the page is reloaded after closing a recording, but this should still be there
+    click(window, "open-recording")
+    wait(window, f"!{is_hidden('scoring')}")
+    name = get_text(window, "label-name")
+    check("a recording in the list can be opened", name == new.name, name)
+    click(window, "close-recording")
+    wait(window, f"!{is_hidden('workspace')} && {STATUSES}.join() === 'Scored,Scored'")
+    location = get_text(window, "details-calibration")
+    check("the list is the same after closing it", location == calibration, location)
+    click(window, "training-tab")
+    warning = is_hidden("training-warning")
+    check("labels from a model are noticed", not window.evaluate_js(warning))
+    click(window, "batch-tab")
 
 
 def second_run(app, folder):
     window = app.window
     window.create_file_dialog = lambda *_, **__: (str(folder / "recording.parquet"),)
-    wait(window, "!!document.getElementById('open')")
+    wait(window, "!!document.getElementById('workspace')")
     check(
         "the settings are kept",
         window.evaluate_js("document.documentElement.dataset.theme") == "dark",
     )
     # this comes with the page
-    window.evaluate_js("document.getElementById('open-sample').click(), 0")
-    wait(window, "!document.getElementById('scoring').hidden")
-    name = window.evaluate_js("document.getElementById('label-name').textContent")
+    click(window, "open-sample-from-list")
+    wait(window, f"!{is_hidden('scoring')}")
+    name = get_text(window, "label-name")
     check("the sample recording can be opened", name == "sample_labels.csv", name)
-    window.evaluate_js("document.getElementById('close-recording').click(), 0")
-    wait(window, "document.getElementById('scoring').hidden")
+    click(window, "close-recording")
+    wait(window, f"{is_hidden('scoring')} && !{is_hidden('workspace')}")
 
+    # the page was reloaded after closing the sample, so these also check that drops still work
     check_training(window, folder)
     check_batch(window, folder)
-    # the page was reloaded after closing the sample, so this also checks that drops still work
-    labels = folder / "recording_labels.csv"
     drop(window, folder / "model.pth")
-    error = "document.getElementById('error')"
-    wait(window, f"!{error}.hidden")
-    problem = window.evaluate_js(f"{error}.textContent")
-    check("other files can't be dropped here", "model.pth" in problem, problem)
+    is_chosen = "document.getElementById('batch-use-model-file').checked"
+    wait(window, f"{is_chosen} && {is_hidden('batch-model-status')}")
+    name = window.evaluate_js(
+        "document.getElementById('batch-model-file').files[0].name"
+    )
+    check("a model can be dropped", name == "model.pth", name)
+
+    click(window, "clear-recordings")
+    labels = folder / "recording_labels.csv"
     drop(window, labels, folder / "recording.parquet")
-    selected = "['recording', 'labels'].map((id) => document.getElementById(id).files[0]?.name)"
-    wait(window, f"!{selected}.includes(undefined)")
-    names = window.evaluate_js(f"{selected}.join()")
-    check("files can be dropped", names == f"recording.parquet,{labels.name}", names)
-    check("the error is gone", window.evaluate_js(f"{error}.hidden"))
-    window.evaluate_js("""document.getElementById('sampling-rate').value = 512
-      document.getElementById('epoch-length').value = 2.5
-      document.querySelector('#open [type=submit]').click(), 0""")
-    wait(window, "!document.getElementById('scoring').hidden", 200)
+    location = json.dumps(str(labels))
+    wait(
+        window, f"document.getElementById('details-labels').textContent === {location}"
+    )
+    click(window, "open-recording")
+    wait(window, f"!{is_hidden('scoring')}")
     check(
         "unsaved labels can be restored",
         lambda: window.evaluate_js("document.getElementById('recover').open"),

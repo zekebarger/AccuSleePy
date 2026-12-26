@@ -21,8 +21,6 @@ export interface LocalFile {
   size: number
   /** in milliseconds since 1970 */
   lastModified: number
-  /** which folder it's in, starting with the name of the one that the user chose */
-  folder?: string
   /** This is only here if it might not exist, like a file that we're going to create. */
   exists?: boolean
 }
@@ -51,11 +49,16 @@ export async function call<Output>(path: string, input: unknown = null): Promise
 
 /** Ask Python for a file that we can write to, if there is one. */
 async function getSaveLocation(path: string, input: unknown): Promise<SaveLocation | null> {
-  const location = await call<{ id: string; name: string } | null>(path, input)
+  const location = await call<{ id: string; file: LocalFile } | null>(path, input)
   if (!location) return null
+  const { id, file } = location
   return {
-    name: location.name,
-    write: async (contents) => void (await post(`save/${location.id}`, contents)),
+    name: file.name,
+    file,
+    write: async (contents) => {
+      await post(`save/${id}`, contents)
+      file.exists = true
+    },
   }
 }
 

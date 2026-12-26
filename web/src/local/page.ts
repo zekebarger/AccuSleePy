@@ -22,15 +22,14 @@ export function selectFiles(input: HTMLInputElement, files: LocalFile[]): void {
 /** Use Python's file dialog for an input, so that it knows where the files are. */
 function replaceFileDialog(input: HTMLInputElement, onError: (error: Error) => void): void {
   const choose = async () => {
-    const files = input.webkitdirectory
-      ? await call<LocalFile[] | null>('choose-folder')
-      : await call<LocalFile[]>('choose-files', {
-          extensions: input.accept.split(','),
-          multiple: input.multiple,
-        })
-    // a folder can be empty, but otherwise, this means that the user canceled
-    if (!files || (files.length === 0 && !input.webkitdirectory)) return
-    selectFiles(input, files)
+    const files = await call<LocalFile[]>('choose-files', {
+      extensions: input.accept.split(','),
+      multiple: input.multiple,
+      // the ID of a file in the folder to start in, instead of the last one that was used
+      near: input.dataset.near ?? null,
+    })
+    // if it's empty, the user canceled
+    if (files.length > 0) selectFiles(input, files)
   }
   let choosing = false
   input.addEventListener('click', (event) => {
@@ -59,8 +58,6 @@ export function connectLocalPage(
   fileInputs: HTMLInputElement[],
   onError: (error: Error) => void,
 ): void {
-  // style.css hides anything that isn't available here
-  document.documentElement.dataset.local = ''
   for (const input of fileInputs) replaceFileDialog(input, onError)
 
   // otherwise, links to other sites would replace the page

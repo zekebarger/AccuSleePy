@@ -1,4 +1,4 @@
-import { chooseLocalSaveLocation, isLocal } from './local/server'
+import { chooseLocalSaveLocation, isLocal, type LocalFile } from './local/server'
 import { formatLabels } from './readers/labels'
 
 interface SaveFilePickerOptions {
@@ -16,6 +16,8 @@ declare global {
 /** A file that we can save to. It can be replaced repeatedly. */
 export interface SaveLocation {
   name: string
+  /** only in the native window */
+  file?: LocalFile
   write(contents: Blob | string): Promise<void>
 }
 
@@ -50,11 +52,20 @@ async function chooseLabelLocation(suggestedName: string): Promise<SaveLocation 
 export class LabelSaver {
   readonly #suggestedName: string
   #location: SaveLocation | null
+  readonly #onSaved: (location: SaveLocation) => void
 
-  /** @param location the file to update, if we know which one already */
-  constructor(suggestedName: string, location: SaveLocation | null = null) {
+  /**
+   * @param location the file to update, if we know which one already
+   * @param onSaved called each time, unless we can only download files
+   */
+  constructor(
+    suggestedName: string,
+    location: SaveLocation | null = null,
+    onSaved: (location: SaveLocation) => void = () => {},
+  ) {
     this.#suggestedName = suggestedName
     this.#location = location
+    this.#onSaved = onSaved
   }
 
   /** Name of the file that's updated by saving, or null if there isn't one */
@@ -78,6 +89,7 @@ export class LabelSaver {
       this.#location = null
       throw error
     }
+    this.#onSaved(this.#location)
     return `Saved to ${this.#location.name}`
   }
 }
@@ -97,17 +109,18 @@ async function overwrite(handle: FileSystemFileHandle, contents: Blob | string):
 /**
  * Save a new file. The native window can't download files, so it asks where to put them.
  *
- * @returns the file's name, or null if the user canceled. Browsers don't tell us about that.
+ * @returns the file's name and location (if we know it), or null if the user canceled. Browsers
+ * don't tell us about that.
  */
 export async function download(
   contents: BlobPart,
   filename: string,
   type: string,
-): Promise<string | null> {
+): Promise<{ name: string; file?: LocalFile } | null> {
   if (isLocal()) {
     const location = await chooseLocalSaveLocation(filename)
     await location?.write(new Blob([contents], { type }))
-    return location?.name ?? null
+    return location
   }
   const url = URL.createObjectURL(new Blob([contents], { type }))
   const link = document.createElement('a')
@@ -116,5 +129,5 @@ export async function download(
   link.click()
   // some browsers need the URL to exist for a while after the click
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  return filename
+  return { name: filename }
 }

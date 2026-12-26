@@ -213,7 +213,7 @@ button.theme {
   margin: 8vh auto 32px;
 }
 
-#start nav {
+main > nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -221,17 +221,17 @@ button.theme {
   margin: 16px 32px;
 }
 
-#start nav > span {
+main > nav > span {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-#start .theme {
+main > nav .theme {
   margin-left: auto;
 }
 
-#start svg.icon {
+main > nav svg.icon {
   fill: currentcolor;
   width: 16px;
   height: 16px;
@@ -364,16 +364,12 @@ button.dismiss {
   display: block;
 }
 
-:is(#training, #batch) {
+#workspace {
   width: min(1040px, calc(100vw - 32px));
-  margin: 24px auto 48px;
+  margin: 24px auto 32px;
 }
 
-#batch {
-  width: min(1500px, calc(100vw - 32px));
-}
-
-:is(#training, #batch) > header {
+#workspace > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -381,79 +377,81 @@ button.dismiss {
   margin-bottom: 16px;
 }
 
-:is(#training, #batch) h1,
-:is(#training, #batch) h2 {
+#workspace :is(h1, h2) {
   margin: 0;
   font-size: 20px;
 }
 
-:is(#training, #batch) h2:focus {
+#workspace fieldset h2 {
+  font-size: 16px;
+}
+
+#workspace h2:focus {
   outline: none;
 }
 
-:is(#training, #batch) form,
-#training-result {
+#workspace-form {
   padding: 20px 24px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
 }
 
-#training-result {
-  margin-top: 16px;
-}
-
-:is(#training, #batch) fieldset {
-  /* otherwise, a wide table would make this wider than the screen */
+#workspace fieldset {
+  /* otherwise, long names would make this wider than the screen */
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-:is(#training, #batch) fieldset .row {
+#workspace fieldset .row {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;
 }
 
-:is(#training, #batch) fieldset .row label,
-:is(#training, #batch) details label {
+#workspace fieldset .row label,
+#workspace details label {
   display: grid;
   justify-items: start;
   gap: 4px;
 }
 
-:is(#training, #batch) details label {
+#workspace details label {
   margin: 12px 0;
 }
 
-:is(#training, #batch) summary {
+#workspace summary {
   width: fit-content;
   cursor: pointer;
 }
 
-:is(#training, #batch) small,
-:is(#training-empty, #batch-empty),
-:is(#training-count, #batch-count),
+#workspace small,
+#recordings-empty,
+#recordings-count,
+#training-blocked,
 #model-save-status {
   color: var(--muted);
 }
 
-:is(#training, #batch) small {
+#workspace small {
   font-size: 12px;
 }
 
-:is(#training, #batch) details,
-:is(#training-message, #batch-message),
-:is(#training-table, #batch-table),
-:is(#training-progress, #batch-progress),
-:is(#training-error, #batch-error) {
+#recordings-count {
+  font-weight: 400;
+}
+
+#workspace details,
+#recordings-message,
+#training-warning,
+#workspace-progress,
+#workspace-error {
   margin: 14px 0;
 }
 
-:is(#training, #batch) input[type="number"],
-:is(#training, #batch) select {
+#workspace :is(input[type="number"], select) {
   max-width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--control-border);
@@ -463,91 +461,195 @@ button.dismiss {
   background: var(--field);
 }
 
-:is(#training, #batch) input[type="number"] {
+#workspace input[type="number"] {
   width: 110px;
 }
 
-:is(#training, #batch) .button {
+#workspace .button {
   position: relative;
 }
 
-:is(#training, #batch) .button:has(:disabled) {
+#workspace .button:has(:disabled) {
   opacity: 0.55;
   cursor: default;
 }
 
-:is(#clear-training, #clear-batch) {
-  margin-left: auto;
+/* the list is on the left, and the details of one recording are on the right */
+#recordings {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+  margin: 20px 0;
 }
 
-:is(#training-table, #batch-table) {
-  overflow-x: auto;
+#recordings:has(#details[hidden]) {
+  grid-template-columns: 1fr;
 }
 
-:is(#training, #batch) table {
+#recordings > section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+#recordings p {
+  margin: 0;
+}
+
+#recording-list {
+  /* for finding the positions of the items */
+  position: relative;
+  flex: 1 1 200px;
+  align-self: stretch;
+  min-height: 160px;
+  max-height: 300px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  list-style: none;
+  background: var(--field);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#recording-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--divider);
+  cursor: default;
+}
+
+#recording-list li:hover {
+  background: var(--control-hover);
+}
+
+#recording-list li[aria-selected="true"] {
+  color: #fff;
+  background: var(--primary);
+}
+
+#recording-list li[aria-selected="true"] small {
+  color: inherit;
+}
+
+#recording-list span,
+#workspace .path,
+#details-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#recording-list small {
+  flex-shrink: 0;
+}
+
+#recording-list .problem {
+  color: var(--error-text);
+}
+
+#recordings > #details {
+  align-items: stretch;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+#details-location,
+#details .empty {
+  color: var(--muted);
+}
+
+#details-channels {
+  display: grid;
+  gap: 10px;
+}
+
+#details .field {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: baseline;
+}
+
+#details .field .buttons {
+  margin-top: 4px;
+}
+
+#details .field :is(button, .button) {
+  padding: 3px 10px;
+}
+
+#open-recording {
+  align-self: flex-start;
+}
+
+@media (max-width: 720px) {
+  #recordings {
+    grid-template-columns: 1fr;
+  }
+}
+
+#actions [role="tablist"] {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+#actions [role="tab"] {
+  margin-bottom: -1px;
+  border-color: transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: none;
+}
+
+#actions [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+#training-result {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+#training-result table {
   border-collapse: collapse;
 }
 
-:is(#training-table, #batch-table) table {
-  width: 100%;
-}
-
-:is(#training, #batch) :is(th, td) {
+#training-result :is(th, td) {
   padding: 6px 14px 6px 0;
   border-bottom: 1px solid var(--divider);
   text-align: left;
   font-weight: 400;
 }
 
-:is(#training, #batch) thead :is(th, td) {
+#training-result thead th {
   font-size: 12px;
   color: var(--muted);
 }
 
-:is(#training, #batch) tbody th {
-  overflow-wrap: anywhere;
-}
-
-:is(#training-table, #batch-table) td select {
-  display: block;
-  width: 190px;
-}
-
-:is(#training-table, #batch-table) td select + select {
-  margin-top: 4px;
-}
-
-:is(#training-table, #batch-table) td small:not([hidden]) {
-  display: block;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-}
-
-:is(#training-table, #batch-table) .problem {
-  color: var(--error-text);
-}
-
-:is(#training, #batch) button.dismiss:hover:enabled {
-  background: var(--control-hover);
-}
-
-:is(#training-progress, #batch-progress) {
+#workspace-progress {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 6px 12px;
 }
 
-:is(#training-progress, #batch-progress) span,
-:is(#training-progress, #batch-progress) small {
+#workspace-progress :is(span, small) {
   grid-column: 1 / -1;
-}
-
-:is(#training-progress, #batch-progress) span {
   overflow-wrap: anywhere;
 }
 
-:is(#training-progress, #batch-progress) progress {
+#workspace-progress progress {
   width: 100%;
 }
 
@@ -557,21 +659,11 @@ button.dismiss {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  margin: 14px 0;
+  margin-bottom: 14px;
 }
 
 #batch-model-status:not(.notice, .error) {
   color: var(--muted);
-}
-
-/* these have full paths */
-#batch-table tbody th {
-  min-width: 220px;
-}
-
-#batch-table td select {
-  width: 100%;
-  min-width: 215px;
 }
 
 #batch-min-bout-length {

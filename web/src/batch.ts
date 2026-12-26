@@ -1,39 +1,20 @@
-// The screen for scoring multiple recordings. This is only available in the native window, since
-// labels are saved next to each recording, and lists of recordings contain the locations of files.
-import type { AppFile, Backend } from './backend'
-import { type Config, UNDEFINED_LABEL } from './config'
-import { closeConfirmation, confirmChoice, getElement, setButtonText, updateProgress } from './dom'
+// Scores every recording in the list. This is only available in the native window, since labels are
+// saved next to each recording.
+import type { AppFile } from './backend'
+import { checkLabels, countEpochs, describeLocation, getFileKey, isMissing } from './checking'
+import { type BrainState, type Config, UNDEFINED_LABEL } from './config'
+import { confirmChoice, getElement, setText } from './dom'
 import { runTask } from './local/backend'
+import { selectFiles } from './local/page'
 import { call, type LocalFile } from './local/server'
-import { type AddedFile, checkLabels, countEpochs, describeLocation, getGroup } from './matching'
 import { checkModel, INCLUDED_EPOCH_LENGTHS, type ModelInfo } from './model'
 import { countLabels, describeCounts } from './readers/labels'
-import {
-  describeRecording,
-  formatCount,
-  isMissing,
-  isSameLocation,
-  RecordingTable,
-  type Row,
-  type RowStatus,
-} from './table'
-
-/** A list of recordings. See open_recording_list() in accusleepy/window/server.py. */
-interface RecordingList {
-  recordings: {
-    recording: LocalFile
-    labels: LocalFile | null
-    calibration: LocalFile | null
-    samplingRate: number
-  }[]
-  /** recordings that didn't have a file, so they were left out */
-  nEmpty: number
-}
+import { formatCount, hasSameLabels, type Row, type RowStatus } from './recordings'
+import type { ActionContext, ProgressHandler } from './workspace'
 
 /** The result of scoring a recording. It's shown until something related to it changes. */
 interface ScoringResult {
   options: string
-  labels: Int8Array | null
   warnings: string[]
   /** why it couldn't be scored */
   error: string | null
@@ -41,8 +22,8 @@ interface ScoringResult {
 
 /** The model that was opened most recently, or that's being opened now */
 interface ModelRequest {
-  /** a file that the user chose, or the epoch length of an included model */
-  source: AppFile | number
+  /** describes where it came from. This is the same after the page is reloaded. */
+  key: string
   output: { id: number; info: ModelInfo } | null
   error: string | null
 }
@@ -54,295 +35,173 @@ interface ModelStatus {
   kind: 'message' | 'warning' | 'error'
 }
 
-const LIST_NAME = 'recordings.json'
+/** What has to be stored to show the same thing after the page is reloaded */
+interface BatchState {
+  modelFile: LocalFile | null
+  /** in the same order as the recordings */
+  results: (ScoringResult | null)[]
+  savedFiles: string[]
+}
 
 const getMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isChecked = (id: string) => getElement<HTMLInputElement>(id).checked
-const getFileId = (file: AddedFile) => (file.file as LocalFile).id
+const getFileId = (file: AppFile) => (file as LocalFile).id
 
 /** Describe the labels that a recording has now, including epochs without one. */
-export function describeLabels(labels: ArrayLike<number>, config: Config): string {
-  const counts = describeCounts(countLabels(labels, config.brain_states))
+export function describeLabels(labels: ArrayLike<number>, brainStates: BrainState[]): string {
+  const counts = describeCounts(countLabels(labels, brainStates))
   const nUndefined = Array.from(labels).filter((label) => label === UNDEFINED_LABEL).length
   return nUndefined > 0 ? `${counts}, undefined: ${nUndefined.toLocaleString('en')}` : counts
 }
 
 /** Decide what the button for scoring should say. */
-export function describeButton(nPending: number, nUsable: number, nTotal: number): string {
-  if (nPending === 0 && nUsable > 0) return 'Score again'
-  if (nPending === 0 || nPending === nTotal) return 'Score'
-  return `Score ${nPending} of ${formatCount(nTotal, 'recording')}`
+export function describeButton(nUsable: number, nTotal: number): string {
+  if (nUsable === 0 || nUsable === nTotal) return 'Score'
+  return `Score ${nUsable} of ${formatCount(nTotal, 'recording')}`
 }
 
-export class BatchScreen {
-  readonly #backend: Backend
-  readonly #onClose: () => void
-  readonly #form = getElement<HTMLFormElement>('batch-form')
-  readonly #fieldset = this.#form.querySelector('fieldset')!
-  readonly #epochLength = getElement<HTMLInputElement>('batch-epoch-length')
-  readonly #samplingRate = getElement<HTMLInputElement>('batch-sampling-rate')
+export class BatchScoring {
+  readonly #context: ActionContext
   readonly #modelFile = getElement<HTMLInputElement>('batch-model-file')
   readonly #modelStatus = getElement('batch-model-status')
   readonly #minBoutLength = getElement<HTMLInputElement>('batch-min-bout-length')
   readonly #startButton = getElement<HTMLButtonElement>('start-batch')
-  readonly #progress = getElement('batch-progress')
-  readonly #error = getElement('batch-error')
-  readonly #table: RecordingTable
-  #config: Config
-  /** models take a few seconds to open, so don't do it until this screen is used */
-  #isOpen = false
   #model: ModelRequest | null = null
-  readonly #results = new WeakMap<Row, ScoringResult>()
-  /** for canceling the current run, if there is one */
-  #controller: AbortController | null = null
+  #results = new WeakMap<Row, ScoringResult>()
+  /** IDs of the label files that a model's labels were saved to */
+  #savedFiles = new Set<string>()
 
-  constructor(backend: Backend, config: Config, onClose: () => void) {
-    this.#backend = backend
-    this.#config = config
-    this.#onClose = onClose
-    this.#epochLength.value = String(config.default_epoch_length)
+  constructor(context: ActionContext) {
+    this.#context = context
     this.#useDefaultOptions()
-    const addFile = (file: LocalFile, { folder, group }: AddedFile): AddedFile => ({
-      file,
-      folder,
-      group,
-    })
-    this.#table = new RecordingTable({
-      name: 'batch',
-      inputs: ['batch-add-files', 'batch-add-folder'],
-      backend,
-      samplingRate: this.#samplingRate,
-      scoring: {
-        async getDefaultLabels(recordings) {
-          const ids = recordings.map(getFileId)
-          const files = await call<LocalFile[]>('default-label-files', { ids })
-          // these are in the same folder
-          return files.map((file, i) => addFile(file, recordings[i]))
-        },
-        async chooseNewLabels(recording) {
-          const file = await call<LocalFile | null>('choose-label-file', {
-            recording: getFileId(recording),
-            suggestedName: `${recording.file.name.replace(/\.[^.]*$/, '')}_labels.csv`,
-          })
-          return file && { file, folder: '', group: getGroup(file, '') }
-        },
-        chooseCalibration: () => this.#chooseCalibration(),
-      },
-      onChange: () => this.#update(),
-      onError: (message) => this.showError(message),
-    })
-
-    const listInput = getElement<HTMLInputElement>('open-list')
-    listInput.addEventListener('change', () => {
-      const file = backend.getFile(listInput)
-      listInput.value = ''
-      if (file) this.#run(() => this.#openList(file as LocalFile))
-    })
-    getElement('save-list').addEventListener('click', () => this.#run(() => this.#saveList()))
     this.#modelFile.addEventListener('change', () => {
       getElement<HTMLInputElement>('batch-use-model-file').checked = true
-      this.#update()
+      context.update()
     })
-    // this includes the menus and fields in the table
-    this.#form.addEventListener('input', () => this.#update())
-    this.#form.addEventListener('submit', (event) => {
-      event.preventDefault()
-      void this.#start()
-    })
-    getElement('cancel-batch').addEventListener('click', () => this.#controller?.abort())
-    getElement('close-batch').addEventListener('click', () => void this.#close())
-    window.addEventListener('beforeunload', (event) => {
-      if (this.#controller) event.preventDefault()
-    })
+    this.#startButton.addEventListener('click', () => void this.#start())
   }
 
   #useDefaultOptions(): void {
-    const { default_overwrite_setting, save_confidence_setting, default_min_bout_length } =
-      this.#config
+    const config = this.#context.getConfig()
+    const { default_overwrite_setting, save_confidence_setting, default_min_bout_length } = config
     getElement<HTMLInputElement>('batch-only-undefined').checked = default_overwrite_setting
     getElement<HTMLInputElement>('batch-include-confidence').checked = save_confidence_setting
     this.#minBoutLength.value = String(
-      Math.max(default_min_bout_length, this.#config.default_epoch_length),
+      Math.max(default_min_bout_length, config.default_epoch_length),
     )
   }
 
-  /** Use new settings. This can't happen while recordings are being scored. */
-  setConfig(config: Config): void {
-    const previous = this.#config
-    this.#config = config
-    // keep what the user entered, unless they changed the default
-    if (config.default_epoch_length !== previous.default_epoch_length) {
-      this.#epochLength.value = String(config.default_epoch_length)
-    }
+  /** After the settings change, keep what the user entered unless they changed the defaults. */
+  changeDefaults(previous: Config): void {
+    const config = this.#context.getConfig()
     const keys = [
       'default_epoch_length',
       'default_overwrite_setting',
       'save_confidence_setting',
       'default_min_bout_length',
-    ]
+    ] as const
     if (keys.some((key) => config[key] !== previous[key])) this.#useDefaultOptions()
-    this.#update()
   }
 
-  /** @param samplingRate what the user entered on the start page, which might be empty */
-  open(samplingRate: string): void {
-    this.#isOpen = true
-    if (this.#samplingRate.value === '') {
-      this.#samplingRate.value = samplingRate
-      this.#samplingRate.dispatchEvent(new Event('input', { bubbles: true }))
+  getState(): BatchState {
+    const { backend, list } = this.#context
+    return {
+      modelFile: (backend.getFile(this.#modelFile) as LocalFile | undefined) ?? null,
+      results: list.rows.map((row) => this.#results.get(row) ?? null),
+      savedFiles: [...this.#savedFiles],
     }
-    this.#update()
   }
 
-  async #close(): Promise<void> {
-    if (this.#controller) {
-      const stop = await confirmChoice(
-        'Stop scoring?',
-        'Labels that were already saved won’t change.',
-        ['Keep scoring', 'Stop scoring'],
-      )
-      if (!stop) return
-      this.#controller?.abort()
-    }
-    this.#onClose()
+  restoreModelFile({ modelFile }: BatchState): void {
+    if (modelFile) selectFiles(this.#modelFile, [modelFile])
   }
 
-  showError(message: string): void {
-    this.#error.textContent = message
-    this.#error.hidden = false
-  }
-
-  /** Do something, and show the error if it fails. */
-  #run(action: () => Promise<void>): void {
-    this.#error.hidden = true
-    action().catch((error) => this.showError(getMessage(error)))
-  }
-
-  /** Ask which calibration file to use. This returns null if the user cancels. */
-  async #chooseCalibration(): Promise<AddedFile | null> {
-    this.#error.hidden = true
-    const [file] = await call<LocalFile[]>('choose-files', {
-      extensions: ['.csv'],
-      multiple: false,
+  /** The list has to be restored first. */
+  restoreResults({ results, savedFiles }: BatchState): void {
+    this.#context.list.rows.forEach((row, i) => {
+      const result = results[i]
+      if (result) this.#results.set(row, result)
     })
-    if (!file) return null
-    const [contents] = await this.#backend.identifyFiles([file])
-    if (contents !== 'calibration') {
-      throw new Error(
-        `${file.name} isn’t a calibration file. You can create one after opening a recording, by ` +
-          'clicking “Score automatically”.',
-      )
-    }
-    return { file, folder: '', group: getGroup(file, '') }
+    this.#savedFiles = new Set(savedFiles)
   }
 
-  /** Replace the recordings with the ones in a list, which could be from the Qt interface. */
-  async #openList(file: LocalFile): Promise<void> {
-    const { recordings, nEmpty } = await call<RecordingList>('open-recording-list', { id: file.id })
-    const found = recordings
-      .map((row) => row.recording)
-      .filter((recording) => !isMissing(recording))
-    const contents = await this.#backend.identifyFiles(found)
-    const addFile = (added: LocalFile): AddedFile => {
-      const folder = added.folder ?? ''
-      return { file: added, folder, group: getGroup(added, folder) }
-    }
-    const describe = (recording: LocalFile) => {
-      const added = addFile(recording)
-      if (isMissing(recording)) {
-        return describeRecording(added, { problem: 'This recording couldn’t be found' })
-      }
-      const summary = contents[found.indexOf(recording)]
-      return summary !== null && typeof summary === 'object'
-        ? describeRecording(added, summary)
-        : describeRecording(added, { problem: 'This file isn’t a recording' })
-    }
-    await this.#table.setRows(
-      recordings.map(({ recording, labels, calibration, samplingRate }) => ({
-        recording: describe(recording),
-        labels: labels && addFile(labels),
-        calibration: calibration && addFile(calibration),
-        samplingRate,
-      })),
-    )
-    if (nEmpty > 0) {
-      const count = formatCount(nEmpty, 'recording')
-      this.#table.showMessage(
-        `${count} in the list didn’t have a file, and ${nEmpty === 1 ? 'was' : 'were'} left out.`,
-      )
-    }
+  /** Check whether a model's labels were saved to this file since the window was opened. */
+  hasSavedLabels(file: AppFile): boolean {
+    return this.#savedFiles.has(getFileId(file))
   }
 
-  async #saveList(): Promise<void> {
-    const name = await call<string | null>('save-recording-list', {
-      suggestedName: LIST_NAME,
-      recordings: this.#table.rows.map((row) => ({
-        recording: getFileId(row.recording),
-        labels: row.labels && getFileId(row.labels),
-        calibration: row.calibration && getFileId(row.calibration),
-        // this is converted to null if it's empty, or if it's an EDF file
-        samplingRate: this.#table.getSamplingRate(row),
-      })),
-    })
-    if (name !== null) this.#table.showMessage(`Saved the list to ${name}`)
+  /** Find out which model is selected, if there is one. */
+  #getModelSource(): AppFile | number | undefined {
+    if (!isChecked('batch-use-model-file')) return this.#context.getEpochLength()
+    return this.#context.backend.getFile(this.#modelFile)
   }
 
-  /** Open the selected model if necessary, and find out whether it can be used. */
-  #getModelStatus(): ModelStatus {
+  #getModelKey(): string {
+    const source = this.#getModelSource()
+    if (typeof source !== 'object') return String(source)
+    return `${getFileId(source)} ${source.lastModified}`
+  }
+
+  /**
+   * Open the selected model if necessary, and find out whether it can be used.
+   *
+   * @param isNeeded The first model takes a few seconds to open, so if this is false, only open
+   * one that the user chose.
+   */
+  #getModelStatus(isNeeded: boolean): ModelStatus {
     const problem = (text: string): ModelStatus => ({ id: null, text, kind: 'error' })
-    const epochLength = this.#epochLength.valueAsNumber
+    const nothing: ModelStatus = { id: null, text: null, kind: 'message' }
+    const epochLength = this.#context.getEpochLength()
     // the recordings already explain this
-    if (!(epochLength > 0)) return { id: null, text: null, kind: 'message' }
-    let source: ModelRequest['source'] = epochLength
-    if (isChecked('batch-use-model-file')) {
-      const file = this.#backend.getFile(this.#modelFile)
-      if (!file) return { id: null, text: 'Choose a model file', kind: 'message' }
-      source = file
-    } else if (!INCLUDED_EPOCH_LENGTHS.includes(epochLength)) {
-      return problem(
-        'Models are included for epoch lengths of 2.5, 4, 5, and 10 seconds. To use a different ' +
-          'one, choose your own model file.',
-      )
+    if (!(epochLength > 0)) return nothing
+    const source = this.#getModelSource()
+    if (source === undefined) return { ...nothing, text: 'Choose a model file' }
+    if (typeof source === 'number') {
+      if (!INCLUDED_EPOCH_LENGTHS.includes(source)) {
+        return problem(
+          'Models are included for epoch lengths of 2.5, 4, 5, and 10 seconds. To use a different ' +
+            'one, choose your own model file.',
+        )
+      }
+      if (!isNeeded) return nothing
     }
-    if (this.#model?.source !== source) this.#openModel(source)
+    if (this.#model?.key !== this.#getModelKey()) this.#openModel(source)
     const { output, error } = this.#model!
     if (error !== null) return problem(error)
-    if (!output) return { id: null, text: 'Loading the model…', kind: 'message' }
+    if (!output) return { ...nothing, text: 'Loading the model…' }
     try {
-      const warning = checkModel(output.info, epochLength, this.#config.brain_states)
+      const { brain_states } = this.#context.getConfig()
+      const warning = checkModel(output.info, epochLength, brain_states)
       return { id: output.id, text: warning, kind: 'warning' }
     } catch (modelError) {
       return problem(getMessage(modelError))
     }
   }
 
-  #openModel(source: ModelRequest['source']): void {
-    const model: ModelRequest = { source, output: null, error: null }
+  #openModel(source: AppFile | number): void {
+    const { backend, update } = this.#context
+    const model: ModelRequest = { key: this.#getModelKey(), output: null, error: null }
     this.#model = model
     const open = async () => {
-      const file =
-        typeof source === 'number' ? await this.#backend.getIncludedModel(source) : source
-      model.output = await this.#backend.tasks.run('open-model', file)
+      const file = typeof source === 'number' ? await backend.getIncludedModel(source) : source
+      model.output = await backend.tasks.run('open-model', file)
     }
     open()
       .catch((error) => {
         model.error = getMessage(error)
       })
-      .finally(() => this.#update())
+      .finally(update)
   }
 
-  /** Get the settings and files that a recording would be scored with. */
-  #getRequest(row: Row) {
-    const { brain_states, emg_filter, epochs_to_show } = this.#config
+  /** Get the settings that affect a recording's labels, except for its files and the model. */
+  #getOptions(row: Row) {
+    const { list, getConfig, getEpochLength } = this.#context
+    const { brain_states, emg_filter, epochs_to_show } = getConfig()
     return {
-      recording: row.recording.file,
-      labels: row.labels?.file,
-      calibration: row.calibration?.file,
-      samplingRate: row.recording.edf ? 0 : this.#table.getSamplingRate(row),
-      channels: this.#table.getChannels(row),
-      epochLength: this.#epochLength.valueAsNumber,
+      samplingRate: row.recording.edf ? 0 : list.getSamplingRate(row),
+      channels: list.getChannels(row),
+      epochLength: getEpochLength(),
       config: { brain_states, emg_filter, epochs_to_show },
-      modelId: this.#model?.output?.id,
       onlyOverwriteUndefined: isChecked('batch-only-undefined'),
       minBoutLength: this.#minBoutLength.valueAsNumber,
       saveConfidence: isChecked('batch-include-confidence'),
@@ -351,9 +210,8 @@ export class BatchScreen {
 
   /** Describe everything that could affect a recording's labels. */
   #describeOptions(row: Row): string {
-    const { recording, labels, calibration, ...others } = this.#getRequest(row)
-    const files = [labels, calibration].map((file) => (file as LocalFile | undefined)?.id)
-    return JSON.stringify([files, others])
+    const files = [row.labels, row.calibration].map((file) => file && getFileKey(file))
+    return JSON.stringify([files, this.#getModelKey(), this.#getOptions(row)])
   }
 
   /** Get what happened last time, if nothing has changed. */
@@ -362,100 +220,73 @@ export class BatchScreen {
     return result?.options === this.#describeOptions(row) ? result : null
   }
 
-  /** Check a recording and the files that go with it, without reading the signals. */
-  #getStatus(row: Row): RowStatus {
+  getStatus(row: Row): RowStatus {
+    const { list, getConfig, getEpochLength } = this.#context
     const { recording, labels, calibration } = row
-    const problem = (text: string): RowStatus => ({ usable: false, text })
-    const epochLength = this.#epochLength.valueAsNumber
-    if (!recording.problem && !(epochLength > 0)) return problem('Enter the epoch length')
-    const recordingProblem = this.#table.getProblem(row)
-    if (recordingProblem) return problem(recordingProblem)
-    if (!labels) return problem('Choose a label file')
-    if (this.#table.rows.some((other) => other !== row && isSameLocation(other.labels, labels))) {
-      return problem('Another recording has the same label file')
+    const problem = (text: string, summary = 'Problem'): RowStatus => ({
+      usable: false,
+      summary,
+      text,
+    })
+    const { brain_states } = getConfig()
+    let current = ''
+    if (labels && !isMissing(labels)) {
+      const contents = list.getLabelContents(labels)
+      if (!contents) return { usable: null, summary: 'Checking…', text: 'Reading the labels…' }
+      if ('error' in contents) return problem(contents.error)
+      const nEpochs = countEpochs(recording, list.getSamplingRate(row), getEpochLength())
+      const message = checkLabels(contents.labels, brain_states, nEpochs)
+      if (message) return problem(message)
+      current = ` Current labels: ${describeLabels(contents.labels, brain_states)}`
     }
-    if (!calibration) return problem('Choose a calibration file')
-    if (isMissing(calibration.file)) return problem('The calibration file couldn’t be found')
+    if (!labels || !calibration) {
+      const needs = [
+        ...(labels ? [] : ['choose a label file or create a new one']),
+        ...(calibration ? [] : ['choose a calibration file']),
+      ]
+      const summary = labels ? 'Needs calibration file' : 'Needs label file'
+      return problem(
+        `To score this automatically, ${needs.join(', and ')}.${current}`,
+        needs.length > 1 ? 'Needs other files' : summary,
+      )
+    }
+    if (hasSameLabels(row, list.rows)) return problem('Another recording has the same label file')
+    if (isMissing(calibration)) return problem('The calibration file couldn’t be found')
 
     const result = this.#getResult(row)
     // there might have been a temporary problem, so it's OK to try again
-    if (result?.error) return { usable: true, text: result.error, isProblem: true }
-    if (result?.labels) {
-      const text = `Scored. ${describeLabels(result.labels, this.#config)}`
-      return { usable: true, text: [text, ...result.warnings].join('. ') }
+    if (result?.error) {
+      return { usable: true, summary: 'Failed', text: result.error, isProblem: true }
     }
-    if (isMissing(labels.file)) return { usable: true, text: 'Ready' }
-    const contents = this.#table.getLabelContents(labels)
-    if (!contents) return { usable: null, text: 'Reading the labels…' }
-    if ('error' in contents) return problem(contents.error)
-    const nEpochs = countEpochs(recording, this.#table.getSamplingRate(row), epochLength)
-    const message = checkLabels(contents.labels, this.#config.brain_states, nEpochs)
-    if (message) return problem(message)
-    return {
-      usable: true,
-      text: `Ready. Current labels: ${describeLabels(contents.labels, this.#config)}`,
+    if (result) {
+      const text = ['Scored', ...result.warnings].join('. ')
+      return { usable: true, summary: 'Scored', text: `${text}.${current}` }
     }
+    return { usable: true, summary: 'Ready', text: `Ready to be scored.${current}` }
   }
 
-  /** Get the recordings that would be scored now. Skip finished ones, unless they all are. */
-  #getPending(usable: Row[]): Row[] {
-    const pending = usable.filter((row) => !this.#getResult(row)?.labels)
-    return pending.length > 0 ? pending : usable
-  }
-
-  /** Check everything again, after something changes. */
-  #update(): void {
-    if (!this.#isOpen) return
-    const model = this.#getModelStatus()
-    this.#modelStatus.textContent = model.text
+  update(usable: Row[], isReady: boolean): void {
+    const model = this.#getModelStatus(usable.length > 0)
+    setText(this.#modelStatus, model.text ?? '')
     this.#modelStatus.hidden = model.text === null
     this.#modelStatus.classList.toggle('notice', model.kind === 'warning')
     this.#modelStatus.classList.toggle('error', model.kind === 'error')
-
-    const { usable, isReady } = this.#table.update((row) => this.#getStatus(row))
-    const { rows } = this.#table
-    const nPending = usable.filter((row) => !this.#getResult(row)?.labels).length
-    setButtonText(this.#startButton, describeButton(nPending, usable.length, rows.length))
+    const { rows } = this.#context.list
+    setText(this.#startButton, describeButton(usable.length, rows.length))
     this.#startButton.disabled = !isReady || usable.length === 0 || model.id === null
-    getElement<HTMLButtonElement>('save-list').disabled = rows.length === 0
-    const nSelected = rows.filter(({ checkbox }) => checkbox!.checked).length
-    getElement('batch-selection').textContent =
-      nSelected > 1
-        ? `${nSelected} are selected. If you change the sampling rate or calibration file of one, ` +
-          'the others change too.'
-        : 'To use the same calibration file for several recordings, select them first.'
   }
 
-  async #start(): Promise<void> {
-    // pressing enter can submit the form even if its fields are disabled
-    if (this.#controller || this.#startButton.disabled) return
-    this.#error.hidden = true
-    this.#table.showMessage(null)
-    const epochLength = this.#epochLength.valueAsNumber
-    if (!(this.#minBoutLength.valueAsNumber >= epochLength)) {
-      this.showError(`The minimum bout length must be at least ${epochLength} seconds (one epoch)`)
-      return
-    }
-    const rows = this.#getPending(this.#table.rows.filter((row) => this.#getStatus(row).usable))
-    const controller = new AbortController()
-    this.#controller = controller
-    this.#fieldset.disabled = true
-    try {
-      if (!(await this.#confirmReplacing(rows))) return
-      this.#progress.hidden = false
-      await this.#score(rows, controller.signal)
-    } catch (error) {
-      if (!controller.signal.aborted) this.showError(getMessage(error))
-    } finally {
-      this.#controller = null
-      this.#fieldset.disabled = false
-      this.#progress.hidden = true
-      // it might be asking whether to stop
-      closeConfirmation()
-      // some of the label files are new
-      this.#table.updateMenus()
-      this.#update()
-    }
+  #start(): Promise<void> {
+    return this.#context.run(async (onProgress, signal) => {
+      const epochLength = this.#context.getEpochLength()
+      if (!(this.#minBoutLength.valueAsNumber >= epochLength)) {
+        throw new Error(
+          `The minimum bout length must be at least ${epochLength} seconds (one epoch)`,
+        )
+      }
+      const rows = this.#context.list.rows.filter((row) => this.getStatus(row).usable)
+      if (await this.#confirmReplacing(rows)) await this.#score(rows, onProgress, signal)
+    })
   }
 
   /** Show which files will be replaced, if there are any. */
@@ -466,9 +297,9 @@ export class BatchScreen {
     })
     const replaced: string[] = []
     files.forEach(({ exists, hasOtherColumns }, i) => {
-      const labels = rows[i].labels!
+      const labels = rows[i].labels as LocalFile
       // files can be created or deleted after they're chosen
-      ;(labels.file as LocalFile).exists = exists
+      labels.exists = exists
       if (!exists) return
       const note = hasOtherColumns ? ' (its other columns will be lost)' : ''
       replaced.push(describeLocation(labels) + note)
@@ -485,44 +316,50 @@ export class BatchScreen {
     )
   }
 
-  async #score(rows: Row[], signal: AbortSignal): Promise<void> {
-    this.#table.rememberChannels(rows)
+  async #score(rows: Row[], onProgress: ProgressHandler, signal: AbortSignal): Promise<void> {
+    const { list, update } = this.#context
+    list.rememberChannels(rows)
     let nScored = 0
     for (const [i, row] of rows.entries()) {
-      const text = `Scoring recording ${i + 1} of ${rows.length}: ${describeLocation(row.recording)}`
-      const onProgress = (fraction: number) =>
-        updateProgress(this.#progress, text, (i + fraction) / rows.length)
-      onProgress(0)
-      if (await this.#scoreRow(row, signal, onProgress)) nScored++
-      this.#update()
+      const text = `Scoring recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
+      const onRowProgress = (fraction: number) => onProgress(text, (i + fraction) / rows.length)
+      onRowProgress(0)
+      if (await this.#scoreRow(row, signal, onRowProgress)) nScored++
+      update()
     }
     const nFailed = rows.length - nScored
-    this.#table.showMessage(
+    list.showMessage(
       `${formatCount(nScored, 'recording')} ${nScored === 1 ? 'was' : 'were'} scored.` +
         (nFailed > 0
-          ? ` ${formatCount(nFailed, 'recording')} couldn’t be scored. The table explains why.`
+          ? ` ${formatCount(nFailed, 'recording')} couldn’t be scored. Select ` +
+            `${nFailed === 1 ? 'it' : 'one'} to see why.`
           : ''),
     )
   }
 
-  /** Score a recording and save its labels. If this fails, the error is shown in the table. */
+  /** Score a recording and save its labels. If this fails, its status explains why. */
   async #scoreRow(
     row: Row,
     signal: AbortSignal,
     onProgress: (fraction: number) => void,
   ): Promise<boolean> {
-    const labels = row.labels!
+    const { list } = this.#context
+    const labels = row.labels as LocalFile
+    const options = this.#getOptions(row)
     const result: ScoringResult = {
       options: this.#describeOptions(row),
-      labels: null,
       warnings: [],
       error: null,
     }
     try {
       const request = {
-        ...this.#getRequest(row),
+        ...options,
+        recording: row.recording.file,
+        labels,
+        calibration: row.calibration,
+        modelId: this.#model?.output?.id,
         // the user already agreed to this. Otherwise, the file was created after we checked.
-        canReplace: !isMissing(labels.file),
+        canReplace: !isMissing(labels),
       }
       const output = await runTask<{ labels: Int8Array; warnings: string[] }>(
         'score-file',
@@ -530,14 +367,17 @@ export class BatchScreen {
         onProgress,
         signal,
       )
-      result.labels = output.labels
       result.warnings = output.warnings.map((text) => text.replace(/\.$/, ''))
-      ;(labels.file as LocalFile).exists = true
+      labels.exists = true
+      this.#savedFiles.add(labels.id)
+      list.updateLabelContents(labels, {
+        labels: Float64Array.from(output.labels),
+        hasConfidence: options.saveConfidence,
+      })
     } catch (error) {
+      list.updateLabelContents(labels, null)
       signal.throwIfAborted()
       result.error = getMessage(error)
-    } finally {
-      this.#table.forgetLabelContents(labels)
     }
     this.#results.set(row, result)
     return result.error === null

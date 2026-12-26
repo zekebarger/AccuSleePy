@@ -35,7 +35,6 @@ from accusleepy.fileio import (
     save_recording_list,
 )
 from accusleepy.recording_reader import (
-    RECORDING_EXTENSIONS,
     RecordingSummary,
     has_only_labels,
     identify_file,
@@ -92,18 +91,6 @@ def _parse_brain_states(brain_states: list[dict]) -> BrainStateSet:
     )
 
 
-def _describe_folders(paths: list[Path]) -> list[str]:
-    """Describe which folder each file is in, starting with the one that contains all of them"""
-    folders = [path.parent for path in paths]
-    try:
-        root = Path(os.path.commonpath(folders))
-    except ValueError:
-        # they're on different drives, or there aren't any
-        return [folder.as_posix() for folder in folders]
-    name = root.name or root.as_posix()
-    return ["/".join((name, *folder.relative_to(root).parts)) for folder in folders]
-
-
 class Dialogs(Protocol):
     """The system's file dialogs"""
 
@@ -111,9 +98,6 @@ class Dialogs(Protocol):
         self, folder: str, extensions: list[str], multiple: bool
     ) -> list[Path]:
         """Ask which files to open. The result is empty if the user cancels."""
-
-    def choose_folder(self, folder: str) -> Path | None:
-        """Ask which folder to open. The result is None if the user cancels."""
 
     def choose_save_location(self, folder: str, suggested_name: str) -> Path | None:
         """Ask where to save a file. The result is None if the user cancels."""
@@ -193,22 +177,17 @@ class Server(ThreadingHTTPServer):
         return file | {"size": 0, "lastModified": 0, "exists": False}
 
     def describe_dropped_files(self, paths: list[Path | None]) -> dict:
-        """Let the page use files and folders that were dropped on the window
+        """Let the page use files that were dropped on the window
 
-        :param paths: locations of the files and folders, or None if we couldn't find out
+        :param paths: locations of the files, or None if we couldn't find out. Folders aren't
+            used, but the page explains this to the user.
         :return: a DroppedFiles object (see web/src/local/drop.ts)
         """
         found = [path for path in paths if path is not None and path.exists()]
-        files = []
-        for path in found:
-            if path.is_dir():
-                files += self.describe_folder(path)
-            else:
-                files.append(self.describe_file(path))
         if found:
             self.folder = str(found[0].parent)
         return {
-            "files": files,
+            "files": [self.describe_file(path) for path in found if path.is_file()],
             "hasFolder": any(path.is_dir() for path in found),
             "nMissing": len(paths) - len(found),
         }
@@ -216,65 +195,38 @@ class Server(ThreadingHTTPServer):
     # Everything the page can ask for. These get JSON from the page and return a response.
 
     def choose_files(self, request: dict) -> list[dict]:
+        # start in the same folder as this file, or else the last one that was used
+        near = request["near"]
+        folder = self.folder if near is None else str(self.files[near].parent)
         paths = self.dialogs.choose_files(
-            self.folder, request["extensions"], request["multiple"]
+            folder, request["extensions"], request["multiple"]
         )
         if paths:
             self.folder = str(paths[0].parent)
         return [self.describe_file(path) for path in paths]
-
-    def choose_folder(self, _: dict) -> list[dict] | None:
-        """Find files in a folder that might be recordings or labels, and say where each one is
-
-        Those locations are relative, and start with the name of the folder.
-        """
-        root = self.dialogs.choose_folder(self.folder)
-        if root is None:
-            return None
-        self.folder = str(root)
-        return self.describe_folder(root)
-
-    def describe_folder(self, root: Path) -> list[dict]:
-        """Let the page use the files in a folder that might be recordings or labels"""
-        files = []
-        for location, _, names in os.walk(root):
-            folder = Path(location)
-            parts = (root.name or str(root), *folder.relative_to(root).parts)
-            for name in names:
-                path = folder / name
-                if path.suffix.lower() in RECORDING_EXTENSIONS and path.is_file():
-                    file = self.describe_file(path)
-                    files.append(file | {"folder": "/".join(parts)})
-        return files
 
     def choose_save_location(self, request: dict) -> dict | None:
         # start in the folder of the last file that was opened
         path = self.dialogs.choose_save_location(
             self.folder, Path(request["suggestedName"]).name
         )
-        if path is None:
-            return None
-        return {"id": self.save_files.add(path), "name": path.name}
+        return None if path is None else self.describe_save_location(path)
+
+    def describe_save_location(self, path: Path) -> dict:
+        """Let the page save to a file, and use it afterwards"""
+        return {"id": self.save_files.add(path), "file": self.describe_location(path)}
 
     def get_label_location(self, request: dict) -> dict | None:
-        """Let the page save labels to the file they came from
+        """Let the page save labels to the file they came from, or one that doesn't exist yet
 
         :return: the same as choose_save_location(), or None if the file shouldn't be replaced
         """
         path = self.files[request["id"]]
         # the sample is part of the page
         is_in_page = path.resolve().is_relative_to(self.page)
-        if is_in_page or not has_only_labels(path):
+        if is_in_page or (path.exists() and not has_only_labels(path)):
             return None
-        return {"id": self.save_files.add(path), "name": path.name}
-
-    def get_default_label_files(self, request: dict) -> list[dict]:
-        """Find out where to save the labels for each recording, unless the user chooses a file"""
-        recordings = [self.files[file_id] for file_id in request["ids"]]
-        return [
-            self.describe_location(path.with_name(f"{path.stem}_labels.csv"))
-            for path in recordings
-        ]
+        return self.describe_save_location(path)
 
     def choose_label_file(self, request: dict) -> dict | None:
         """Ask where to save the labels for a recording. This doesn't create the file."""
@@ -323,10 +275,7 @@ class Server(ThreadingHTTPServer):
         # the Qt interface always has at least one recording, even if it's empty
         used = [row for row in rows if row[0][0] is not None]
         paths = list(dict.fromkeys(p for row, _ in used for p in row if p is not None))
-        files = {
-            p: self.describe_location(p) | {"folder": folder}
-            for p, folder in zip(paths, _describe_folders(paths), strict=True)
-        }
+        files = {p: self.describe_location(p) for p in paths}
         return {
             "recordings": [
                 {
@@ -387,7 +336,7 @@ class Server(ThreadingHTTPServer):
         return _describe_channels(read_edf_header(filename))
 
     def identify_files(self, request: dict) -> list[dict | str | None]:
-        """Find out what each file is (see identifyFile() in web/src/matching.ts)"""
+        """Find out what each file is (see identifyFile() in web/src/checking.ts)"""
         return [self.identify_file(self.files[file_id]) for file_id in request["ids"]]
 
     def identify_file(self, path: Path) -> dict | str | None:
@@ -471,7 +420,8 @@ class Server(ThreadingHTTPServer):
             return score_file(parsed, self.models, on_progress)
 
     def read_labels(self, file: dict, _: Callable) -> dict:
-        return {"labels": read_labels(self.files[file["id"]])[0]}
+        labels, confidence = read_labels(self.files[file["id"]])
+        return {"labels": labels, "hasConfidence": confidence is not None}
 
     def prepare_training(self, *_) -> dict:
         self.training.prepare()
@@ -516,10 +466,8 @@ class Server(ThreadingHTTPServer):
 
 ACTIONS = {
     "/api/choose-files": Server.choose_files,
-    "/api/choose-folder": Server.choose_folder,
     "/api/choose-save-location": Server.choose_save_location,
     "/api/label-location": Server.get_label_location,
-    "/api/default-label-files": Server.get_default_label_files,
     "/api/choose-label-file": Server.choose_label_file,
     "/api/check-label-files": Server.check_label_files,
     "/api/open-recording-list": Server.open_recording_list,
@@ -612,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = unquote(url.path).lstrip("/")
         if name == "":
-            # the page loses its list of recordings when it's reloaded
+            # the page forgets about these when it's reloaded
             self.server.training = ModelTraining()
             self.server.models = Models()
             self.respond(self.make_page(), "text/html; charset=utf-8")
