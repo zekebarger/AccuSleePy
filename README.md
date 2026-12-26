@@ -61,7 +61,7 @@ please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
 
 ## Changelog
 
-- 0.14.0: Automatic scoring in the web app, more accurate confidence scores, bugfixes
+- 0.14.0: Automatic scoring and model training in the web app, more accurate confidence scores, bugfixes
 - 0.13.1: First version of web app, improve memory efficiency, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
 - 0.12.0-0.12.2: Bugfixes, more plot interactivity
