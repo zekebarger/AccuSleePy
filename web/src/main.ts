@@ -351,6 +351,8 @@ if (isLocal()) {
   })
   // this is the first screen, so it needs the links from the start page
   getElement('workspace').append(start.querySelector('nav')!)
+  const version = globalThis.accusleepyVersion
+  if (version) getElement('version').textContent = `Version ${version}`
   start.hidden = true
   workspace.show()
   if (configProblem !== null) workspace.showError(configProblem)

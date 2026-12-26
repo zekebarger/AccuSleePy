@@ -27,7 +27,11 @@ from accusleepy.fileio import (
 from accusleepy.model_file import write_model_file
 from accusleepy.models import load_model
 from accusleepy.preprocessing import array_reader
-from accusleepy.services import LoadedModel, score_recording_list
+from accusleepy.services import (
+    LoadedModel,
+    create_calibration,
+    score_recording_list,
+)
 from accusleepy.session import RecordingSession
 from accusleepy.training import create_initial_parameters
 from accusleepy.window.files import ConfigFile, Storage, write_file
@@ -211,11 +215,14 @@ def model(tmp_path):
     return write_model(tmp_path / "model.pth")
 
 
-def test_page(client):
+def test_page(client, monkeypatch):
+    monkeypatch.setattr(accusleepy.window.server, "get_version", lambda: "1.2.3")
     response, contents = client.request("GET", "/")
     assert response.status == 200
-    values = '{"accusleepyItems": {}, "accusleepyConfig": null}'
-    start = f"<head><script>Object.assign(window, {values})</script>"
+    values = (
+        '"accusleepyItems": {}, "accusleepyConfig": null, "accusleepyVersion": "1.2.3"'
+    )
+    start = f"<head><script>Object.assign(window, {{{values}}})</script>"
     assert start in contents.decode()
     response, _ = client.request("GET", "/script.js")
     assert response.getheader("Content-Type") == "text/javascript"
@@ -374,7 +381,7 @@ def test_new_label_location(client, server, recording, tmp_path):
     path = tmp_path / "new.csv"
     server.dialogs.save_location = path
     options = {"recording": client.choose(recording), "suggestedName": "new.csv"}
-    _, file = client.call("choose-label-file", options)
+    _, file = client.call("choose-new-file", options)
     _, location = client.call("label-location", {"id": file["id"]})
     assert location["file"] == file
     assert not path.exists()
@@ -667,6 +674,7 @@ def make_training_request(recordings, training_epochs=20, **options):
             "training_epochs": training_epochs,
         },
         "calibrationFraction": 0.25,
+        "modelType": "default",
         **options,
     }
 
@@ -765,6 +773,34 @@ def test_processing_problems(client, training_folder, tmp_path):
     assert message.startswith("The label file has 120 epochs, but the recording has 60")
     message = process(client, recording, recording)
     assert message.startswith("Label file: ")
+
+
+@pytest.mark.parametrize("epochs_per_img", [9, 10, 12])
+def test_train_real_time(client, training_folder, tmp_path, epochs_per_img):
+    folder = training_folder / "Day1"
+    options = {"epochsPerImage": epochs_per_img}
+    paths = (folder / "recording.parquet", folder / "labels.csv")
+    recording = process(client, *paths, **options)
+    request = make_training_request([recording], modelType="real-time", **options)
+    output = client.run_task("train", request)
+    path = tmp_path / "trained.pth"
+    path.write_bytes(output["file"].tobytes())
+    _, *metadata = load_model(str(path))
+    assert metadata[:3] == [EPOCH_LENGTH, epochs_per_img, "real-time"]
+    # the labels only depend on the current epoch
+    correct, total = (
+        sum(a[name] for a in output["agreement"]) for name in ("correct", "total")
+    )
+    assert correct > 0.9 * total
+
+
+def test_even_epochs_per_image(client, training_folder):
+    """The epoch can't be in the center"""
+    folder = training_folder / "Day1"
+    options = {"epochsPerImage": 10}
+    paths = (folder / "recording.parquet", folder / "labels.csv")
+    request = make_training_request([process(client, *paths, **options)], **options)
+    assert "must be odd" in client.run_task("train", request)
 
 
 def test_training_problems(client, training_folder):
@@ -951,24 +987,95 @@ def test_score_file_read_only(score_file, tmp_path):
     assert message == "labels.csv can't be changed, because it's read-only"
 
 
+@pytest.fixture
+def make_calibration_file(client, training_folder, tmp_path):
+    """Create a calibration file from a label file. This returns the error, if there is one."""
+
+    def make(labels, path=tmp_path / "new.csv", **options):
+        client.server.dialogs.save_location = path
+        recording = client.choose(training_folder / "Day1" / "recording.parquet")
+        _, file = client.call(
+            "choose-new-file", {"recording": recording, "suggestedName": "a.csv"}
+        )
+        request = {
+            "recording": {"id": recording},
+            "labels": {"id": client.choose(labels)},
+            "calibration": file,
+            "samplingRate": SAMPLING_RATE,
+            "channels": None,
+            "epochLength": EPOCH_LENGTH,
+            "config": CONFIG,
+            **options,
+        }
+        return client.run_task("create-calibration-file", request)
+
+    return make
+
+
+def test_create_calibration_file(
+    client, training_folder, make_calibration_file, tmp_path
+):
+    """It should be the same as the Qt interface's"""
+    folder = training_folder / "Day1"
+    assert make_calibration_file(folder / "labels.csv") == {"warnings": []}
+    path = tmp_path / "expected.csv"
+    result = create_calibration(
+        Recording(
+            1,
+            str(folder / "recording.parquet"),
+            str(folder / "labels.csv"),
+            sampling_rate=SAMPLING_RATE,
+        ),
+        EPOCH_LENGTH,
+        BRAIN_STATE_SET,
+        EMGFilter(**CONFIG["emg_filter"]),
+        str(path),
+    )
+    assert result.success
+    actual, expected = pd.read_csv(tmp_path / "new.csv"), pd.read_csv(path)
+    # the signals have different types while they're processed
+    pd.testing.assert_frame_equal(actual, expected, rtol=1e-4)
+    ids = [client.choose(tmp_path / "new.csv")]
+    assert client.call("identify-files", {"ids": ids}) == (200, ["calibration"])
+
+
+def test_create_calibration_file_problems(
+    training_folder, make_calibration_file, tmp_path
+):
+    labels = tmp_path / "labels.csv"
+    n_epochs = N_EPOCHS * 4
+    path = tmp_path / "new.csv"
+    path.write_text("abc")
+    pd.DataFrame({"brain_state": [1] * n_epochs}).to_csv(labels, index=False)
+    assert "Only 0 'Wake' epoch(s) found" in make_calibration_file(labels)
+    message = make_calibration_file(
+        training_folder / "Day1" / "labels.csv", epochLength=8
+    )
+    assert message.startswith("The label file has 120 epochs, but the recording has 60")
+    # the old file is still there
+    assert path.read_text() == "abc"
+    message = make_calibration_file(labels, tmp_path / "missing" / "new.csv")
+    assert message == "The folder for the calibration file doesn't exist."
+
+
 def test_label_files(client, server, recording, tmp_path):
     """The user can choose a label file before it exists"""
     options = {
         "recording": client.choose(recording),
         "suggestedName": "recording_labels.csv",
     }
-    assert client.call("choose-label-file", options) == (200, None)
+    assert client.call("choose-new-file", options) == (200, None)
     assert server.dialogs.calls[-1] == (str(tmp_path), "recording_labels.csv")
     path = tmp_path / "new.csv"
     server.dialogs.save_location = path
-    _, file = client.call("choose-label-file", options)
+    _, file = client.call("choose-new-file", options)
     assert (file["name"], file["exists"]) == ("new.csv", False)
     _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
     assert status == {"exists": False, "hasOtherColumns": False}
 
     path.write_text("brain_state,notes\n1,abc\n")
     # it's still the same file
-    _, found = client.call("choose-label-file", options)
+    _, found = client.call("choose-new-file", options)
     assert (found["id"], found["exists"]) == (file["id"], True)
     assert client.choose(path) == file["id"]
     _, [status] = client.call("check-label-files", {"ids": [file["id"]]})
@@ -1016,7 +1123,7 @@ def test_recording_lists(client, server, training_folder, tmp_path):
         "suggestedName": "recordings.json",
         "recordings": [
             {name: get_id(row[name]) for name in files}
-            | {"samplingRate": row["samplingRate"] or None}
+            | {"samplingRate": row["samplingRate"] or None, "channels": row["channels"]}
             for row in opened["recordings"]
         ],
     }
@@ -1028,6 +1135,42 @@ def test_recording_lists(client, server, training_folder, tmp_path):
         old.name = new.name
         assert old == new
     assert len(saved) == 3
+
+
+def test_channels_in_lists(client, server, recording, tmp_path):
+    channels = {"eeg_channel": "EEG Fpz-Cz", "emg_channel": "EMG"}
+    recordings = [
+        Recording(1, str(recording), **channels),
+        # the user might not have chosen both of them yet
+        Recording(2, str(recording), emg_channel="EMG"),
+        Recording(3, str(recording)),
+    ]
+    path = tmp_path / "list.json"
+    save_recording_list(str(path), recordings)
+    _, opened = client.call("open-recording-list", {"id": client.choose(path)})
+    expected = [
+        {"eeg": "EEG Fpz-Cz", "emg": "EMG"},
+        {"eeg": "", "emg": "EMG"},
+        None,
+    ]
+    assert [row["channels"] for row in opened["recordings"]] == expected
+
+    request = {
+        "suggestedName": "recordings.json",
+        "recordings": [
+            {
+                "recording": row["recording"]["id"],
+                "labels": None,
+                "calibration": None,
+                "samplingRate": None,
+                "channels": row["channels"],
+            }
+            for row in opened["recordings"]
+        ],
+    }
+    server.dialogs.save_location = tmp_path / "saved.json"
+    assert client.call("save-recording-list", request) == (200, "saved.json")
+    assert load_recording_list(str(tmp_path / "saved.json")) == recordings
 
 
 @pytest.mark.parametrize(

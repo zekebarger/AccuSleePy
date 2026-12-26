@@ -125,6 +125,13 @@ export class SettingsDialog {
     this.#input('default-epoch-length').valueAsNumber = config.default_epoch_length
     this.#input('default-epochs-shown').valueAsNumber = config.epochs_to_show
     this.#input('default-autoscroll').checked = config.autoscroll_state
+    this.#input('default-only-undefined').checked = config.default_overwrite_setting
+    this.#input('default-include-confidence').checked = config.save_confidence_setting
+    this.#input('default-min-bout-length').valueAsNumber = config.default_min_bout_length
+    this.#input('batch-size').valueAsNumber = config.hyperparameters.batch_size
+    this.#input('learning-rate').valueAsNumber = config.hyperparameters.learning_rate
+    this.#input('momentum').valueAsNumber = config.hyperparameters.momentum
+    this.#input('training-epochs').valueAsNumber = config.hyperparameters.training_epochs
     this.#updateRows()
   }
 
@@ -165,6 +172,16 @@ export class SettingsDialog {
         default_epoch_length: this.#input('default-epoch-length').valueAsNumber,
         epochs_to_show: this.#input('default-epochs-shown').valueAsNumber,
         autoscroll_state: this.#input('default-autoscroll').checked,
+        default_overwrite_setting: this.#input('default-only-undefined').checked,
+        save_confidence_setting: this.#input('default-include-confidence').checked,
+        default_min_bout_length: this.#input('default-min-bout-length').valueAsNumber,
+        hyperparameters: {
+          ...this.#draft.hyperparameters,
+          batch_size: this.#input('batch-size').valueAsNumber,
+          learning_rate: this.#input('learning-rate').valueAsNumber,
+          momentum: this.#input('momentum').valueAsNumber,
+          training_epochs: this.#input('training-epochs').valueAsNumber,
+        },
       })
       this.#error.hidden = true
       return config

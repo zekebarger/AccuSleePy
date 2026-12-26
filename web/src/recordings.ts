@@ -1,7 +1,14 @@
 // The list of recordings, and the panel that shows the details of the one that's selected. The
 // native window uses this for everything, and the hosted app uses it for training.
 import type { AppFile, Backend, LabelContents, RecordingSummary } from './backend'
-import { describeChannel, guessChannel, loadChannelNames, storeChannelNames } from './channels'
+import {
+  type ChannelNames,
+  describeChannel,
+  findChannel,
+  guessChannel,
+  loadChannelNames,
+  storeChannelNames,
+} from './channels'
 import {
   describeLocation,
   describeNames,
@@ -52,6 +59,8 @@ interface OpenedList {
     labels: LocalFile | null
     calibration: LocalFile | null
     samplingRate: number
+    /** only for EDF files. A name is empty if the user hadn't chosen that channel. */
+    channels: ChannelNames | null
   }[]
   /** recordings that didn't have a file, so they were left out */
   nEmpty: number
@@ -72,6 +81,8 @@ interface ListOptions {
   onChange: () => void
   /** Called when the user wants to score a recording manually. */
   onOpen: (row: Row) => void
+  /** Called when the user wants to create a calibration file from a recording's labels. */
+  onCreateCalibration: (row: Row) => void
   onError: (error: unknown) => void
 }
 
@@ -178,7 +189,10 @@ export class RecordingList {
       const file = backend.getFile(getElement<HTMLInputElement>('choose-calibration'))!
       return () => this.#chooseCalibration(row, file)
     })
-    this.#connectButton('clear-calibration', () => this.#setCalibration(this.#selected!, null))
+    getElement('create-calibration').addEventListener('click', () =>
+      this.#options.onCreateCalibration(this.#selected!),
+    )
+    this.#connectButton('clear-calibration', () => this.setCalibration(this.#selected!, null))
     getElement('open-recording').addEventListener('click', () => onOpen(this.#selected!))
   }
 
@@ -315,13 +329,17 @@ export class RecordingList {
       )
     } else {
       if (labels.length > 0) this.#setLabels(row, labels[0])
-      if (calibration.length > 0) this.#setCalibration(row, calibration[0])
+      if (calibration.length > 0) this.setCalibration(row, calibration[0])
     }
   }
 
-  #createRow(recording: Recording): Row {
+  /** @param savedNames names of the channels, if they're from a list */
+  #createRow(recording: Recording, savedNames: ChannelNames | null = null): Row {
     let channels: Row['channels'] = null
-    if (recording.edf) {
+    if (recording.edf && savedNames) {
+      const find = (name: string) => findChannel(recording.edf!.channels, name)
+      channels = { eeg: find(savedNames.eeg), emg: find(savedNames.emg) }
+    } else if (recording.edf) {
       const names = loadChannelNames()
       const guess = (signal: keyof ChannelChoice) => {
         const index = guessChannel(recording.edf!.channels, signal, names[signal])
@@ -435,17 +453,25 @@ export class RecordingList {
     this.#refresh(row)
   }
 
-  /** Ask where to save labels. This doesn't create the file yet. */
-  async #chooseNewLabels(row: Row): Promise<void> {
+  /**
+   * Ask where to save something related to a recording. This doesn't create the file yet.
+   *
+   * @returns null if the user cancels
+   */
+  chooseNewFile(row: Row, kind: 'labels' | 'calibration'): Promise<LocalFile | null> {
     const { id, name } = row.recording.file as LocalFile
-    const file = await call<LocalFile | null>('choose-label-file', {
+    return call('choose-new-file', {
       recording: id,
-      suggestedName: `${name.replace(/\.[^.]*$/, '')}_labels.csv`,
+      suggestedName: `${name.replace(/\.[^.]*$/, '')}_${kind}.csv`,
     })
+  }
+
+  async #chooseNewLabels(row: Row): Promise<void> {
+    const file = await this.chooseNewFile(row, 'labels')
     if (file) this.#setLabels(row, file)
   }
 
-  #setCalibration(row: Row, calibration: AppFile | null): void {
+  setCalibration(row: Row, calibration: AppFile | null): void {
     row.calibration = calibration
     this.#refresh(row)
   }
@@ -454,11 +480,11 @@ export class RecordingList {
     const [contents] = await this.#options.backend.identifyFiles([file])
     if (contents !== 'calibration') {
       throw new Error(
-        `${file.name} isn’t a calibration file. To create one, open a recording, click “Score ` +
-          'automatically”, and then “Save calibration file”.',
+        `${file.name} isn’t a calibration file. To create one from this recording’s labels, click ` +
+          '“New file”.',
       )
     }
-    this.#setCalibration(row, file)
+    this.setCalibration(row, file)
   }
 
   /** Replace the recordings with the ones in a list, which could be from the Qt interface. */
@@ -475,8 +501,8 @@ export class RecordingList {
         : 'This file isn’t a recording'
       return { file: recording, edf: null, nSamples: null, problem }
     }
-    const rows = recordings.map(({ recording, labels, calibration, samplingRate }) => ({
-      ...this.#createRow(describe(recording)),
+    const rows = recordings.map(({ recording, labels, calibration, samplingRate, channels }) => ({
+      ...this.#createRow(describe(recording), channels),
       labels,
       calibration,
       samplingRate: samplingRate > 0 ? samplingRate : null,
@@ -507,18 +533,25 @@ export class RecordingList {
         calibration: getId(row.calibration),
         // this is converted to null if it's empty, or if it's an EDF file
         samplingRate: this.getSamplingRate(row),
+        channels: this.#getChannelNames(row),
       })),
     })
     if (name !== null) this.showMessage(`Saved the list to ${name}`)
   }
 
+  /** Get the names of an EDF file's channels. They're empty if the user hasn't chosen them. */
+  #getChannelNames({ recording, channels }: Row): ChannelNames | null {
+    if (!recording.edf || !channels) return null
+    const getName = (index: number | null) =>
+      index === null ? '' : recording.edf!.channels[index].label
+    return { eeg: getName(channels.eeg), emg: getName(channels.emg) }
+  }
+
   /** Use the channels from the first of these EDF files next time, if there is one. */
   rememberChannels(rows: Row[]): void {
     const row = rows.find(({ channels }) => channels)
-    if (!row) return
-    const getName = (signal: keyof ChannelChoice) =>
-      row.recording.edf!.channels[row.channels![signal]!].label
-    storeChannelNames({ eeg: getName('eeg'), emg: getName('emg') })
+    const names = row && this.#getChannelNames(row)
+    if (names) storeChannelNames(names)
   }
 
   /** Get what's in a label file, or null if it isn't available yet. */

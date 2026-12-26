@@ -1,8 +1,9 @@
 """Tests for how the window selects training images. test_server.py tests the rest."""
 
 import numpy as np
+import pytest
 
-from accusleepy.inference import create_model_input
+from accusleepy.inference import create_model_input, format_img
 from accusleepy.window.training import (
     ProcessedRecording,
     ShuffledBatches,
@@ -45,6 +46,35 @@ def test_training_images():
     )
     # otherwise, training is much slower on some GPUs
     assert all(batch.is_contiguous() for batch, _ in batches)
+
+
+@pytest.mark.parametrize("epochs_per_img", range(9, 16))
+def test_real_time_images(epochs_per_img):
+    """Each image should end with the epoch being scored, and have the right width"""
+    n_epochs = 40
+    # the value of each column is the epoch it's from
+    image = np.tile(np.arange(n_epochs) / 255, (184, 1))
+    # floating-point error could change these when they're converted to integers
+    image += 0.1 / 255
+    classes = np.zeros(n_epochs, dtype=np.int8)
+    classes[[20, 39]] = [-1, 1]
+    recording = ProcessedRecording(format_img(image, epochs_per_img, True), classes)
+    images = TrainingImages(
+        [recording, recording], epochs_per_img, "cpu", model_type="real-time"
+    )
+    [(batch, batch_classes)] = images.get_batches(np.arange(images.classes.size), 1000)
+    rows = batch.numpy()[:, 0, 0]
+    assert rows.shape[1] == epochs_per_img
+    scored = rows[:, -1]
+    # the first few epochs would need more padding
+    first = scored[0]
+    assert first <= epochs_per_img // 2
+    expected = np.setdiff1d(np.arange(first, n_epochs), [20])
+    np.testing.assert_array_equal(scored, np.tile(expected, 2))
+    np.testing.assert_array_equal(batch_classes.numpy(), scored == 39)
+    # the other columns are the epochs before it, or padding
+    offsets = np.arange(1 - epochs_per_img, 1)
+    np.testing.assert_array_equal(rows, np.maximum(scored[:, None] + offsets, 0))
 
 
 def test_shuffled_batches():

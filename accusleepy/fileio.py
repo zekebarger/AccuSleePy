@@ -3,7 +3,7 @@
 import json
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
 from typing import TextIO
@@ -60,6 +60,9 @@ class Recording:
     label_file: str = ""  # path to label file
     calibration_file: str = ""  # path to calibration file
     sampling_rate: int | float = 0.0  # sampling rate, in Hz
+    # names of the channels to use, only for EDF files
+    eeg_channel: str = ""
+    emg_channel: str = ""
 
 
 def load_calibration_file(filename: str) -> tuple[np.ndarray, np.ndarray]:
@@ -262,9 +265,16 @@ def load_recording_list(filename: str) -> list[Recording]:
     """
     with open(filename) as f:
         data = json.load(f)
-    recording_list = [Recording(**r) for r in data[c.RECORDING_LIST_NAME]]
-    for i, r in enumerate(recording_list):
-        r.name = i + 1
+    # newer versions might add others, so ignore any that we don't know
+    known = {field.name for field in fields(Recording)}
+    recording_list = []
+    for i, r in enumerate(data[c.RECORDING_LIST_NAME]):
+        # every list has this, even if it's empty
+        if "recording_file" not in r:
+            raise KeyError("recording_file")
+        recording = Recording(**{k: v for k, v in r.items() if k in known})
+        recording.name = i + 1
+        recording_list.append(recording)
     return recording_list
 
 
@@ -274,19 +284,20 @@ def save_recording_list(filename: str, recordings: list[Recording]) -> None:
     :param filename: where to save the list
     :param recordings: list of recordings to export
     """
-    recording_dict = {
-        c.RECORDING_LIST_NAME: [
-            {
-                "recording_file": r.recording_file,
-                "label_file": r.label_file,
-                "calibration_file": r.calibration_file,
-                "sampling_rate": r.sampling_rate,
-            }
-            for r in recordings
-        ]
-    }
+    rows = []
+    for r in recordings:
+        row = {
+            "recording_file": r.recording_file,
+            "label_file": r.label_file,
+            "calibration_file": r.calibration_file,
+            "sampling_rate": r.sampling_rate,
+        }
+        # version 0.14 and earlier can't open lists that have these, so only add them for EDF files
+        if r.eeg_channel or r.emg_channel:
+            row |= {"eeg_channel": r.eeg_channel, "emg_channel": r.emg_channel}
+        rows.append(row)
     with open(filename, "w") as f:
-        json.dump(recording_dict, f, indent=4)
+        json.dump({c.RECORDING_LIST_NAME: rows}, f, indent=4)
 
 
 def get_version() -> str:

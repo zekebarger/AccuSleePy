@@ -2,7 +2,6 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { type Download, expect, type Page, test } from '@playwright/test'
-import type { Config } from '../../src/config'
 import type { ScoringScreen } from '../../src/scoring'
 import { makeEdf } from '../edf'
 
@@ -1042,6 +1041,13 @@ test('change, import, and export settings', async ({ page }) => {
   await page.setViewportSize(viewport)
   await page.getByLabel('Name of brain state 0').fill('Artifact')
   await page.locator('#default-epoch-length').fill('5')
+  await page.locator('#default-min-bout-length').fill('20')
+  await page.locator('#default-only-undefined').check()
+  await page.locator('#default-include-confidence').uncheck()
+  await page.locator('#learning-rate').fill('0')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(error).toHaveText('The learning rate must be between 0 and 100')
+  await page.locator('#learning-rate').fill('0.01')
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.locator('#settings')).toBeHidden()
   await expect(page.locator('#epoch-length')).toHaveValue('5')
@@ -1053,6 +1059,9 @@ test('change, import, and export settings', async ({ page }) => {
   await expect(page.locator('#announcement')).toHaveText('Epoch 1, Artifact')
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(0)
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
+  await expect(page.locator('#min-bout-length')).toHaveValue('20')
+  await expect(page.locator('#only-undefined')).toBeChecked()
+  await expect(page.locator('#include-confidence')).not.toBeChecked()
 
   // this shouldn't also show the browser's warning, which Playwright would cancel
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -1076,7 +1085,13 @@ test('change, import, and export settings', async ({ page }) => {
     'Wake',
     'NREM',
   ])
-  expect(exported.hyperparameters.batch_size).toBe(64)
+  expect(exported.hyperparameters).toEqual({
+    batch_size: 64,
+    learning_rate: 0.01,
+    momentum: 0.9,
+    training_epochs: 6,
+  })
+  expect(exported.default_min_bout_length).toBe(20)
 
   exported.emg_filter.bp_upper = 45
   await page.locator('#import-settings').setInputFiles({
@@ -1087,6 +1102,7 @@ test('change, import, and export settings', async ({ page }) => {
   await expect(page.locator('#filter-upper')).toHaveValue('45')
   await page.getByRole('button', { name: 'Use defaults' }).click()
   await expect(page.locator('#filter-upper')).toHaveValue('50')
+  await expect(page.locator('#learning-rate')).toHaveValue('0.001')
   await expect(page.getByLabel('Use brain state 0')).not.toBeChecked()
 })
 
@@ -1440,17 +1456,12 @@ async function chooseLabels(page: Page, name: string, labels: string): Promise<v
   await page.getByLabel('Choose a label file').setInputFiles(makeFile('labels.csv', labels))
 }
 
-/** Change the settings for training, which can only be done by importing a file. */
-async function importHyperparameters(page: Page, hyperparameters: object): Promise<void> {
-  const url = new URL('../../../accusleepy/default_config.json', import.meta.url)
-  const config: Config = JSON.parse(await readFile(url, 'utf8'))
-  Object.assign(config.hyperparameters, hyperparameters)
+/** Change the settings for training. */
+async function setHyperparameters(page: Page, values: Record<string, number>): Promise<void> {
   await page.getByRole('button', { name: 'Change this in the settings' }).click()
-  await page.locator('#import-settings').setInputFiles({
-    name: 'config.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(config)),
-  })
+  for (const [name, value] of Object.entries(values)) {
+    await page.locator('#settings').getByLabel(name).fill(String(value))
+  }
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.locator('#settings')).toBeHidden()
 }
@@ -1523,7 +1534,7 @@ test('train a model', async ({ page }) => {
     })
 
   // stop in the middle of a long process
-  await importHyperparameters(page, { batch_size: 16, training_epochs: 1e6 })
+  await setHyperparameters(page, { 'Batch size': 16, 'Training epochs': 1e6 })
   await trainButton.click()
   const progress = page.locator('#workspace-progress')
   await expect(page.locator('#add-recordings')).toBeDisabled()
@@ -1547,7 +1558,7 @@ test('train a model', async ({ page }) => {
   await expect(trainButton).toBeEnabled()
 
   // recordings don't have to be processed again if nothing changed, unless there was a problem
-  await importHyperparameters(page, { batch_size: 16, training_epochs: 20 })
+  await setHyperparameters(page, { 'Batch size': 16, 'Training epochs': 20 })
   await clearProgress()
   await page.getByText('More options').click()
   await page.getByLabel('Calibrate confidence scores').selectOption('With 20% of epochs')
@@ -1796,7 +1807,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Remove', exact: true }).click()
     await chooseLabels(page, 'mouse.csv', trainingLabels)
     await page.getByText('More options').click()
-    await importHyperparameters(page, { training_epochs: 1 })
+    await setHyperparameters(page, { 'Training epochs': 1 })
     await page.locator('#start-training').click()
     await expect(page.locator('#training-result')).toBeVisible()
     await check()

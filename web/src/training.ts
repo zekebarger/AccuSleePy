@@ -8,7 +8,7 @@ import { isLocal } from './local/server'
 import type { ChannelChoice } from './readers/edf'
 import { formatCount, type Row, type RowStatus } from './recordings'
 import { download } from './save'
-import type { TrainedModel } from './worker/protocol'
+import type { ModelType, TrainedModel } from './worker/protocol'
 import type { ActionContext, ProgressHandler } from './workspace'
 
 /** How long to wait before estimating how much time is left, in milliseconds */
@@ -47,10 +47,11 @@ export function describeTimeLeft(fraction: number, milliseconds: number): string
 }
 
 /** Suggest a name for a model, like "model_2.5s_2026-12-25.pth". */
-export function getModelName(epochLength: number, date: Date): string {
+export function getModelName(epochLength: number, date: Date, type: ModelType): string {
   // the user's own date, not the one in UTC
   const parts = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-  return `model_${epochLength}s_${parts.map((part) => String(part).padStart(2, '0')).join('-')}.pth`
+  const day = parts.map((part) => String(part).padStart(2, '0')).join('-')
+  return `${type === 'default' ? '' : `${type}_`}model_${epochLength}s_${day}.pth`
 }
 
 /** Format a proportion as a percentage, without rounding up to 100%. */
@@ -62,6 +63,7 @@ export function formatPercent(count: number, total: number): string {
 export class ModelTraining {
   readonly #context: ActionContext
   readonly #hasScoredLabels: (file: AppFile) => boolean
+  readonly #modelType = getElement<HTMLSelectElement>('model-type')
   readonly #epochsPerImage = getElement<HTMLSelectElement>('epochs-per-image')
   readonly #calibrationFraction = getElement<HTMLSelectElement>('calibration-fraction')
   readonly #startButton = getElement<HTMLButtonElement>('start-training')
@@ -75,6 +77,12 @@ export class ModelTraining {
   constructor(context: ActionContext, hasScoredLabels: (file: AppFile) => boolean) {
     this.#context = context
     this.#hasScoredLabels = hasScoredLabels
+    if (!isLocal()) {
+      // these are only for real-time models
+      for (const option of [...this.#epochsPerImage.options]) {
+        if (Number(option.value) % 2 === 0) option.remove()
+      }
+    }
     this.#startButton.addEventListener('click', () => void this.#start())
     getElement('save-model').addEventListener('click', () => void this.#save())
   }
@@ -152,7 +160,23 @@ export class ModelTraining {
     return { usable: true, summary: 'Ready', text: note ? `${text}.${note}` : text }
   }
 
+  /** The epoch being scored can only be in the center if the number of epochs is odd. */
+  #updateModelType(): void {
+    const isDefault = this.#modelType.value === 'default'
+    for (const option of this.#epochsPerImage.options) {
+      option.disabled = isDefault && Number(option.value) % 2 === 0
+    }
+    const nEpochs = Number(this.#epochsPerImage.value)
+    if (isDefault && nEpochs % 2 === 0) this.#epochsPerImage.value = String(nEpochs - 1)
+    const position = isDefault ? 'centered on' : 'ending with'
+    setText(
+      getElement('epochs-per-image-note'),
+      `How many epochs the model sees at once, ${position} the one it’s scoring`,
+    )
+  }
+
   update(usable: Row[], isReady: boolean): void {
+    this.#updateModelType()
     const { list, getConfig } = this.#context
     const states = getConfig().brain_states.filter((state) => state.is_scored)
     getElement('training-states').textContent = new Intl.ListFormat('en').format(
@@ -187,6 +211,7 @@ export class ModelTraining {
     const epochLength = getEpochLength()
     const epochsPerImage = Number(this.#epochsPerImage.value)
     const calibrationFraction = Number(this.#calibrationFraction.value)
+    const modelType = this.#modelType.value as ModelType
     const { brain_states: brainStates, hyperparameters } = getConfig()
     list.rememberChannels(rows)
 
@@ -218,6 +243,7 @@ export class ModelTraining {
         brainStates,
         hyperparameters,
         calibrationFraction,
+        modelType,
       },
       (fraction) => {
         const timeLeft = describeTimeLeft(fraction, performance.now() - start)
@@ -225,7 +251,9 @@ export class ModelTraining {
       },
       signal,
     )
-    this.#showResult(model, epochLength, rows)
+    this.#showResult(model, getModelName(epochLength, new Date(), modelType), rows)
+    getElement('use-default-model').hidden = modelType !== 'default'
+    getElement('use-real-time-model').hidden = modelType === 'default'
   }
 
   /** Convert a recording to images. If this fails, its status explains why. */
@@ -262,9 +290,12 @@ export class ModelTraining {
     this.#results.set(row, result)
   }
 
-  /** @param rows every recording, including the ones that were skipped */
-  #showResult({ file, agreement }: TrainedModel, epochLength: number, rows: Row[]): void {
-    this.#model = { file, name: getModelName(epochLength, new Date()), saved: false }
+  /**
+   * @param name what to call the model's file
+   * @param rows every recording, including the ones that were skipped
+   */
+  #showResult({ file, agreement }: TrainedModel, name: string, rows: Row[]): void {
+    this.#model = { file, name, saved: false }
     const results = rows.map((row) => ({
       name: this.#context.list.getName(row),
       result: this.#results.get(row)!,

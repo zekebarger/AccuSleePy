@@ -115,7 +115,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   them. It's the first screen in the native window. In the hosted app, it's only for training models.
   Closing a recording reloads the page, so in the native window, the list is kept in session storage.
 - `src/recordings.ts` is the list, and the panel with the details of the recording that's selected. In the
-  native window, it can open and save the same lists of recordings as the Qt interface.
+  native window, it can open and save lists of recordings, including ones from the Qt interface. Lists also
+  have the names of the channels to use in EDF files.
 - `src/training.ts` trains a model with the recordings in the list. It keeps the processed version of each
   one, so that nothing has to be processed twice. In the native window, Python keeps them.
 - `src/batch.ts` scores all of the recordings in the list. This is only in the native window, because it
@@ -128,7 +129,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   `scripts/make_training_graph.py`, and also depends on the layers. `accusleepy/training.py`
   creates the starting weights and calibrates confidence scores, and
   `accusleepy/model_file.py` saves the result as a `.pth` file. The native window trains models with
-  PyTorch instead, like the desktop app (`accusleepy/window/training.py`).
+  PyTorch instead, like the desktop app (`accusleepy/window/training.py`). Only the window can train
+  models for real-time scoring.
 - `src/automatic.ts` is the dialog for automatic scoring. It uses `src/worker/client.ts` to
   wait for the worker to open models, create calibration files, and score the recording.
   The worker keeps the spectrogram and EMG power in Python for this. `src/model.ts` checks

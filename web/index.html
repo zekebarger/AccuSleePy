@@ -110,6 +110,7 @@
             ><span class="local-only">Source code</span></a
           >
         </span>
+        <span id="version" class="local-only"></span>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
             <circle cx="13" cy="13" r="3.2" />
@@ -250,6 +251,13 @@
                         aria-label="Choose a calibration file for this recording"
                       />
                     </label>
+                    <button
+                      type="button"
+                      id="create-calibration"
+                      aria-label="Create a calibration file from this recording’s labels"
+                    >
+                      New file…
+                    </button>
                     <button type="button" id="clear-calibration" aria-label="Clear the calibration file">
                       Clear
                     </button>
@@ -312,15 +320,29 @@
               </p>
               <details>
                 <summary>More options</summary>
+                <label class="local-only">
+                  Type of model
+                  <select id="model-type">
+                    <option value="default">Default</option>
+                    <option value="real-time">Real-time</option>
+                  </select>
+                  <small>
+                    Real-time models don’t use later epochs. They’re for your own code, and can’t score
+                    recordings here.
+                  </small>
+                </label>
                 <label>
                   Epochs per image
                   <select id="epochs-per-image">
                     <option>9</option>
+                    <option>10</option>
                     <option>11</option>
+                    <option>12</option>
                     <option>13</option>
+                    <option>14</option>
                     <option>15</option>
                   </select>
-                  <small>How many epochs the model sees at once, centered on the one it’s scoring</small>
+                  <small id="epochs-per-image-note"></small>
                 </label>
                 <label>
                   Calibrate confidence scores
@@ -373,9 +395,17 @@
                   To use the model, save it, go back, and open a recording. Then, click “Score
                   automatically” and choose this model file. It also works in the desktop app.
                 </p>
-                <p class="local-only">
+                <p id="use-default-model" class="local-only">
                   To use the model, save it, and then choose this file as the model for automatic
                   scoring.
+                </p>
+                <p id="use-real-time-model" class="local-only" hidden>
+                  This model is for real-time scoring, so it can’t score recordings here. To use it in
+                  your own code, save it, and then start from
+                  <a
+                    href="https://github.com/zekebarger/AccuSleePy/blob/main/accusleepy/real_time_scoring_example.py"
+                    >this example</a
+                  >.
                 </p>
               </section>
             </div>
@@ -725,6 +755,30 @@
         <label>
           <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after labeling one
         </label>
+        <h3>Defaults for automatic scoring</h3>
+        <div class="row">
+          <label>
+            Minimum bout length (sec)
+            <input id="default-min-bout-length" type="number" min="0" step="any" />
+          </label>
+        </div>
+        <div>
+          <label>
+            <input id="default-only-undefined" type="checkbox" /> Only overwrite undefined epochs
+          </label>
+        </div>
+        <div>
+          <label>
+            <input id="default-include-confidence" type="checkbox" /> Include confidence scores
+          </label>
+        </div>
+        <h3>Training</h3>
+        <div class="row">
+          <label>Batch size <input id="batch-size" type="number" min="1" max="9999" /></label>
+          <label>Learning rate <input id="learning-rate" type="number" min="0" step="any" /></label>
+          <label>Momentum <input id="momentum" type="number" min="0" max="1" step="any" /></label>
+          <label>Training epochs <input id="training-epochs" type="number" min="1" /></label>
+        </div>
       </form>
     </dialog>
 
@@ -829,7 +883,8 @@
           </li>
           <li>
             <strong>Calibration:</strong> choose a calibration file for scoring the recording
-            automatically. If you create one after opening the recording, it’s added to the list.
+            automatically, or click <strong>New file</strong> to create one from its labels. If you
+            create one after opening the recording, it’s added to the list.
           </li>
         </ul>
         <p>
@@ -841,8 +896,8 @@
           The list is lost when you close the window, so save it if you want to use it again. For example,
           you could save a list of the recordings that you used to train a model. Lists from older versions
           of AccuSleePy work too. They contain the locations of your files, so they stop working if you
-          move those. They don’t include the epoch length, the model, or the channels you chose in EDF
-          files.
+          move those. They include the channels you chose in EDF files, but not the epoch length or the
+          model.
         </p>
 
         <h3 id="guide-batch">Scoring multiple recordings</h3>
@@ -853,11 +908,11 @@
         <ol>
           <li>
             Create a calibration file for each subject. Open one of its recordings, label at least a
-            few minutes of each brain state, click <strong>Score automatically</strong>, and then
-            <strong>Save calibration file</strong>.
+            few minutes of each brain state, and save the labels. Then go back to the list, and click
+            <strong>New file</strong> next to Calibration.
           </li>
           <li>
-            Go back to the list, and choose a calibration file and a label file for each recording. The
+            Choose a calibration file and a label file for each recording. The
             labels will be saved to that file. If it already exists, it will be replaced, but you can
             choose to only overwrite undefined epochs.
           </li>
@@ -901,9 +956,19 @@
         </li>
       </ol>
       <p>
-        The other settings for training, like the learning rate, can be changed by importing a
-        settings file from the desktop app. To train a model for real-time scoring, use the desktop
-        app.
+        The model sees several epochs at once. You can choose how many before training it, and about 30
+        seconds of data is usually enough. The settings have other options, like the learning rate.
+        <span class="hosted-only">To train a model for real-time scoring, use the desktop app.</span>
+      </p>
+      <p class="local-only">
+        You can also train a model for real-time scoring, like for closed-loop experiments. These models
+        only use the current epoch and the ones before it. They can’t score recordings in this window, so
+        you’ll need to write your own code. There’s
+        <a
+          href="https://github.com/zekebarger/AccuSleePy/blob/main/accusleepy/real_time_scoring_example.py"
+          >an example</a
+        >
+        to start from.
       </p>
 
       <h3>Shortcuts</h3>

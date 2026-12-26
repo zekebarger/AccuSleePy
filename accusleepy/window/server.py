@@ -31,6 +31,7 @@ from accusleepy.fileio import (
     EMGFilter,
     Hyperparameters,
     Recording,
+    get_version,
     load_recording_list,
     save_recording_list,
 )
@@ -52,6 +53,7 @@ from accusleepy.window.scoring import (
     FileScoringRequest,
     Models,
     ScoringOptions,
+    create_calibration_file,
     score_file,
 )
 from accusleepy.window.training import ModelTraining, TrainingRequest
@@ -228,8 +230,11 @@ class Server(ThreadingHTTPServer):
             return None
         return self.describe_save_location(path)
 
-    def choose_label_file(self, request: dict) -> dict | None:
-        """Ask where to save the labels for a recording. This doesn't create the file."""
+    def choose_new_file(self, request: dict) -> dict | None:
+        """Ask where to save labels or calibration data for a recording
+
+        This doesn't create the file.
+        """
         path = self.dialogs.choose_save_location(
             str(self.files[request["recording"]].parent),
             Path(request["suggestedName"]).name,
@@ -265,6 +270,7 @@ class Server(ThreadingHTTPServer):
                         for name in (r.recording_file, r.label_file, r.calibration_file)
                     ],
                     float(r.sampling_rate),
+                    {"eeg": str(r.eeg_channel), "emg": str(r.emg_channel)},
                 )
                 for r in load_recording_list(str(path))
             ]
@@ -274,7 +280,7 @@ class Server(ThreadingHTTPServer):
             ) from error
         # the Qt interface always has at least one recording, even if it's empty
         used = [row for row in rows if row[0][0] is not None]
-        paths = list(dict.fromkeys(p for row, _ in used for p in row if p is not None))
+        paths = list(dict.fromkeys(p for row, *_ in used for p in row if p is not None))
         files = {p: self.describe_location(p) for p in paths}
         return {
             "recordings": [
@@ -283,14 +289,17 @@ class Server(ThreadingHTTPServer):
                     "labels": files.get(labels),
                     "calibration": files.get(calibration),
                     "samplingRate": sampling_rate,
+                    "channels": channels if any(channels.values()) else None,
                 }
-                for (recording, labels, calibration), sampling_rate in used
+                for (recording, labels, calibration), sampling_rate, channels in used
             ],
             "nEmpty": len(rows) - len(used),
         }
 
     def save_recording_list(self, request: dict) -> str | None:
-        """Ask where to save a list of recordings, in the same format as the Qt interface
+        """Ask where to save a list of recordings
+
+        This is the same format as the Qt interface's, except that it has channels for EDF files.
 
         :return: name of the file, or None if the user canceled
         """
@@ -310,6 +319,9 @@ class Server(ThreadingHTTPServer):
                 calibration_file=get_location(r["calibration"]),
                 # this is empty if the user hasn't entered it, or if it's an EDF file
                 sampling_rate=r["samplingRate"] or 0.0,
+                # names of the channels, which are missing if the user hasn't chosen them
+                eeg_channel=(r["channels"] or {}).get("eeg") or "",
+                emg_channel=(r["channels"] or {}).get("emg") or "",
             )
             for r in request["recordings"]
         ]
@@ -393,6 +405,16 @@ class Server(ThreadingHTTPServer):
     def create_calibration(self, labels: list[int], _: Callable) -> dict:
         return self.get_scoring().create_calibration(labels)
 
+    def create_calibration_file(self, request: dict, on_progress: Callable) -> dict:
+        """Create a calibration file from a recording's labels, without opening it in the page"""
+        files = {name: request[name]["id"] for name in ("recording", "labels")}
+        with self.open_lock:
+            return create_calibration_file(
+                self.parse_open_request(request | files),
+                self.files[request["calibration"]["id"]],
+                on_progress,
+            )
+
     def score(self, request: dict, on_progress: Callable) -> dict:
         return self.get_scoring().score(request, on_progress)
 
@@ -444,6 +466,7 @@ class Server(ThreadingHTTPServer):
             brain_state_set=_parse_brain_states(request["brainStates"]),
             hyperparameters=Hyperparameters(**request["hyperparameters"]),
             calibration_fraction=request["calibrationFraction"],
+            model_type=request["modelType"],
         )
         return self.training.train(parsed, on_progress)
 
@@ -468,7 +491,7 @@ ACTIONS = {
     "/api/choose-files": Server.choose_files,
     "/api/choose-save-location": Server.choose_save_location,
     "/api/label-location": Server.get_label_location,
-    "/api/choose-label-file": Server.choose_label_file,
+    "/api/choose-new-file": Server.choose_new_file,
     "/api/check-label-files": Server.check_label_files,
     "/api/open-recording-list": Server.open_recording_list,
     "/api/save-recording-list": Server.save_recording_list,
@@ -480,12 +503,14 @@ ACTIONS = {
     "/api/store-config": Server.store_config,
     "/api/open-link": Server.open_link,
 }
-# These have the same names as in web/src/worker/protocol.ts, except for two. The hosted app doesn't
-# need the worker for read-labels, and can't do score-file (see web/src/batch.ts).
+# These have the same names as in web/src/worker/protocol.ts, except for three. The hosted app doesn't
+# need the worker for read-labels, and can't save files next to recordings, so it doesn't have
+# score-file (see web/src/batch.ts) or create-calibration-file (see web/src/workspace.ts).
 TASKS = {
     "/api/task/open-model": Server.open_model,
     "/api/task/open-calibration": Server.open_calibration,
     "/api/task/create-calibration": Server.create_calibration,
+    "/api/task/create-calibration-file": Server.create_calibration_file,
     "/api/task/score": Server.score,
     "/api/task/score-file": Server.score_file,
     "/api/task/read-labels": Server.read_labels,
@@ -581,6 +606,7 @@ class Handler(BaseHTTPRequestHandler):
         values = {
             "accusleepyItems": self.server.storage.read(),
             "accusleepyConfig": self.server.config.read(),
+            "accusleepyVersion": get_version(),
         }
         # nothing in these should be able to end the script
         contents = json.dumps(values).replace("<", "\\u003c")

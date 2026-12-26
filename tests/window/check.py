@@ -197,6 +197,7 @@ def check_settings(window, folder):
     field = "document.getElementById('default-epochs-shown')"
     shown = window.evaluate_js(f"{field}.value")
     check("the settings came from config.json", shown == "7", shown)
+    fill(window, "training-epochs", 3)
     window.evaluate_js(f"""{field}.value = 9
       document.querySelector('#settings [type=submit]').click(), 0""")
     config = folder / "config.json"
@@ -204,6 +205,8 @@ def check_settings(window, folder):
         "changing the settings updates config.json",
         lambda: json.loads(config.read_text())["epochs_to_show"] == 9,
     )
+    hyperparameters = json.loads(config.read_text())["hyperparameters"]
+    check("hyperparameters can be changed", hyperparameters["training_epochs"] == 3)
     is_open = "document.getElementById('settings').open"
     check("the settings were closed", not window.evaluate_js(is_open))
 
@@ -475,6 +478,91 @@ def check_training(window, folder):
     )
     check("the model can be opened", load_model(str(model))[1] == 2.5)
 
+    # these can have an even number of epochs
+    model = folder / "real-time.pth"
+    is_even_disabled = (
+        "document.querySelectorAll('#epochs-per-image option')[1].disabled"
+    )
+    check("default models need an odd number", window.evaluate_js(is_even_disabled))
+    fill(window, "model-type", "real-time")
+    check("real-time models don't", not window.evaluate_js(is_even_disabled))
+    fill(window, "epochs-per-image", 10)
+    window.evaluate_js(f"{start}.click(), 0")
+    wait(window, is_hidden("training-result"))
+    wait(window, finished, 200)
+    click(window, "save-model")
+    check(
+        "a real-time model was saved",
+        lambda: get_text(window, "model-save-status") == "Saved to real-time.pth",
+    )
+    metadata = load_model(str(model))[2:4]
+    check("its type is correct", metadata == (10, "real-time"), str(metadata))
+    fill(window, "model-type", "default")
+    shown = window.evaluate_js("document.getElementById('epochs-per-image').value")
+    check("the number of epochs is odd again", shown == "9", shown)
+
+
+def make_edf(path, labels):
+    """Create an EDF file with a minute of noise in each channel"""
+    n_channels, n_records, rate = len(labels), 60, 256
+    fields = [
+        (labels, 16), ("", 80), ("uV", 8), (-100, 8), (100, 8), (-32768, 8), (32767, 8),
+        ("", 80), (rate, 8), ("", 32),
+    ]  # fmt: skip
+    header = "0".ljust(8) + " " * 160 + "01.01.2600.00.00"
+    header += str(256 * (n_channels + 1)).ljust(8) + " " * 44
+    header += str(n_records).ljust(8) + "1".ljust(8) + str(n_channels).ljust(4)
+    for value, width in fields:
+        values = value if isinstance(value, list) else [value] * n_channels
+        header += "".join(str(v).ljust(width) for v in values)
+    noise = np.random.default_rng(0).normal(0, 3000, (n_records, n_channels * rate))
+    path.write_bytes(header.encode() + noise.astype("<i2").tobytes())
+
+
+def check_channels(window, folder):
+    """Channels in lists should be used, even if we would have guessed something else"""
+    recording = folder / "recording.edf"
+    make_edf(recording, ["EEG 1", "EEG 2", "EMG"])
+    channels = {"eeg_channel": "EEG 2", "emg_channel": "EMG"}
+    recordings = [Recording(1, str(recording), **channels)]
+    path, saved = folder / "edf.json", folder / "saved_edf.json"
+    save_recording_list(str(path), recordings)
+    drop(window, path)
+    wait(window, f"!{is_hidden('details-channels')}")
+    menu = "document.getElementById('details-eeg')"
+    shown = window.evaluate_js(f"{menu}.selectedOptions[0].textContent")
+    check("the channel is from the list", shown.startswith("EEG 2"), shown)
+    window.create_file_dialog = lambda *_, **__: (str(saved),)
+    click(window, "save-list")
+    check("the list with channels was saved", saved.exists)
+    check("its channels are correct", load_recording_list(str(saved)) == recordings)
+
+
+def check_calibration(window, folder):
+    """Create a calibration file for the recording that's selected"""
+    path = folder / "new_calibration.csv"
+    names = []
+
+    def answer(kind, directory="", save_filename="", **_):
+        names.append(save_filename)
+        return (str(path),)
+
+    window.create_file_dialog = answer
+    click(window, "create-calibration")
+    location = json.dumps(str(path))
+    element = "document.getElementById('details-calibration')"
+    failed = f"!{is_hidden('workspace-error')}"
+    seconds = wait(window, f"{element}.textContent === {location} || {failed}")
+    problem = get_text(window, "workspace-error") if window.evaluate_js(failed) else ""
+    check("a calibration file was created", problem == "", f"{seconds:.1f} s {problem}")
+    check("its name was suggested", names == ["recording_calibration.csv"], str(names))
+    # it has the same labels as the one from make_calibration_file()
+    actual, expected = (
+        pd.read_csv(folder / name)
+        for name in ("new_calibration.csv", "calibration.csv")
+    )
+    check("it's correct", np.allclose(actual, expected, rtol=1e-3))
+
 
 def check_batch(window, folder):
     """Score a list of recordings, and then look at one of them"""
@@ -502,6 +590,17 @@ def check_batch(window, folder):
     check("the second one was selected", location.startswith(str(new)), location)
     click(window, "choose-calibration")
     wait(window, f"{start}.textContent === 'Score' && {is_ready}")
+
+    # the second one doesn't have labels yet, but the first one does
+    click(window, "create-calibration")
+    problem = get_text(window, "workspace-error")
+    check("calibration needs a label file", "label file first" in problem, problem)
+    select = "document.querySelectorAll('#recording-list li')"
+    window.evaluate_js(f"{select}[0].click(), 0")
+    check_calibration(window, folder)
+    recordings[0].calibration_file = str(folder / "new_calibration.csv")
+    window.evaluate_js(f"{select}[1].click(), 0")
+    wait(window, is_ready)
     window.evaluate_js(f"{start}.click(), 0")
     dialog = "document.getElementById('confirm')"
     wait(window, f"{dialog}.open")
@@ -517,7 +616,8 @@ def check_batch(window, folder):
     text = get_text(window, "recordings-message")
     check("both were scored", text == "2 recordings were scored.", f"{seconds:.1f} s")
     labels = [pd.read_csv(name) for name in (old, new)]
-    check("the labels are the same", labels[0].equals(labels[1]))
+    same = labels[0]["brain_state"].equals(labels[1]["brain_state"])
+    check("the labels are the same", same)
     check("every epoch has a label", (labels[0]["brain_state"] > 0).all())
 
     saved = folder / "saved.json"
@@ -568,6 +668,7 @@ def second_run(app, folder):
         "document.getElementById('batch-model-file').files[0].name"
     )
     check("a model can be dropped", name == "model.pth", name)
+    check_channels(window, folder)
 
     click(window, "clear-recordings")
     labels = folder / "recording_labels.csv"

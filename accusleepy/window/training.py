@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from accusleepy.brain_state_set import BrainStateSet
-from accusleepy.constants import DEFAULT_MODEL_TYPE
+from accusleepy.constants import DEFAULT_MODEL_TYPE, REAL_TIME_MODEL_TYPE
 from accusleepy.fileio import Hyperparameters
 from accusleepy.training import compare_to_labels
 from accusleepy.window.opening import (
@@ -50,16 +50,24 @@ class TrainingRequest:
     hyperparameters: Hyperparameters
     # proportion of epochs to use for calibrating confidence scores, instead of training
     calibration_fraction: float
+    model_type: str = DEFAULT_MODEL_TYPE  # or real-time
 
 
 class TrainingImages:
     """Images of every epoch that can be used for training, from every recording
 
     These are small, so they stay on the GPU, if there is one.
+
+    The epoch that the model scores is in the center of each image. If it's for real-time
+    scoring, it's the last one instead, since later epochs don't exist yet.
     """
 
     def __init__(
-        self, recordings: list[ProcessedRecording], epochs_per_img: int, device: str
+        self,
+        recordings: list[ProcessedRecording],
+        epochs_per_img: int,
+        device: str,
+        model_type: str = DEFAULT_MODEL_TYPE,
     ):
         import torch
 
@@ -71,18 +79,26 @@ class TrainingImages:
         self._image = torch.from_numpy(
             np.concatenate([r.image[:height] for r in recordings], axis=1)
         ).to(device)
-        # the recordings have padding, so each epoch is in the center of the columns that start here
+        # the column where each image starts
         columns = []
+        classes = []
         first_column = 0
         for recording in recordings:
-            columns.append(first_column + np.flatnonzero(recording.classes >= 0))
+            epochs = np.flatnonzero(recording.classes >= 0)
+            # because of the padding, this is right for images with the epoch in the center
+            starts = epochs
+            if model_type == REAL_TIME_MODEL_TYPE:
+                padding = (recording.image.shape[1] - recording.classes.size) // 2
+                starts = epochs + padding - (epochs_per_img - 1)
+                # there isn't enough padding for the first few epochs, so leave them out
+                epochs, starts = epochs[starts >= 0], starts[starts >= 0]
+            columns.append(first_column + starts)
+            classes.append(recording.classes[epochs])
             first_column += recording.image.shape[1]
         self._columns = torch.from_numpy(np.concatenate(columns)).to(device)
         self._offsets = torch.arange(epochs_per_img, device=device)
         # class of each image
-        self.classes = np.concatenate(
-            [r.classes[r.classes >= 0] for r in recordings]
-        ).astype(np.int64)
+        self.classes = np.concatenate(classes).astype(np.int64)
         self._classes = torch.from_numpy(self.classes).to(device)
 
     def get_batches(self, indices: np.ndarray, batch_size: int) -> Iterator[tuple]:
@@ -159,10 +175,17 @@ class ModelTraining:
         from accusleepy.classification import get_device, train_with_batches
         from accusleepy.models import save_model
 
+        if request.model_type not in (DEFAULT_MODEL_TYPE, REAL_TIME_MODEL_TYPE):
+            raise ValueError(
+                f"There isn't a type of model called {request.model_type}."
+            )
+        if request.model_type == DEFAULT_MODEL_TYPE and request.epochs_per_img % 2 == 0:
+            raise ValueError("The number of epochs per image must be odd.")
         images = TrainingImages(
             [self._recordings[i] for i in request.recording_ids],
             request.epochs_per_img,
             get_device(),
+            request.model_type,
         )
         rng = np.random.default_rng()
         order = rng.permutation(images.classes.size)
@@ -215,7 +238,7 @@ class ModelTraining:
             file,
             epoch_length=request.epoch_length,
             epochs_per_img=request.epochs_per_img,
-            model_type=DEFAULT_MODEL_TYPE,
+            model_type=request.model_type,
             brain_state_set=request.brain_state_set,
             is_calibrated=agreement is not None,
         )

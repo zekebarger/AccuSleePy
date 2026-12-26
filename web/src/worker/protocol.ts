@@ -53,6 +53,12 @@ export interface TrainingRecording {
   warnings: string[]
 }
 
+/**
+ * Where the epoch that a model scores is in each image. It's in the center by default, or at the end
+ * for real-time scoring.
+ */
+export type ModelType = 'default' | 'real-time'
+
 export interface TrainingRequest<RecordingType = TrainingRecording> {
   recordings: RecordingType[]
   epochLength: number
@@ -62,6 +68,8 @@ export interface TrainingRequest<RecordingType = TrainingRecording> {
   hyperparameters: Hyperparameters
   /** proportion of epochs to use for calibrating confidence scores, instead of training */
   calibrationFraction: number
+  /** The hosted app can only train models with the "default" type. */
+  modelType: ModelType
 }
 
 export interface TrainedModel {

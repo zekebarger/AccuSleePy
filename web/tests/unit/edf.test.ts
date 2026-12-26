@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeChannel, guessChannel } from '../../src/channels'
+import { describeChannel, findChannel, guessChannel } from '../../src/channels'
 import { readEdfHeader } from '../../src/readers/edf'
 import { readRecording } from '../../src/readers/recording'
 import { makeEdf, type TestChannel, type TestFileOptions } from '../edf'
@@ -129,4 +129,12 @@ describe('guessChannel', () => {
     expect(guessChannel(options, 'eeg', 'EEG2')).toBe(1)
     expect(guessChannel(options, 'eeg', 'EEG3')).toBe(0)
   })
+})
+
+it('channels in lists are only used if it is clear which one it is', () => {
+  const options = ['EEG 1', 'EEG 2', 'EMG', 'EMG'].map((label) => ({ label }))
+  expect(findChannel(options, 'EEG 2')).toBe(1)
+  expect(findChannel(options, 'EEG 3')).toBeNull()
+  expect(findChannel(options, '')).toBeNull()
+  expect(findChannel(options, 'EMG')).toBeNull()
 })

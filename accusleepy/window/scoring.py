@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
-from accusleepy.constants import IMAGE_HEIGHT
+from accusleepy.constants import IMAGE_HEIGHT, MIXTURE_MEAN_COL, MIXTURE_SD_COL
 from accusleepy.fileio import save_labels
 from accusleepy.model_file import read_model_file
 from accusleepy.recording_reader import read_calibration
@@ -24,6 +25,11 @@ from accusleepy.window.opening import OpenRequest, explain_errors, process_for_m
 
 # only run one model at a time
 model_lock = threading.Lock()
+# Something the user should know about, if a calibration file has standard deviations of 0.
+EMPTY_SIGNAL_WARNING = (
+    "Some features of the recording used for calibration never change. Its EEG or EMG "
+    "might be empty."
+)
 # When scoring a file, this is the proportion of the time that's needed to process the recording.
 # Running the model is the rest.
 PROCESSING_TIME = 0.9
@@ -165,6 +171,41 @@ class FileScoringRequest:
     save_confidence: bool
 
 
+def _check_location(path: Path, name: str) -> None:
+    """Find out whether a file can be saved, before doing anything slow
+
+    :param name: what kind of file it is
+    """
+    if not path.parent.is_dir():
+        raise ValueError(f"The folder for the {name} doesn't exist.")
+    if not os.access(path.parent, os.W_OK):
+        raise ValueError(f"The {name} can't be saved, since its folder is read-only.")
+    check_writable(path)
+
+
+def create_calibration_file(
+    request: OpenRequest, path: Path, on_progress: ProgressHandler
+) -> dict:
+    """Create a calibration file from a recording and its labels
+
+    Nothing changes if there's an error, or if on_progress raises one.
+
+    :param path: where to save the calibration file, which replaces it if it exists
+    :param on_progress: called with the proportion that's done
+    :return: things the user should know about
+    """
+    _check_location(path, "calibration file")
+    signals = process_for_model(request, on_progress, needs_labels=True)
+    means, sds = signals.session.create_calibration(signals.labels)
+    if np.any(sds == 0):
+        signals.warnings.append(EMPTY_SIGNAL_WARNING)
+    contents = pd.DataFrame({MIXTURE_MEAN_COL: means, MIXTURE_SD_COL: sds}).to_csv(
+        index=False, lineterminator="\n"
+    )
+    write_file(path, contents.encode())
+    return {"warnings": signals.warnings}
+
+
 def score_file(
     request: FileScoringRequest, models: Models, on_progress: ProgressHandler
 ) -> dict:
@@ -175,15 +216,8 @@ def score_file(
     :param on_progress: called with the proportion that's done
     :return: labels, and things the user should know about
     """
-    # find these problems before doing anything slow
     path = request.label_file
-    if not path.parent.is_dir():
-        raise ValueError("The folder for the label file doesn't exist.")
-    if not os.access(path.parent, os.W_OK):
-        raise ValueError(
-            "The label file can't be saved, since its folder is read-only."
-        )
-    check_writable(path)
+    _check_location(path, "label file")
     calibration = explain_errors(
         "Calibration file", read_calibration, request.calibration_file
     )
@@ -193,10 +227,7 @@ def score_file(
     )
     signals.session.check_calibration(*calibration)
     if np.any(calibration[1] == 0):
-        signals.warnings.append(
-            "Some features of the recording used for calibration never change. Its EEG or EMG "
-            "might be empty."
-        )
+        signals.warnings.append(EMPTY_SIGNAL_WARNING)
     labels, confidence = models.score(
         request.model_id,
         signals.session,

@@ -1,8 +1,8 @@
 // The screen with a list of recordings, and the things that can be done with it. This is the first
 // screen in the native window. In the hosted app, it's only for training models.
-import type { AppFile, AppOpenRequest, Backend } from './backend'
+import { type AppFile, type AppOpenRequest, type Backend, getOpenConfig } from './backend'
 import { BatchScoring } from './batch'
-import { isMissing } from './checking'
+import { checkLabelsForTraining, countEpochs, isMissing } from './checking'
 import type { Config } from './config'
 import {
   closeConfirmation,
@@ -12,6 +12,7 @@ import {
   setFormValues,
   updateProgress,
 } from './dom'
+import { runTask } from './local/backend'
 import { isLocal } from './local/server'
 import { type ListState, RecordingList, type Row, type RowStatus } from './recordings'
 import { ModelTraining } from './training'
@@ -92,6 +93,7 @@ export class Workspace {
       samplingRate: this.#samplingRate,
       onChange: () => this.#update(),
       onOpen: (row) => this.#open(row),
+      onCreateCalibration: (row) => void this.#createCalibration(row),
       onError: (error) => this.showError(error),
     })
     const context: ActionContext = {
@@ -275,6 +277,59 @@ export class Workspace {
       epochLength: this.#epochLength.valueAsNumber,
     }
     this.#options.onOpen(request, row)
+  }
+
+  /** Find out why a recording's labels can't be used for calibration, if there's a problem. */
+  #getCalibrationProblem(row: Row): string | null {
+    const problem = this.#checkEpochLength() ?? this.#list.getProblem(row)
+    if (problem) return problem.text
+    const { recording, labels } = row
+    if (!labels || isMissing(labels)) {
+      return (
+        'To create a calibration file, choose a label file first. It needs at least a few minutes ' +
+        'of each brain state.'
+      )
+    }
+    const contents = this.#list.getLabelContents(labels)
+    // if they're still being read, Python finds any problems
+    if (!contents) return null
+    if ('error' in contents) return contents.error
+    const epochLength = this.#epochLength.valueAsNumber
+    const nEpochs = countEpochs(recording, this.#list.getSamplingRate(row), epochLength)
+    return checkLabelsForTraining(contents.labels, this.#config.brain_states, nEpochs)
+  }
+
+  /** Create a calibration file from a recording's labels, without opening it. */
+  async #createCalibration(row: Row): Promise<void> {
+    const problem = this.#getCalibrationProblem(row)
+    if (problem) {
+      this.showError(problem)
+      return
+    }
+    await this.run(async (onProgress, signal) => {
+      const file = await this.#list.chooseNewFile(row, 'calibration')
+      if (!file) return
+      const text = 'Creating the calibration file…'
+      onProgress(text, 0)
+      this.#list.rememberChannels([row])
+      const { warnings } = await runTask<{ warnings: string[] }>(
+        'create-calibration-file',
+        {
+          recording: row.recording.file,
+          labels: row.labels,
+          calibration: file,
+          samplingRate: row.recording.edf ? 0 : this.#list.getSamplingRate(row),
+          channels: this.#list.getChannels(row),
+          epochLength: this.#epochLength.valueAsNumber,
+          config: getOpenConfig(this.#config),
+        },
+        (fraction) => onProgress(text, fraction),
+        signal,
+      )
+      file.exists = true
+      this.#list.setCalibration(row, file)
+      this.#list.showMessage([`Saved the calibration file to ${file.name}.`, ...warnings].join(' '))
+    })
   }
 
   async #close(): Promise<void> {

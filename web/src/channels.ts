@@ -31,6 +31,17 @@ export function guessChannel(
   return channels.findIndex(({ label }) => PATTERNS[signal].test(label))
 }
 
+/**
+ * Find a channel that the user chose before, from its name in a list of recordings.
+ *
+ * @returns the channel's position, or null if it's gone or if several have that name. Guessing could
+ * use the wrong signal without the user noticing.
+ */
+export function findChannel(channels: Pick<ChannelInfo, 'label'>[], name: string): number | null {
+  const matches = channels.flatMap(({ label }, i) => (label === name ? [i] : []))
+  return matches.length === 1 ? matches[0] : null
+}
+
 /** Get the names of the channels that were used last time, if there are any. */
 export function loadChannelNames(): Partial<ChannelNames> {
   try {

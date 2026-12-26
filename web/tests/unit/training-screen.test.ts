@@ -13,7 +13,9 @@ describe('training screen', () => {
   })
 
   it('suggests names for models', () => {
-    expect(getModelName(2.5, new Date(2026, 0, 5, 23, 59))).toBe('model_2.5s_2026-01-05.pth')
+    const date = new Date(2026, 0, 5, 23, 59)
+    expect(getModelName(2.5, date, 'default')).toBe('model_2.5s_2026-01-05.pth')
+    expect(getModelName(4, date, 'real-time')).toBe('real-time_model_4s_2026-01-05.pth')
   })
 
   it('only shows 100% if everything is correct', () => {

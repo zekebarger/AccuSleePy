@@ -249,6 +249,8 @@ const tasks: TaskHandlers = {
 
   async train(request, onProgress, signal) {
     const { epochLength, epochsPerImage, brainStates, hyperparameters } = request
+    if (request.modelType !== 'default')
+      throw new Error('Use the desktop app for this type of model')
     const nClasses = brainStates.filter((state) => state.is_scored).length
     const [bridge, engine] = await Promise.all([requireBridge(), requireEngine()])
     const images = new TrainingImages(request.recordings, epochsPerImage)

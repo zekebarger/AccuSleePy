@@ -7,6 +7,8 @@ declare global {
   var accusleepyItems: Record<string, string> | undefined
   /** Contents of config.json, or null if it doesn't exist yet. Python adds this too. */
   var accusleepyConfig: string | null | undefined
+  /** Version of the Python package. This is empty if it isn't installed. */
+  var accusleepyVersion: string | undefined
 }
 
 /** Check whether the page is in the native window, instead of a browser. */
