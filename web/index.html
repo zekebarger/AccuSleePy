@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Label brain states in EEG and EMG recordings, without installing anything. Your files stay on your computer."
+      content="Label brain states in EEG and EMG recordings, manually or automatically, without installing anything. Your files stay on your computer."
     />
     <title>AccuSleePy</title>
     <script>
@@ -674,7 +674,7 @@
       <ol>
         <li>
           Add recordings, and a label file for each one. Every recording needs at least 3 epochs of
-          each brain state that’s scored, but much more is better. Use recordings from several
+          each brain state that’s scored, but many more are better. Use recordings from several
           subjects, so that the model works for new ones.
         </li>
         <li>
@@ -783,6 +783,27 @@
       <p>
         If the page closes before you save, or you cancel an export by accident, open the same
         recording in the same browser, and you can restore your labels.
+      </p>
+
+      <h3>Changing the settings</h3>
+      <p>Each brain state has:</p>
+      <ul>
+        <li>
+          <strong>Key:</strong> what you press to label an epoch, and the number in label files
+        </li>
+        <li>
+          <strong>Scored:</strong> whether models should give epochs this label. Turn this off for
+          labels that aren’t really brain states, like one for artifacts.
+        </li>
+        <li>
+          <strong>Frequency:</strong> about how much of the time a subject spends in this state, from 0
+          to 1. This is used for automatic scoring, and doesn’t have to be very accurate.
+        </li>
+      </ul>
+      <p>
+        The EMG filter is applied before calculating EMG power. If you change it or the brain states,
+        your existing models and calibration files might not work as expected, so you’ll probably want
+        to create new ones.
       </p>
 
       <h3>Using settings from the desktop app</h3>
