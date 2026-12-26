@@ -5,7 +5,6 @@ new version conflicts with another package, we find out before anything changes.
 rest, in another process.
 """
 
-import importlib.metadata
 import json
 import logging
 import os
@@ -51,19 +50,21 @@ def _run_pip(arguments: list[str], on_output: Callable[[str], None]) -> None:
         creationflags=_get_creation_flags(),
     )
     errors = []
+    last_line = ""
     with process:
         try:
             for line in process.stdout:
                 logger.info("pip: %s", line.rstrip())
                 if line.startswith("ERROR: "):
                     errors.append(line.removeprefix("ERROR: ").strip())
+                last_line = line.strip() or last_line
                 on_output(line)
         except BaseException:
             process.kill()
             raise
     if process.returncode != 0:
-        # the first one is the most specific
-        reason = errors[0] if errors else f"it stopped with code {process.returncode}"
+        # The first one is the most specific. If pip has a bug, its traceback is after "Exception:".
+        reason = errors[0] if errors and errors[0] != "Exception:" else last_line
         raise ValueError(
             f"The update couldn't be downloaded, so nothing was changed. pip says: {reason}"
         )
@@ -72,6 +73,14 @@ def _run_pip(arguments: list[str], on_output: Callable[[str], None]) -> None:
 def _get_creation_flags() -> int:
     # otherwise, Windows can open a terminal, and closing it would stop the program
     return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def _can_report_progress() -> bool:
+    """Check whether pip has "raw" progress. Python 3.11 comes with a version that doesn't."""
+    lines = []
+    _run_pip(["--version"], lines.append)
+    match = re.search(r"^pip (\S+) from", "".join(lines), re.MULTILINE)
+    return match is not None and Version(match[1]) >= RAW_PROGRESS_VERSION
 
 
 class Installation:
@@ -139,10 +148,9 @@ class Installation:
             finished = max(n_started - 1, 0)
             on_progress(min((finished + part) / len(packages), 1.0))
 
-        can_report = Version(importlib.metadata.version("pip")) >= RAW_PROGRESS_VERSION
         # unlike "pip download", this also builds packages that don't have a wheel
         arguments = ["wheel", "--no-deps", "--wheel-dir", str(self.folder / "wheels")]
-        arguments += ["--progress-bar", "raw" if can_report else "off"]
+        arguments += ["--progress-bar", "raw" if _can_report_progress() else "off"]
         _run_pip([*arguments, *packages], on_output)
 
     def is_ready(self) -> bool:

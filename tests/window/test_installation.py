@@ -4,6 +4,7 @@ These use pip and small packages with the same name as this one. They never cont
 the environment that they run in.
 """
 
+import importlib.metadata
 import importlib.util
 import json
 import shlex
@@ -73,7 +74,7 @@ def test_missing_version(releases, folder):
 
 def test_keep_pytorch(releases, folder, monkeypatch):
     """The update should fail if it would replace a version of PyTorch that supports GPUs"""
-    current = installation.importlib.metadata.version("torch")
+    current = importlib.metadata.version("torch")
     monkeypatch.setattr(updates, "_get_gpu_version", lambda: current)
     make_wheel(releases, NEW, requirements=("torch>=999",))
     with pytest.raises(ValueError, match="conflict"):
@@ -83,6 +84,24 @@ def test_keep_pytorch(releases, folder, monkeypatch):
     update = Installation(folder)
     update.download(NEW, lambda _: None)
     assert len(list((folder / "wheels").iterdir())) == 1
+
+
+@pytest.mark.parametrize(
+    "version, expected", [("22.3", False), ("24.0", False), ("24.1", True)]
+)
+def test_can_report_progress(monkeypatch, version, expected):
+    def run_pip(_, on_output):
+        on_output("WARNING: something else\n")
+        on_output(f"pip {version} from /somewhere/pip (python 3.11)\n")
+
+    monkeypatch.setattr(installation, "_run_pip", run_pip)
+    assert installation._can_report_progress() == expected
+
+
+def test_unusual_error():
+    """Not every error from pip has the same format"""
+    with pytest.raises(ValueError, match=r"pip says: .*missing-option"):
+        installation._run_pip(["wheel", "--missing-option"], lambda _: None)
 
 
 def test_already_installed(folder, monkeypatch):
@@ -109,6 +128,7 @@ def test_progress(folder, monkeypatch):
     monkeypatch.setattr(
         installation, "_run_pip", lambda _, on_output: [*map(on_output, lines)]
     )
+    monkeypatch.setattr(installation, "_can_report_progress", lambda: True)
     progress = []
     Installation(folder)._download_packages(["a==1", "b==1"], progress.append)
     assert progress == [0, 0, 0, 0.25, 0.25, 0.5, 0.5, 0.5]
