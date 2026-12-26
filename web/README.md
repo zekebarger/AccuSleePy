@@ -77,7 +77,7 @@ instead of Pyodide and ONNX Runtime. This will replace the Qt interface, but it 
 After `npm run build`, run this from the root of the repository:
 
 ```shell
-poetry run python -m accusleepy.window
+poetry run python -m accusleepy
 ```
 
 `tests/window/check.py` opens the window and checks that everything works in the system's web
