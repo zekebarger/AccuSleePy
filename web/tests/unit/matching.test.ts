@@ -6,6 +6,7 @@ import {
   checkLabels,
   checkLabelsForTraining,
   countEpochs,
+  describeLocation,
   getPath,
   identifyFile,
   isSameFile,
@@ -187,6 +188,32 @@ describe('matching labels', () => {
       null,
       null,
     ])
+  })
+
+  it('uses the locations of files if they are known', () => {
+    const addLocal = (location: string, batch: number) => {
+      const name = location.replace(/^.*[/\\]/, '')
+      const file = { id: location, name, location, size: 0, lastModified: 0 }
+      const contents = name.includes('calibration')
+        ? 'calibration'
+        : { edf: null, nSamples: 5, problem: null }
+      const { recordings, calibration } = sortFiles([{ file, folder: '' }], [contents], batch)
+      return [...recordings, ...calibration][0]
+    }
+    // these were added separately
+    const recordings = ['/1/a.csv', '/2/a.csv', 'C:\\1\\a.csv'].map((path, i) => addLocal(path, i))
+    const files = ['/2/a_calibration.csv', 'C:\\1\\a_calibration.csv'].map((path) =>
+      addLocal(path, 3),
+    )
+    expect(recordings.map((r) => matchCalibration(r, recordings, files))).toEqual([
+      null,
+      files[0],
+      files[1],
+    ])
+    expect(recordings.map(describeLocation)).toEqual(['/1/a.csv', '/2/a.csv', 'C:\\1\\a.csv'])
+    // everything except their locations is the same
+    expect(isSameFile(recordings[0], recordings[1])).toBe(false)
+    expect(isSameFile(recordings[0], addLocal('/1/a.csv', 4))).toBe(true)
   })
 
   it('recognizes a file that was added twice', () => {

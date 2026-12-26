@@ -321,7 +321,7 @@ def test_choose_files(client, server, recording):
     _, [file] = client.call("choose-files", options)
     assert file["name"] == recording.name
     assert file["size"] == recording.stat().st_size
-    assert str(recording.parent) not in json.dumps(file)
+    assert file["location"] == str(recording)
     # the next dialog should start in the same folder
     client.call("choose-files", options)
     assert server.dialogs.calls[-1] == (str(recording.parent), [".csv", ".edf"], True)
@@ -659,11 +659,15 @@ def make_training_request(recordings, training_epochs=20, **options):
 
 
 def test_choose_folder(client, server, training_folder):
-    """List the files that might be useful, without revealing where the folder is"""
+    """List the files that might be useful"""
     assert client.call("choose-folder") == (200, None)
     server.dialogs.folder = training_folder
     _, files = client.call("choose-folder")
-    assert str(training_folder.parent) not in json.dumps(files)
+    folders = {file["folder"]: Path(file["location"]).parent for file in files}
+    assert folders == {
+        "data/Day1": training_folder / "Day1",
+        "data/Day2": training_folder / "Day2",
+    }
     assert sorted((file["folder"], file["name"]) for file in files) == [
         ("data/Day1", "calibration.csv"),
         ("data/Day1", "labels.csv"),
@@ -998,8 +1002,8 @@ def test_recording_lists(client, server, training_folder, tmp_path):
     status, opened = client.call("open-recording-list", {"id": client.choose(path)})
     assert status == 200
     assert opened["nEmpty"] == 1
-    assert str(training_folder.parent) not in json.dumps(opened)
     first, second, third = opened["recordings"]
+    assert first["recording"]["location"] == recordings[0].recording_file
     assert [
         (row["recording"]["folder"], row["recording"]["exists"])
         for row in opened["recordings"]

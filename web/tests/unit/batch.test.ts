@@ -7,7 +7,7 @@ import { isMissing, isSameLocation } from '../../src/table'
 // tests/window/check.py uses the screen in the native window
 
 const makeFile = (id: string, exists?: boolean): AddedFile => ({
-  file: { id, name: 'a.csv', size: 0, lastModified: 0, exists },
+  file: { id, name: 'a.csv', location: `/${id}/a.csv`, size: 0, lastModified: 0, exists },
   folder: '',
   group: '',
 })

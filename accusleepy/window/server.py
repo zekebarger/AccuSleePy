@@ -171,6 +171,7 @@ class Server(ThreadingHTTPServer):
         return {
             "id": self.files.add(path),
             "name": path.name,
+            "location": str(path),
             "size": info.st_size,
             "lastModified": info.st_mtime_ns // 1_000_000
             if modified is None
@@ -184,7 +185,11 @@ class Server(ThreadingHTTPServer):
         """
         if path.is_file():
             return self.describe_file(path) | {"exists": True}
-        file = {"id": self.files.add(path), "name": path.name}
+        file = {
+            "id": self.files.add(path),
+            "name": path.name,
+            "location": str(path),
+        }
         return file | {"size": 0, "lastModified": 0, "exists": False}
 
     def describe_dropped_files(self, paths: list[Path | None]) -> dict:

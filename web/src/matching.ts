@@ -85,6 +85,20 @@ export async function identifyFile(file: File): Promise<FileContents> {
 export const getPath = ({ folder, file }: AddedFile) =>
   folder === '' ? file.name : `${folder}/${file.name}`
 
+const getLocation = (file: AppFile) => ('location' in file ? file.location : null)
+
+/** Get the full path of a file. Browsers don't tell us, so then it's only the part that we know. */
+export const describeLocation = (added: AddedFile) => getLocation(added.file) ?? getPath(added)
+
+/** Get the part of a path that comes before the file's name. */
+const getFolder = (path: string) => path.slice(0, Math.max(path.search(/[^/\\]*$/), 0))
+
+/** Find out which group a file belongs to, or use this one if we don't know which folder it's in. */
+export function getGroup(file: AppFile, group: string): string {
+  const location = getLocation(file)
+  return location === null ? group : getFolder(location)
+}
+
 /**
  * Find the recordings, label files, and calibration files that the user added.
  *
@@ -99,7 +113,7 @@ export function sortFiles(files: ChosenFile[], contents: FileContents[], batch: 
   const unrecognized: AppFile[] = []
   files.forEach(({ file, folder }, i) => {
     // if there isn't a folder, they were chosen individually. Those are usually from one folder.
-    const added: AddedFile = { file, folder, group: `${batch}/${folder}` }
+    const added = { file, folder, group: getGroup(file, `${batch}/${folder}`) }
     const identity = contents[i]
     if (identity === 'labels') labels.push(added)
     else if (identity === 'calibration') calibration.push(added)
@@ -163,10 +177,14 @@ export function matchLabels(
 }
 
 /** Check whether two files are the same one, added twice. */
-export const isSameFile = (a: AddedFile, b: AddedFile) =>
-  getPath(a) === getPath(b) &&
-  a.file.size === b.file.size &&
-  a.file.lastModified === b.file.lastModified
+export function isSameFile(a: AddedFile, b: AddedFile): boolean {
+  if ('id' in a.file && 'id' in b.file) return a.file.id === b.file.id
+  return (
+    getPath(a) === getPath(b) &&
+    a.file.size === b.file.size &&
+    a.file.lastModified === b.file.lastModified
+  )
+}
 
 /** Get the number of epochs in a recording, or null if we'd have to read all of it. */
 export function countEpochs(

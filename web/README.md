@@ -95,8 +95,9 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   `src/worker/backend.ts` uses the web worker, and `src/local/backend.ts` uses Python on the same
   computer, when the page is in the native window.
 - `src/local/` is the page's half of the native window, and `accusleepy/window/` is the other half.
-  Python shows the file dialogs, and the page refers to files by ID, so it usually only sees their names
-  and the folders inside of the one that the user chose.
+  Python shows the file dialogs, and the page refers to files by ID, so it can only use the ones that
+  the user chose. It also gets their locations, but only to display them and to find out which files
+  are in the same folder.
   Signals are sent in blocks, and Python frees them afterwards. Its server only accepts requests from
   the window. `src/local/drop.ts` decides what to do with files that are dropped on the window. The
   page can't find out where those are either, so Python gets the drop event from pywebview.

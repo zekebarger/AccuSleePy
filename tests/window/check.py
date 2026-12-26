@@ -381,6 +381,7 @@ def make_training_folder(folder):
 def check_training(window, folder):
     """Train a model, starting from the first screen"""
     model = folder / "model.pth"
+    added = str(folder / "training" / "Day1" / "recording.parquet")
     text = "document.getElementById('{}').textContent"
     hidden = "document.getElementById('{}').hidden"
 
@@ -394,7 +395,7 @@ def check_training(window, folder):
     row = "document.querySelector('#training-table tbody tr')"
     wait(window, f"!!{row}")
     name = window.evaluate_js(f"{row}.querySelector('th').textContent")
-    check("a folder was added", name == "training/Day1/recording.parquet", name)
+    check("a folder was added", name == added, name)
     start = "document.getElementById('start-training')"
     wait(window, f"!{start}.disabled")
     status = window.evaluate_js(f"{row}.textContent")
@@ -406,7 +407,7 @@ def check_training(window, folder):
     drop(window, folder / "training")
     wait(window, f"!!{row} && !{start}.disabled")
     name = window.evaluate_js(f"{row}.querySelector('th').textContent")
-    check("folders can be dropped", name == "training/Day1/recording.parquet", name)
+    check("folders can be dropped", name == added, name)
 
     # cancel it, which closes the connection to Python
     window.evaluate_js(f"{start}.click(), 0")
@@ -463,9 +464,10 @@ def check_batch(window, folder):
     wait(window, f"{row}.length === 2 && {model_status}.hidden && !{start}.disabled")
     text = window.evaluate_js(f"{start}.textContent")
     check("a list can be dropped", text == "Score 1 of 2 recordings", text)
+    window.create_file_dialog = lambda *_, **__: (calibration,)
     window.evaluate_js("""{
       const [menu] = document.querySelectorAll('tr:nth-child(2) [aria-label^="Calibration file"]')
-      menu.selectedIndex = 1
+      menu.value = 'choose'
       menu.dispatchEvent(new Event('input', { bubbles: true }))
     }""")
     wait(window, f"{start}.textContent === 'Score' && !{start}.disabled")
@@ -476,7 +478,7 @@ def check_batch(window, folder):
         f"[...{dialog}.querySelectorAll('li')].map((item) => item.textContent).join()"
     )
     names = window.evaluate_js(items)
-    check("files that would be replaced are listed", names.endswith("/old.csv"), names)
+    check("files that would be replaced are listed", names == str(old), names)
     check("nothing has changed yet", old.read_bytes() == old_contents)
     window.evaluate_js(f"{dialog}.querySelectorAll('button')[1].click(), 0")
     message = "document.getElementById('batch-message')"

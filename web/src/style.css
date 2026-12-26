@@ -370,7 +370,7 @@ button.dismiss {
 }
 
 #batch {
-  width: min(1240px, calc(100vw - 32px));
+  width: min(1500px, calc(100vw - 32px));
 }
 
 :is(#training, #batch) > header {
@@ -517,6 +517,12 @@ button.dismiss {
   margin-top: 4px;
 }
 
+:is(#training-table, #batch-table) td small:not([hidden]) {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
 :is(#training-table, #batch-table) .problem {
   color: var(--error-text);
 }
@@ -558,8 +564,14 @@ button.dismiss {
   color: var(--muted);
 }
 
+/* these have full paths */
+#batch-table tbody th {
+  min-width: 220px;
+}
+
 #batch-table td select {
-  width: 215px;
+  width: 100%;
+  min-width: 215px;
 }
 
 #batch-min-bout-length {

@@ -10,7 +10,7 @@ import {
   updateProgress,
 } from './dom'
 import { isLocal } from './local/server'
-import { type AddedFile, checkLabelsForTraining, countEpochs, getPath } from './matching'
+import { type AddedFile, checkLabelsForTraining, countEpochs, describeLocation } from './matching'
 import type { ChannelChoice } from './readers/edf'
 import { countLabels, describeCounts } from './readers/labels'
 import { download } from './save'
@@ -275,7 +275,7 @@ export class TrainingScreen {
     await this.#backend.tasks.run('prepare-training', null, undefined, signal)
     for (const [i, row] of rows.entries()) {
       if (this.#getResult(row)) continue
-      const text = `Processing recording ${i + 1} of ${rows.length}: ${getPath(row.recording)}`
+      const text = `Processing recording ${i + 1} of ${rows.length}: ${describeLocation(row.recording)}`
       this.#showProgress(text, i / rows.length)
       await this.#process(row, signal, (fraction) =>
         this.#showProgress(text, (i + fraction) / rows.length),
@@ -350,7 +350,7 @@ export class TrainingScreen {
   #showResult({ file, agreement }: TrainedModel, epochLength: number, rows: Row[]): void {
     this.#model = { file, name: getModelName(epochLength, new Date()), saved: false }
     const results = rows.map((row) => ({
-      path: getPath(row.recording),
+      path: describeLocation(row.recording),
       result: this.#results.get(row)!,
     }))
     const nUsed = results.filter(({ result }) => result.output).length

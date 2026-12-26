@@ -43,7 +43,7 @@ test('update the file that labels came from, but ask if that fails', async () =>
     return Response.json(null)
   })
 
-  const file = { id: '1', name: 'old.csv', size: 1, lastModified: 0 }
+  const file = { id: '1', name: 'old.csv', location: '/old.csv', size: 1, lastModified: 0 }
   const saver = new LabelSaver('old.csv', await new LocalBackend().getLabelLocation(file))
   const labels = Int8Array.of(1)
   expect(saver.filename).toBe('old.csv')

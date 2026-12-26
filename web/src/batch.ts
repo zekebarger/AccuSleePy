@@ -5,7 +5,7 @@ import { type Config, UNDEFINED_LABEL } from './config'
 import { closeConfirmation, confirmChoice, getElement, setButtonText, updateProgress } from './dom'
 import { runTask } from './local/backend'
 import { call, type LocalFile } from './local/server'
-import { type AddedFile, checkLabels, countEpochs, getPath } from './matching'
+import { type AddedFile, checkLabels, countEpochs, describeLocation, getGroup } from './matching'
 import { checkModel, INCLUDED_EPOCH_LENGTHS, type ModelInfo } from './model'
 import { countLabels, describeCounts } from './readers/labels'
 import {
@@ -124,9 +124,9 @@ export class BatchScreen {
             recording: getFileId(recording),
             suggestedName: `${recording.file.name.replace(/\.[^.]*$/, '')}_labels.csv`,
           })
-          // it could be in any folder
-          return file && { file, folder: '', group: 'chosen' }
+          return file && { file, folder: '', group: getGroup(file, '') }
         },
+        chooseCalibration: () => this.#chooseCalibration(),
       },
       onChange: () => this.#update(),
       onError: (message) => this.showError(message),
@@ -218,6 +218,24 @@ export class BatchScreen {
     action().catch((error) => this.showError(getMessage(error)))
   }
 
+  /** Ask which calibration file to use. This returns null if the user cancels. */
+  async #chooseCalibration(): Promise<AddedFile | null> {
+    this.#error.hidden = true
+    const [file] = await call<LocalFile[]>('choose-files', {
+      extensions: ['.csv'],
+      multiple: false,
+    })
+    if (!file) return null
+    const [contents] = await this.#backend.identifyFiles([file])
+    if (contents !== 'calibration') {
+      throw new Error(
+        `${file.name} isn’t a calibration file. You can create one after opening a recording, by ` +
+          'clicking “Score automatically”.',
+      )
+    }
+    return { file, folder: '', group: getGroup(file, '') }
+  }
+
   /** Replace the recordings with the ones in a list, which could be from the Qt interface. */
   async #openList(file: LocalFile): Promise<void> {
     const { recordings, nEmpty } = await call<RecordingList>('open-recording-list', { id: file.id })
@@ -227,7 +245,7 @@ export class BatchScreen {
     const contents = await this.#backend.identifyFiles(found)
     const addFile = (added: LocalFile): AddedFile => {
       const folder = added.folder ?? ''
-      return { file: added, folder, group: `${file.id}/${folder}` }
+      return { file: added, folder, group: getGroup(added, folder) }
     }
     const describe = (recording: LocalFile) => {
       const added = addFile(recording)
@@ -452,7 +470,8 @@ export class BatchScreen {
       // files can be created or deleted after they're chosen
       ;(labels.file as LocalFile).exists = exists
       if (!exists) return
-      replaced.push(getPath(labels) + (hasOtherColumns ? ' (its other columns will be lost)' : ''))
+      const note = hasOtherColumns ? ' (its other columns will be lost)' : ''
+      replaced.push(describeLocation(labels) + note)
     })
     if (replaced.length === 0) return true
     const text = isChecked('batch-only-undefined')
@@ -471,7 +490,7 @@ export class BatchScreen {
     this.#table.rememberChannels(rows)
     let nScored = 0
     for (const [i, row] of rows.entries()) {
-      const text = `Scoring recording ${i + 1} of ${rows.length}: ${getPath(row.recording)}`
+      const text = `Scoring recording ${i + 1} of ${rows.length}: ${describeLocation(row.recording)}`
       const onProgress = (fraction: number) =>
         updateProgress(this.#progress, text, (i + fraction) / rows.length)
       onProgress(0)

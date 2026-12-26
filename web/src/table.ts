@@ -5,8 +5,8 @@ import { getElement } from './dom'
 import {
   type AddedFile,
   type AddedRecording,
+  describeLocation,
   describeUnrecognized,
-  getPath,
   isSameFile,
   matchCalibration,
   matchLabels,
@@ -16,8 +16,8 @@ import type { ChannelChoice } from './readers/edf'
 
 const SIGNALS = ['eeg', 'emg'] as const
 
-/** Options in the menus that aren't files */
-const NEW_FILE = 'new'
+/** The value of an option that opens a dialog, instead of being a file */
+const CHOOSE_FILE = 'choose'
 
 /** A recording in the table */
 export interface Row {
@@ -30,6 +30,9 @@ export interface Row {
   element: HTMLTableRowElement
   labelMenu: HTMLSelectElement
   calibrationMenu: HTMLSelectElement | null
+  /** Where those files are. These are hidden if it's the same folder as the recording. */
+  labelLocation: HTMLElement
+  calibrationLocation: HTMLElement
   /** if several are selected, some changes affect all of them */
   checkbox: HTMLInputElement | null
   status: HTMLElement
@@ -56,6 +59,8 @@ export interface ScoringColumns {
   getDefaultLabels(recordings: AddedFile[]): Promise<AddedFile[]>
   /** Ask the user where to save labels for a recording. This returns null if they cancel. */
   chooseNewLabels(recording: AddedFile): Promise<AddedFile | null>
+  /** Ask the user for a calibration file. This returns null if they cancel. */
+  chooseCalibration(): Promise<AddedFile | null>
 }
 
 interface TableOptions {
@@ -88,6 +93,16 @@ export const isSameLocation = (a: AddedFile | null, b: AddedFile | null) =>
 /** Check whether a recording still needs a label file, or would get a new one. */
 const needsLabels = ({ labels, ownLabels }: Row) =>
   !labels || (labels === ownLabels[0] && isMissing(labels.file))
+
+/** Display a path, and allow it to be divided between lines. */
+function showPath(element: HTMLElement, path: string): void {
+  const parts = path.split(/(?<=[/\\])/)
+  element.replaceChildren(...parts.flatMap((part) => [part, document.createElement('wbr')]))
+}
+
+/** Describe a file in a menu. If the full path is known, the name is first so that it's visible. */
+const describeBriefly = (added: AddedFile) =>
+  'location' in added.file ? `${added.file.name} (${added.group})` : describeLocation(added)
 
 /** Make a list of files without repeating any, but keep the one that's selected. */
 const removeDuplicates = (files: AddedFile[], selected: AddedFile | null) =>
@@ -283,7 +298,7 @@ export class RecordingTable {
   /** @param defaultLabels where to save labels if the user doesn't choose a file */
   #createRow(recording: AddedRecording, defaultLabels?: AddedFile): Row {
     const element = document.createElement('tr')
-    const path = getPath(recording)
+    const path = describeLocation(recording)
     const isScoring = Boolean(this.#options.scoring)
     const createMenu = (label: string) => {
       const menu = document.createElement('select')
@@ -298,6 +313,8 @@ export class RecordingTable {
       element,
       labelMenu: createMenu('Labels'),
       calibrationMenu: isScoring ? createMenu('Calibration file') : null,
+      labelLocation: document.createElement('small'),
+      calibrationLocation: document.createElement('small'),
       checkbox: null,
       status: document.createElement('span'),
       channelMenus: null,
@@ -313,8 +330,7 @@ export class RecordingTable {
     }
     const header = document.createElement('th')
     header.scope = 'row'
-    // allow long paths to be divided between lines
-    header.append(...path.split(/(?<=\/)/).flatMap((part) => [part, document.createElement('wbr')]))
+    showPath(header, path)
     element.append(header)
 
     const signals = element.insertCell()
@@ -328,21 +344,21 @@ export class RecordingTable {
 
     row.labelMenu.addEventListener('input', () => {
       const { value } = row.labelMenu
-      if (value === NEW_FILE) void this.#chooseNewLabels(row)
+      if (value === CHOOSE_FILE) void this.#chooseNewLabels(row)
       else this.#chooseLabels(row, value === '' ? null : this.#getLabelChoices(row)[Number(value)])
     })
-    element.insertCell().append(row.labelMenu)
+    element.insertCell().append(row.labelMenu, row.labelLocation)
     const { calibrationMenu } = row
     if (calibrationMenu) {
       calibrationMenu.addEventListener('input', () => {
         const { value } = calibrationMenu
-        const files = this.#getCalibrationChoices(row)
-        for (const other of this.#getSelected(row)) {
-          other.calibration = value === '' ? null : files[Number(value)]
-          this.#updateCalibrationMenu(other)
+        if (value === CHOOSE_FILE) void this.#chooseCalibration(row)
+        else {
+          const files = this.#getCalibrationChoices(row)
+          this.#setCalibration(row, value === '' ? null : files[Number(value)])
         }
       })
-      element.insertCell().append(calibrationMenu)
+      element.insertCell().append(calibrationMenu, row.calibrationLocation)
     }
     element.insertCell().append(row.status)
     const remove = document.createElement('button')
@@ -422,7 +438,7 @@ export class RecordingTable {
   /** Choose labels for a recording, and for others without labels that have a similar file. */
   #chooseLabels(row: Row, labels: AddedFile | null): void {
     row.labels = labels
-    row.labelMenu.title = labels ? getPath(labels) : ''
+    this.#showLocation(row, labels, row.labelMenu, row.labelLocation)
     if (!labels || row.ownLabels.includes(labels)) return
     const { name } = labels.file
     for (const other of this.#rows) {
@@ -453,6 +469,46 @@ export class RecordingTable {
     } catch (error) {
       onError(getMessage(error))
     }
+  }
+
+  /** Use a calibration file for a recording, and for the others if several are selected. */
+  #setCalibration(row: Row, calibration: AddedFile | null): void {
+    for (const other of this.#getSelected(row)) {
+      other.calibration = calibration
+      this.#updateCalibrationMenu(other)
+    }
+  }
+
+  /** Ask for a calibration file that isn't in the menu. */
+  async #chooseCalibration(row: Row): Promise<void> {
+    const { scoring, onChange, onError } = this.#options
+    // the menu shouldn't say this while the dialog is open, or if the user cancels
+    this.#updateCalibrationMenu(row)
+    try {
+      const file = await scoring!.chooseCalibration()
+      if (!file) return
+      const known = this.#calibrationFiles.find((other) => isSameLocation(other, file))
+      if (!known) this.#calibrationFiles.push(file)
+      this.#setCalibration(row, known ?? file)
+      // the other recordings can use it too
+      this.updateMenus()
+      onChange()
+    } catch (error) {
+      onError(getMessage(error))
+    }
+  }
+
+  /** Show where a file is, since the menu only has space for part of its name. */
+  #showLocation(
+    { recording }: Row,
+    file: AddedFile | null,
+    menu: HTMLSelectElement,
+    element: HTMLElement,
+  ): void {
+    const path = file ? describeLocation(file) : ''
+    menu.title = path
+    element.hidden = !file || file.group === recording.group
+    showPath(element, path)
   }
 
   /** After a channel is changed, do the same thing in other recordings that have it. */
@@ -522,11 +578,10 @@ export class RecordingTable {
     // when scoring, there's always a default
     const placeholder = isScoring ? [] : [new Option('Choose labels…', '')]
     const groups = this.#createOptions(row, this.#getLabelChoices(row), 'label files')
-    const others = isScoring ? [new Option('Another new file…', NEW_FILE)] : []
+    const others = isScoring ? [new Option('Choose another file…', CHOOSE_FILE)] : []
     labelMenu.replaceChildren(...placeholder, ...groups, ...others)
     labelMenu.value = labels ? String(this.#getLabelChoices(row).indexOf(labels)) : ''
-    // there isn't enough space for long names
-    labelMenu.title = labels ? getPath(labels) : ''
+    this.#showLocation(row, labels, labelMenu, row.labelLocation)
   }
 
   #updateCalibrationMenu(row: Row): void {
@@ -534,24 +589,26 @@ export class RecordingTable {
     if (!calibrationMenu) return
     const files = this.#getCalibrationChoices(row)
     calibrationMenu.replaceChildren(
-      new Option('Choose a file…', ''),
+      new Option('No file chosen', ''),
       ...this.#createOptions(row, files, 'calibration files'),
+      new Option('Choose a file…', CHOOSE_FILE),
     )
     calibrationMenu.value = calibration ? String(files.indexOf(calibration)) : ''
-    calibrationMenu.title = calibration ? getPath(calibration) : ''
+    this.#showLocation(row, calibration, calibrationMenu, row.calibrationLocation)
   }
 
   /** Create options for files, in groups. Their values are their positions in the list. */
   #createOptions({ recording, ownLabels }: Row, files: AddedFile[], description: string) {
     const nearby = document.createElement('optgroup')
-    nearby.label = recording.folder === '' ? 'Added together' : 'Same folder'
+    const isKnown = recording.folder !== '' || 'location' in recording.file
+    nearby.label = isKnown ? 'Same folder' : 'Added together'
     const others = document.createElement('optgroup')
     others.label = `Other ${description}`
     const first: HTMLOptionElement[] = []
     files.forEach((file, i) => {
       const isOwn = ownLabels.includes(file)
       const isNearby = isOwn || file.group === recording.group
-      const name = isNearby ? file.file.name : getPath(file)
+      const name = file.group === recording.group ? file.file.name : describeBriefly(file)
       const suffix = !isMissing(file.file) ? '' : isOwn ? ' (new file)' : ' (missing)'
       const option = new Option(name + suffix, `${i}`)
       if (isOwn) first.push(option)

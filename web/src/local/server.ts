@@ -16,6 +16,8 @@ export const isLocal = (): boolean => globalThis.accusleepyItems !== undefined
 export interface LocalFile {
   id: string
   name: string
+  /** the full path. This is only for showing it to the user, since requests need the ID. */
+  location: string
   size: number
   /** in milliseconds since 1970 */
   lastModified: number
