@@ -94,6 +94,9 @@ environment/bin/python -m pip install dist/*.whl
 environment/bin/python tests/window/check_update.py dist/*.whl
 ```
 
+Add `--by-hand` to click the buttons yourself. To do that on another computer, copy the wheel, `check_update.py`,
+and `packages.py` to the same folder.
+
 ### Building the package
 
 The wheel needs the page, which isn't committed. From the root of the repository:

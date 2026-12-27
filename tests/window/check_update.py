@@ -1,6 +1,6 @@
 """Check that an installed copy of AccuSleePy can update itself, using a real window
 
-    python tests/window/check_update.py WHEEL [--gui qt]
+    python tests/window/check_update.py WHEEL [--gui qt] [--by-hand]
 
 Use a Python environment where that wheel is installed, but not one that matters. This installs other
 versions there, and puts the original one back at the end. The new versions come from a package index on
@@ -11,6 +11,9 @@ The app runs this file too, and each time it's updated, it opens again:
 1. The original version can't download 98.0.0, so it stays open. Then, it installs 99.0.0.
 2. 99.0.0 says that the update worked. Then, it installs 99.0.1.
 3. 99.0.1 can't be imported, so the installer explains the problem in the browser.
+
+With --by-hand, you click the buttons instead, and nothing is checked. The first update works, and the
+second one doesn't. This only needs packages.py from the same folder, not the rest of the repository.
 """
 
 import argparse
@@ -30,10 +33,21 @@ from pathlib import Path
 
 GOOD, BROKEN, MISSING = "99.0.0", "99.0.1", "98.0.0"
 TIMEOUT = 240  # seconds, for everything
+INSTRUCTIONS = f"""
+AccuSleePy is opening. These versions aren't real, so their release notes don't exist.
+
+1. Click "Update and restart". The window should close, and version {GOOD} should open after a
+   few seconds. It should say that AccuSleePy was updated.
+2. Do the same thing again. Version {BROKEN} is broken, so your browser should open a page that explains
+   the problem. Don't run the command on that page, since this will put the original version back.
+
+When you're done, make sure that AccuSleePy is closed, and then press Enter here.
+"""
 
 parser = argparse.ArgumentParser()
 parser.add_argument("wheel", type=Path)
 parser.add_argument("--gui")
+parser.add_argument("--by-hand", action="store_true")
 # the app has this
 parser.add_argument("--folder", type=Path)
 options = parser.parse_args()
@@ -46,7 +60,7 @@ def run_app(folder: Path) -> None:
     from accusleepy.window.updates import Updates
 
     version = importlib.metadata.version("accusleepy")
-    available = [BROKEN if version == GOOD else MISSING]
+    available = [BROKEN if version == GOOD else GOOD if options.by_hand else MISSING]
 
     def check(name, passed, detail=""):
         with open(folder / "results.jsonl", "a", encoding="utf-8") as f:
@@ -62,6 +76,9 @@ def run_app(folder: Path) -> None:
         updates=Updates(fetch),
         installation=Installation(folder / "update"),
     )
+    if options.by_hand:
+        app.run(gui=options.gui)
+        return
     window = app.window
 
     def wait(expression):
@@ -127,7 +144,7 @@ def install_original(wheel: Path) -> None:
 
 
 def main(folder: Path) -> bool:
-    """:return: whether everything worked"""
+    """:return: whether everything worked. If the user is clicking the buttons, we can't tell."""
     # these can't be imported by the app, since it runs in another folder
     from packages import copy_wheel
 
@@ -147,7 +164,6 @@ def main(folder: Path) -> bool:
     )
     command = shlex.join([Path(sys.executable).as_posix(), browser.as_posix()])
     environment = os.environ | {
-        "BROWSER": f"{command} %s",
         "PIP_INDEX_URL": f"http://127.0.0.1:{server.server_port}/simple/",
         "PIP_EXTRA_INDEX_URL": "",
         "PIP_CONFIG_FILE": str(folder / "missing"),
@@ -156,12 +172,19 @@ def main(folder: Path) -> bool:
     arguments = [str(options.wheel), "--folder", str(folder)]
     if options.gui:
         arguments += ["--gui", options.gui]
+    if options.by_hand:
+        arguments.append("--by-hand")
+    else:
+        environment["BROWSER"] = f"{command} %s"
     start = time.time()
     first = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), *arguments],
         env=environment,
         cwd=folder,
     )
+    if options.by_hand:
+        input(INSTRUCTIONS)
+        return True
     results = folder / "results.jsonl"
     while not address.exists() and time.time() - start < TIMEOUT:
         # after the first one, the windows aren't our children, so wait for what they write
