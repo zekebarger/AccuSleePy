@@ -26,7 +26,6 @@ def installed(monkeypatch):
     monkeypatch.setattr(updates, "get_version", lambda: "1.9.0")
     monkeypatch.setattr(updates, "is_repository", lambda: False)
     monkeypatch.setattr(updates, "_get_installer", lambda: "pip")
-    monkeypatch.setattr(updates, "_get_gpu_version", lambda: None)
     monkeypatch.setattr(updates.importlib.util, "find_spec", lambda _: object())
     monkeypatch.setattr(updates, "_is_externally_managed", lambda: False)
     monkeypatch.setattr(updates, "_is_writable", lambda _: True)
@@ -103,24 +102,6 @@ def test_unknown_version(installed, monkeypatch):
     monkeypatch.setattr(updates, "get_version", lambda: "")
     with pytest.raises(ValueError, match="its version is unknown"):
         Updates(lambda: [make_file("2.0.0")]).check()
-
-
-def test_keep_gpu_support(installed, monkeypatch):
-    monkeypatch.setattr(updates, "_get_gpu_version", lambda: "2.13.0+cu126")
-    update = Updates(lambda: [make_file("2.0.0")]).check()
-    assert update["command"].endswith('"accusleepy==2.0.0" "torch==2.13.0+cu126"')
-    assert "supports GPUs" in update["instructions"]
-    # pip fails if this isn't possible, and that happens before anything changes
-    assert update["canInstall"]
-
-
-@pytest.mark.parametrize(
-    "version, expected",
-    [("2.13.0", None), ("2.13.0+cpu", None), ("2.13.0+cu126", "2.13.0+cu126")],
-)
-def test_gpu_version(monkeypatch, version, expected):
-    monkeypatch.setattr(updates.importlib.metadata, "version", lambda _: version)
-    assert updates._get_gpu_version() == expected
 
 
 @pytest.mark.parametrize(

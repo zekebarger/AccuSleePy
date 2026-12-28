@@ -119,19 +119,6 @@ def _get_installer() -> str:
     return (distribution.read_text("INSTALLER") or "").strip()
 
 
-def _get_gpu_version() -> str | None:
-    """Get the version of PyTorch, if it's a special one that supports GPUs
-
-    PyPI doesn't have these, so pip could replace it with one that only uses the CPU.
-    """
-    try:
-        version = importlib.metadata.version("torch")
-    except importlib.metadata.PackageNotFoundError:
-        return None
-    variant = version.partition("+")[2]
-    return version if variant and variant != "cpu" else None
-
-
 def _is_externally_managed() -> bool:
     """Check whether pip refuses to change this environment, because the system uses it
 
@@ -151,19 +138,6 @@ def _is_writable(folder: Path) -> bool:
         return False
 
 
-def get_requirements(version: str) -> list[str]:
-    """Get what pip should install for a version
-
-    This includes the current version of PyTorch if it supports GPUs. Then, if the new version of
-    AccuSleePy needs another one, pip stops with an error instead of replacing it.
-    """
-    requirements = [f"accusleepy=={version}"]
-    gpu_version = _get_gpu_version()
-    if gpu_version is not None:
-        requirements.append(f"torch=={gpu_version}")
-    return requirements
-
-
 def get_command(version: str) -> str | None:
     """Get the command for installing a version, or None if we don't know which one is right"""
     if is_repository():
@@ -181,7 +155,7 @@ def get_command(version: str) -> str | None:
             command += " --break-system-packages"
     else:
         return None
-    return " ".join([command, *(f'"{r}"' for r in get_requirements(version))])
+    return f'{command} "accusleepy=={version}"'
 
 
 def _find_obstacle() -> str | None:
@@ -226,12 +200,6 @@ def explain_update(version: str) -> dict:
         "copy this command, close AccuSleePy, and then run the command in the same place where "
         "you start AccuSleePy."
     )
-    if _get_gpu_version() is not None:
-        instructions += (
-            " This keeps your version of PyTorch, which supports GPUs. If pip says that the versions "
-            "conflict, install a newer one from pytorch.org first, and then run the command "
-            "without the part about torch."
-        )
     return {
         "instructions": instructions,
         "command": command,

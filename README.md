@@ -38,7 +38,6 @@ A web version is now available at [accusleep.info](https://accusleep.info). It c
 [venv](https://docs.python.org/3/library/venv.html),
 [conda](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html),
 etc.)
-- (optional) if you have a CUDA device and want to speed up model training, [install PyTorch](https://pytorch.org/)
 - `pip install accusleepy`
 
 Classification models for epoch lengths of 2.5, 4, 5, and 10 seconds are included.

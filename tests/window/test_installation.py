@@ -4,7 +4,6 @@ These use pip and small packages with the same name as this one. They never cont
 the environment that they run in.
 """
 
-import importlib.metadata
 import importlib.util
 import json
 import shlex
@@ -36,7 +35,6 @@ def releases(tmp_path, monkeypatch):
     monkeypatch.setenv("PIP_NO_INDEX", "1")
     monkeypatch.setenv("PIP_FIND_LINKS", str(folder))
     monkeypatch.setenv("PIP_CONFIG_FILE", str(tmp_path / "missing"))
-    monkeypatch.setattr(updates, "_get_gpu_version", lambda: None)
     monkeypatch.setattr(updates, "is_repository", lambda: False)
     monkeypatch.setattr(updates, "_get_installer", lambda: "pip")
     monkeypatch.setattr(updates, "_is_externally_managed", lambda: False)
@@ -72,14 +70,12 @@ def test_missing_version(releases, folder):
     assert not update.is_ready()
 
 
-def test_keep_pytorch(releases, folder, monkeypatch):
-    """The update should fail if it would replace a version of PyTorch that supports GPUs"""
-    current = importlib.metadata.version("torch")
-    monkeypatch.setattr(updates, "_get_gpu_version", lambda: current)
+def test_requirements(releases, folder):
+    """The update should fail if it needs something that isn't available"""
     make_wheel(releases, NEW, requirements=("torch>=999",))
-    with pytest.raises(ValueError, match="conflict"):
+    with pytest.raises(ValueError, match=r"nothing was changed.*torch>=999"):
         Installation(folder).download(NEW, lambda _: None)
-    # it's fine if the new version works with it
+    # packages that are already installed aren't downloaded again
     make_wheel(releases, NEW, requirements=("torch>=1",))
     update = Installation(folder)
     update.download(NEW, lambda _: None)

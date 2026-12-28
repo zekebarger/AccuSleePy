@@ -21,7 +21,7 @@ from platformdirs import user_cache_dir
 
 import accusleepy.window.installer as installer
 from accusleepy.fileio import get_version
-from accusleepy.window.updates import get_command, get_requirements
+from accusleepy.window.updates import get_command
 
 DEFAULT_FOLDER = Path(user_cache_dir("accusleepy")) / "update"
 # pip prints these while downloading, if we ask for "raw" progress
@@ -113,14 +113,10 @@ class Installation:
     def _find_packages(
         self, version: str, on_output: Callable[[str], None]
     ) -> list[str]:
-        """Find out which packages pip would install or replace
-
-        This fails if a version of PyTorch that supports GPUs would be replaced (see
-        get_requirements()).
-        """
+        """Find out which packages pip would install or replace"""
         report = self.folder / "report.json"
         arguments = ["install", "--dry-run", "--report", str(report)]
-        _run_pip([*arguments, *get_requirements(version)], on_output)
+        _run_pip([*arguments, f"accusleepy=={version}"], on_output)
         packages = json.loads(report.read_text(encoding="utf-8"))["install"]
         if not packages:
             raise ValueError(
