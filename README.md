@@ -34,6 +34,9 @@ Please contact zekebarger (at) gmail (dot) com with any questions or comments ab
 A web version is now available at [accusleep.info](https://accusleep.info). It can score recordings manually or automatically, and train models. If you want to score recordings in batches or train models for real-time scoring, follow the instructions below to install the desktop app.
 
 - make sure you have python 3.11, 3.12, 3.13, or 3.14 (but not 3.14.1)
+- on Linux, install the system libraries that the app's window needs. For Ubuntu 24.04:
+    - `sudo apt install python3-venv libxcb-cursor0`
+    - on ARM computers, also run `sudo apt install libsnappy1v5 libminizip1t64`
 - (recommended) create a new virtual environment (using
 [venv](https://docs.python.org/3/library/venv.html),
 [conda](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html),
