@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 GOOD, BROKEN, MISSING = "99.0.0", "99.0.1", "98.0.0"
@@ -197,7 +198,9 @@ def main(folder: Path) -> bool:
         print("PASS" if passed else "FAIL", name, detail)
         failed = failed or not passed
     opened = address.read_text() if address.exists() else ""
-    if len(lines) != 6 or first.wait(30) != 0 or not opened.endswith("problem.html"):
+    # this is either a file or a server, depending on the platform
+    page = urllib.request.urlopen(opened).read().decode() if opened else ""
+    if len(lines) != 6 or first.wait(30) != 0 or f"version {BROKEN}" not in page:
         failed = True
     print("FAIL" if failed else "PASS", "the problem was explained", opened)
     log = folder / "update" / "log.txt"

@@ -185,8 +185,9 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - If the user clicks "Update and restart", `accusleepy/window/installation.py` downloads everything that would
   change, while the window is still open. After the window closes, `accusleepy/window/installer.py` installs it in
   another process, and opens the app again. That only uses the standard library, since the other packages could be
-  replaced. If the app can't open anymore, it explains what to do in the browser. pip's output is in `log.txt`, in
-  the `update` folder of the user's cache folder for AccuSleePy.
+  replaced. If the app can't open anymore, it explains what to do in the browser. On Linux, that page comes from
+  a local server that runs for an hour, since Ubuntu's version of Firefox can't open files in hidden folders. pip's
+  output is in `log.txt`, in the `update` folder of the user's cache folder for AccuSleePy.
 - `src/recovery.ts` keeps a copy of unsaved labels in local storage, so they can be
   restored if the page closes or an export is canceled. Recordings are never stored.
 - `src/storage.ts` chooses where to keep everything except the settings. The native window can't use local storage, so

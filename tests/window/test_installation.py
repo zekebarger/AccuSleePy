@@ -12,6 +12,8 @@ import sys
 import time
 import venv
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import pytest
 from packages import make_wheel
@@ -250,6 +252,24 @@ def test_failed_install(environment, releases, folder, tmp_path, monkeypatch):
     assert "ERROR" in Path(result["log"]).read_text(encoding="utf-8")
 
 
+def test_show_on_linux(tmp_path, monkeypatch):
+    """Some browsers can't open files in hidden folders, so they shouldn't need to"""
+    page = tmp_path / "problem.html"
+    page.write_text("é", encoding="utf-8")
+    addresses = []
+    monkeypatch.setattr(installer.sys, "platform", "linux")
+    monkeypatch.setattr(installer.webbrowser, "open", addresses.append)
+    monkeypatch.setattr(installer, "SERVER_LIFETIME", 0)
+    installer.show(page)
+    (address,) = addresses
+    # it can be loaded again, even if the file is gone
+    page.unlink()
+    for _ in range(2):
+        assert urlopen(address).read().decode() == "é"
+    with pytest.raises(HTTPError, match="404"):
+        urlopen(address.replace("problem.html", "log.txt"))
+
+
 def test_broken_install(environment, releases, folder, tmp_path, monkeypatch):
     """If it can't open, explain what to do in the browser"""
     make_wheel(releases, NEW, app="raise ImportError('missing')")
@@ -257,9 +277,11 @@ def test_broken_install(environment, releases, folder, tmp_path, monkeypatch):
     update.download(NEW, lambda _: None)
     run_installer(update, monkeypatch)
     address = wait_for(tmp_path / "address")
-    page = folder.resolve() / "problem.html"
-    assert address == page.as_uri()
-    contents = page.read_text(encoding="utf-8")
+    if sys.platform == "linux":
+        assert address.startswith("http://127.0.0.1:")
+    else:
+        assert address == (folder.resolve() / "problem.html").as_uri()
+    contents = urlopen(address).read().decode()
     assert "python -m pip install &quot;accusleepy==1.0.0&quot;" in contents
     assert str(folder.resolve() / installer.LOG) in contents
     assert not (tmp_path / "opened").exists()
