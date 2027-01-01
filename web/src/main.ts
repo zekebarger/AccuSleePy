@@ -47,7 +47,6 @@ const epochLengthInput = getElement<HTMLInputElement>('epoch-length')
 const fieldset = form.querySelector('fieldset')!
 const progress = getElement('progress')
 const errorText = getElement('error')
-const guide = getElement<HTMLDialogElement>('guide')
 
 /** Keys in local storage that are set after the user dismisses these messages */
 const WELCOME_KEY = 'accusleepy.welcome-dismissed'
@@ -299,9 +298,10 @@ function connectDismissibleMessage(message: HTMLElement, key: string): void {
   }
 }
 
-/** Open the guide. A button can have the ID of the section to show first. */
+/** Open one of the guides. A button has its ID, and can have the ID of the section to show first. */
 function openGuide(event: MouseEvent): void {
-  const section = (event.currentTarget as HTMLElement).dataset.guide
+  const { guide: id, section } = (event.currentTarget as HTMLElement).dataset
+  const guide = getElement<HTMLDialogElement>(id!)
   openDialog(guide, event)
   guide.scrollTop = 0
   if (section) getElement(section).scrollIntoView()
@@ -372,8 +372,10 @@ for (const button of document.querySelectorAll<HTMLElement>('[data-guide]')) {
   button.addEventListener('click', openGuide)
 }
 clearFocusWhenDialogsClose()
-getElement('close-guide').addEventListener('click', () => guide.close())
-closeOnOutsideClick(guide)
+for (const guide of document.querySelectorAll<HTMLDialogElement>('dialog.guide')) {
+  guide.querySelector('[data-close-guide]')!.addEventListener('click', () => guide.close())
+  closeOnOutsideClick(guide)
+}
 for (const button of document.querySelectorAll('[data-dismiss]')) {
   button.addEventListener('click', () => {
     button.closest<HTMLElement>('.notice')!.hidden = true

@@ -192,6 +192,6 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
   restored if the page closes or an export is canceled. Recordings are never stored.
 - `src/storage.ts` chooses where to keep everything except the settings. The native window can't use local storage, so
   Python keeps it in a file.
-- The user guide is in `index.html`.
+- The user guides are in `index.html`. There's one for the first screen, and one for scoring manually.
 - `src/plots/` draws everything on canvases. Moving between epochs and changing
   labels never involves Python.

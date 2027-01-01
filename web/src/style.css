@@ -1102,11 +1102,15 @@ dialog header {
   background: var(--surface);
 }
 
-#guide table {
+.guide > header + p {
+  margin-top: 20px;
+}
+
+.guide table {
   border-collapse: collapse;
 }
 
-#guide td {
+.guide td {
   padding: 5px 16px 5px 0;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;

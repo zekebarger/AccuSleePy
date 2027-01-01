@@ -557,10 +557,11 @@ test('use the space bar after closing a dialog', async ({ page }) => {
   const getEpoch = async () => (await getState(page)).epoch
 
   await page.locator('#scoring').getByRole('button', { name: 'Guide' }).click()
-  await page.locator('#close-guide').click()
+  const guide = page.getByRole('dialog', { name: 'Manual scoring guide' })
+  await guide.getByRole('button', { name: 'Close' }).click()
   await page.keyboard.press('Space')
   await expect.poll(getEpoch).toBe(10)
-  await expect(page.locator('#guide')).toBeHidden()
+  await expect(guide).toBeHidden()
 
   await page.keyboard.press('1')
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -999,6 +1000,35 @@ test('close the guide by clicking outside of it', async ({ page }) => {
   await expect(guide).toBeVisible()
   await page.mouse.click(outside.x, outside.y)
   await expect(guide).toBeHidden()
+})
+
+test('show a different guide on each screen', async ({ page }) => {
+  await disableFilePicker(page)
+  await page.goto('./')
+  const mainGuide = page.getByRole('dialog', { name: 'Guide', exact: true })
+  const scoringGuide = page.getByRole('dialog', { name: 'Manual scoring guide' })
+  const [start, training] = ['Opening a recording', 'Training a model'].map((name) =>
+    mainGuide.getByRole('heading', { name }),
+  )
+  const openGuide = () => page.getByRole('button', { name: 'Guide' }).click()
+
+  await openGuide()
+  await expect(start).toBeInViewport()
+  await expect(scoringGuide).toBeHidden()
+  await mainGuide.getByRole('button', { name: 'Close' }).click()
+
+  // this starts at the section about training
+  await page.getByRole('button', { name: 'Train a model' }).click()
+  await openGuide()
+  await expect(training).toBeInViewport()
+  await expect(start).not.toBeInViewport()
+  await mainGuide.getByRole('button', { name: 'Close' }).click()
+
+  await openRecording(page, recording)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await openGuide()
+  await expect(scoringGuide.getByRole('heading', { name: 'Shortcuts' })).toBeVisible()
+  await expect(mainGuide).toBeHidden()
 })
 
 /** Choose which group of settings to display. */
@@ -1846,6 +1876,10 @@ for (const theme of ['light', 'dark']) {
     await page.goto('./')
     if (theme === 'dark') await page.getByRole('switch', { name: 'Dark mode' }).click()
     await check()
+    await page.getByRole('button', { name: 'Guide' }).click()
+    await expect(page.locator('#guide')).toBeVisible()
+    await check()
+    await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Settings' }).click()
     for (const name of ['General', 'Brain states', 'EMG filter', 'Automatic scoring', 'Training']) {
       await selectSettings(page, name)
@@ -1891,7 +1925,7 @@ for (const theme of ['light', 'dark']) {
     await check()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Guide' }).click()
-    await expect(page.locator('#guide')).toBeVisible()
+    await expect(page.locator('#scoring-guide')).toBeVisible()
     await check()
   })
 }

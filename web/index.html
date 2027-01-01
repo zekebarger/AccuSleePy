@@ -93,7 +93,7 @@
       <nav>
         <span>
           <span class="icon" aria-hidden="true">📖</span>
-          <button type="button" class="link" data-guide>Guide</button>
+          <button type="button" class="link" data-guide="guide">Guide</button>
         </span>
         <span>
           <span class="icon" aria-hidden="true">📄</span>
@@ -150,7 +150,7 @@
         <h1>
           <span class="hosted-only">Train a model</span><span class="logo local-only">AccuSleePy</span>
         </h1>
-        <button type="button" data-guide="guide-training" class="hosted-only">Guide</button>
+        <button type="button" data-guide="guide" data-section="guide-training" class="hosted-only">Guide</button>
         <span class="buttons local-only">
           <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
         </span>
@@ -465,7 +465,7 @@
           <button type="button" id="redo" data-action="redo">Redo</button>
           <button type="button" id="open-automatic">Score automatically</button>
           <button type="button" popovertarget="options">Options</button>
-          <button type="button" data-guide>Guide</button>
+          <button type="button" data-guide="scoring-guide">Guide</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
         </span>
       </header>
@@ -851,11 +851,16 @@
       </form>
     </dialog>
 
-    <dialog id="guide" aria-labelledby="guide-title">
+    <dialog id="guide" class="guide" aria-labelledby="guide-title">
       <header>
         <h2 id="guide-title">Guide</h2>
-        <button type="button" id="close-guide">Close</button>
+        <button type="button" data-close-guide>Close</button>
       </header>
+      <p>
+        The screen for scoring a recording manually has its own guide, which includes the keyboard
+        shortcuts. To see it, open a recording and click <strong>Guide</strong>.
+      </p>
+
       <h3>Opening a recording</h3>
       <ul>
         <li>
@@ -885,53 +890,6 @@
         </li>
         <li>If your brain states aren’t REM, wake, and NREM, change them in the settings first.</li>
       </ul>
-
-      <h3>Reading the plots</h3>
-      <p>
-        The upper plots show the whole recording: brain states, the EEG spectrogram, and EMG power.
-        The red diamond is the current epoch. The red line next to it is the part shown in the lower
-        plots, which have the EEG and EMG signals. The digits on the right side of the brain state
-        plots are the keys used to label each one.
-      </p>
-      <p>
-        If the labels came from automatic scoring, their confidence scores are at the top, and the
-        least certain epochs are red. Point at them to see a score. If there are multiple epochs at
-        that position, it’s the lowest one. The scores describe the original labels, so they don’t change
-        when you edit a label.
-      </p>
-
-      <h3>Scoring automatically</h3>
-      <p>
-        A classification model can label the recording for you. This also happens on your computer.
-      </p>
-      <ol>
-        <li>
-          Label at least a few minutes of each brain state. These labels are used for calibration,
-          which adjusts for differences between subjects and recording equipment. More labels can
-          improve the accuracy.
-        </li>
-        <li>
-          Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
-          2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
-          model that you trained<span class="hosted-only"> here or with the desktop app</span>.
-        </li>
-        <li>
-          Check the results, starting with the epochs that have low confidence scores. If you don’t
-          like them, you can undo all of the changes at once.
-        </li>
-      </ol>
-      <p>
-        If you have other recordings of the same subject, made with the same equipment and epoch
-        length, save the calibration file and use it for those too. Then, you don’t have to label any
-        of their epochs first.
-        <span class="hosted-only">Calibration files also work in the desktop app.</span>
-      </p>
-      <p>
-        The new labels replace your existing ones, unless you choose to only overwrite undefined
-        epochs. Next, any bout shorter than the minimum length is changed to match the epochs around
-        it, if they’re the same on both sides. If you only overwrite undefined epochs, this never
-        changes the labels you already had, so some of those bouts can still be short.
-      </p>
 
       <div class="local-only">
         <h3 id="guide-list">The list of recordings</h3>
@@ -970,12 +928,14 @@
         <h3 id="guide-batch">Scoring multiple recordings</h3>
         <p>
           You can score every recording in the list at once, using the same model and epoch length for all
-          of them.
+          of them. There are trained models for epoch lengths of 2.5, 4, 5, and 10 seconds, with REM, wake,
+          and NREM as the brain states. You can also use a model that you trained.
         </p>
         <ol>
           <li>
-            Create a calibration file for each subject. Open one of its recordings, label at least a
-            few minutes of each brain state, and save the labels. Then go back to the list, and click
+            Create a calibration file for each subject, which adjusts for differences between subjects
+            and recording equipment. Open one of its recordings, label at least a few minutes of each
+            brain state, and save the labels. Then go back to the list, and click
             <strong>New file</strong> next to Calibration.
           </li>
           <li>
@@ -990,6 +950,11 @@
           </li>
           <li>Open the recordings to check their labels.</li>
         </ol>
+        <p>
+          Any bout shorter than the minimum length is changed to match the epochs around it, if they’re
+          the same on both sides. If you only overwrite undefined epochs, this never changes the labels
+          you already had.
+        </p>
       </div>
 
       <h3 id="guide-training">Training a model</h3>
@@ -1038,6 +1003,79 @@
           >an example</a
         >
         to start from.
+      </p>
+
+      <h3>Changing the settings</h3>
+      <p>
+        Choose a group of settings from the list. Saving, importing, exporting, and using the defaults
+        apply to every group, not only the one you’re looking at.
+      </p>
+      <p>In the “Brain states” group, each one has:</p>
+      <ul>
+        <li>
+          <strong>Key:</strong> what you press to label an epoch, and the number in label files
+        </li>
+        <li>
+          <strong>Scored:</strong> whether models should give epochs this label. Turn this off for
+          labels that aren’t really brain states, like one for artifacts.
+        </li>
+        <li>
+          <strong>Frequency:</strong> about how much of the time a subject spends in this state, from 0
+          to 1. This is used for automatic scoring, and doesn’t have to be very accurate.
+        </li>
+      </ul>
+      <p>
+        The EMG filter is applied before calculating EMG power. If you change it or the brain states,
+        your existing models and calibration files might not work as expected, so you’ll probably want
+        to create new ones.
+      </p>
+
+      <div class="hosted-only">
+        <h3>Using settings from the desktop app</h3>
+        <p>
+          Export the settings in the desktop app, and import that file here. You can also import
+          <code>config.json</code>, which is where the desktop app keeps them:
+        </p>
+        <ul>
+          <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
+          <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
+          <li>Linux: <code>~/.config/accusleepy</code></li>
+        </ul>
+
+        <h3>Browsers</h3>
+        <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
+      </div>
+
+      <h3>Your data stays on your computer</h3>
+      <p class="hosted-only">
+        Recordings and labels are processed inside this page. They’re never uploaded, and there is no
+        account or tracking. Your settings and any unsaved labels are stored in this browser, on this
+        computer.
+      </p>
+      <p class="local-only">
+        When AccuSleePy starts, it checks <a href="https://pypi.org/project/accusleepy/">PyPI</a> for a
+        new version. This doesn’t send any information about you or your recordings, and nothing is
+        installed automatically. You can turn it off in the “Updates” group in the settings.
+      </p>
+    </dialog>
+
+    <dialog id="scoring-guide" class="guide" aria-labelledby="scoring-guide-title">
+      <header>
+        <h2 id="scoring-guide-title">Manual scoring guide</h2>
+        <button type="button" data-close-guide>Close</button>
+      </header>
+      <h3>Reading the plots</h3>
+      <p>
+        The upper plots show the whole recording: brain states, the EEG spectrogram, and EMG power.
+        The red diamond is the current epoch. The red line next to it is the part shown in the lower
+        plots, which have the EEG and EMG signals. The digits on the right side of the brain state
+        plots are the keys used to label each one.
+      </p>
+      <p>
+        If the labels came from automatic scoring, their confidence scores are at the top, and the
+        least certain epochs are red. Point at them to see a score. If there are multiple epochs at
+        that position, it’s the lowest one. The scores describe the original labels, so they don’t change
+        when you edit a label.
       </p>
 
       <h3>Shortcuts</h3>
@@ -1102,6 +1140,39 @@
         Higher frequencies have much less power, so they’re easier to see if you also use a log scale.
       </p>
 
+      <h3>Scoring automatically</h3>
+      <p>
+        A classification model can label the recording for you. This also happens on your computer.
+      </p>
+      <ol>
+        <li>
+          Label at least a few minutes of each brain state. These labels are used for calibration,
+          which adjusts for differences between subjects and recording equipment. More labels can
+          improve the accuracy.
+        </li>
+        <li>
+          Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
+          2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
+          model that you trained<span class="hosted-only"> here or with the desktop app</span>.
+        </li>
+        <li>
+          Check the results, starting with the epochs that have low confidence scores. If you don’t
+          like them, you can undo all of the changes at once.
+        </li>
+      </ol>
+      <p>
+        If you have other recordings of the same subject, made with the same equipment and epoch
+        length, save the calibration file and use it for those too. Then, you don’t have to label any
+        of their epochs first.
+        <span class="hosted-only">Calibration files also work in the desktop app.</span>
+      </p>
+      <p>
+        The new labels replace your existing ones, unless you choose to only overwrite undefined
+        epochs. Next, any bout shorter than the minimum length is changed to match the epochs around
+        it, if they’re the same on both sides. If you only overwrite undefined epochs, this never
+        changes the labels you already had, so some of those bouts can still be short.
+      </p>
+
       <h3>Saving</h3>
       <div class="local-only">
         <p>
@@ -1133,59 +1204,6 @@
       <p class="hosted-only">
         If the page closes before you save, or you cancel an export by accident, open the same
         recording in the same browser, and you can restore your labels.
-      </p>
-
-      <h3>Changing the settings</h3>
-      <p>
-        Choose a group of settings from the list. Saving, importing, exporting, and using the defaults
-        apply to every group, not only the one you’re looking at.
-      </p>
-      <p>In the “Brain states” group, each one has:</p>
-      <ul>
-        <li>
-          <strong>Key:</strong> what you press to label an epoch, and the number in label files
-        </li>
-        <li>
-          <strong>Scored:</strong> whether models should give epochs this label. Turn this off for
-          labels that aren’t really brain states, like one for artifacts.
-        </li>
-        <li>
-          <strong>Frequency:</strong> about how much of the time a subject spends in this state, from 0
-          to 1. This is used for automatic scoring, and doesn’t have to be very accurate.
-        </li>
-      </ul>
-      <p>
-        The EMG filter is applied before calculating EMG power. If you change it or the brain states,
-        your existing models and calibration files might not work as expected, so you’ll probably want
-        to create new ones.
-      </p>
-
-      <div class="hosted-only">
-        <h3>Using settings from the desktop app</h3>
-        <p>
-          Export the settings in the desktop app, and import that file here. You can also import
-          <code>config.json</code>, which is where the desktop app keeps them:
-        </p>
-        <ul>
-          <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
-          <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
-          <li>Linux: <code>~/.config/accusleepy</code></li>
-        </ul>
-
-        <h3>Browsers</h3>
-        <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
-      </div>
-
-      <h3>Your data stays on your computer</h3>
-      <p class="hosted-only">
-        Recordings and labels are processed inside this page. They’re never uploaded, and there is no
-        account or tracking. Your settings and any unsaved labels are stored in this browser, on this
-        computer.
-      </p>
-      <p class="local-only">
-        When AccuSleePy starts, it checks <a href="https://pypi.org/project/accusleepy/">PyPI</a> for a
-        new version. This doesn’t send any information about you or your recordings, and nothing is
-        installed automatically. You can turn it off in the “Updates” group in the settings.
       </p>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
