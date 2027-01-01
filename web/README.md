@@ -55,7 +55,7 @@ poetry run python web/scripts/make_recording.py web/synthetic/short.parquet
 
 The script's `--help` has the command for the 48-hour stress test.
 
-The sample recording in `public/sample`, which visitors can try, is real. It's the
+The sample recording in `public/sample`, which visitors to the hosted app can try, is real. It's the
 first hour of Mouse01, Day1 from the 4-hour recordings in the
 [public AccuSleep dataset](https://osf.io/py5eb/), created by
 `scripts/make_sample.py`. If you change its settings, update `SAMPLE` in `src/main.ts`.
@@ -108,7 +108,7 @@ python web/scripts/check_package.py dist
 ```
 
 This copies `dist/` to `accusleepy/window/page`, without the parts that only the hosted app uses, like
-Pyodide. The copy is only for building the package. In the repository, the window always uses `web/dist`.
+Pyodide and the sample recording. The copy is only for building the package. In the repository, the window always uses `web/dist`.
 `check_package.py` fails if the page is missing. `.github/workflows/build.yml` does all of this for pull
 requests and releases, and saves the wheel so that it can be tried. Installing AccuSleePy directly from
 GitHub doesn't include the page.

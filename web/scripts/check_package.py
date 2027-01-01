@@ -16,12 +16,10 @@ PAGE = "accusleepy/window/page/"
 EPOCH_LENGTHS = ("2.5", "4", "5", "10")
 REQUIRED = {
     "index.html",
-    "sample/sample.parquet",
-    "sample/sample_labels.csv",
     *(f"models/ssann_{length}s.pth" for length in EPOCH_LENGTHS),
 }
 # only the hosted app uses these
-UNNECESSARY = re.compile(r"^pyodide/|\.wasm$|^assets/worker-")
+UNNECESSARY = re.compile(r"^pyodide/|^sample/|\.wasm$|^assets/worker-")
 
 
 def read_package(path: Path) -> dict[str, bytes]:

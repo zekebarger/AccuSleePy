@@ -4,8 +4,8 @@ import { cp, rm, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Python does what these are for
-const HOSTED_ONLY = [/^pyodide$/, /^assets\/ort-.*\.wasm$/, /^assets\/worker-.*\.js$/]
+// Python does what most of these are for, and the sample recording is for trying the hosted app
+const HOSTED_ONLY = [/^pyodide$/, /^sample$/, /^assets\/ort-.*\.wasm$/, /^assets\/worker-.*\.js$/]
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const source = join(root, 'dist')

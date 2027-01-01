@@ -53,7 +53,7 @@ There have been issues reported with installing pytorch on M1 Macs. Please conta
 `python -m accusleepy` will open the app.
 
 To learn how to use it, click "Guide" at the bottom of the window. If you don't have any recordings
-yet, click "Try a sample recording".
+yet, you can try a sample recording at [accusleep.info](https://accusleep.info).
 
 Your settings are saved to a platform-specific location
 (e.g., `~/Library/Application Support/accusleepy/config.json` on macOS)

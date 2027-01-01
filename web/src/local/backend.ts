@@ -68,10 +68,6 @@ export class LocalBackend implements Backend {
     return getLocalLabelLocation(file as LocalFile)
   }
 
-  getSample(): Promise<{ recording: LocalFile; labels: LocalFile }> {
-    return call('sample')
-  }
-
   getIncludedModel(epochLength: number): Promise<LocalFile> {
     return call('included-model', { epochLength })
   }

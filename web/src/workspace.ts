@@ -257,11 +257,6 @@ export class Workspace {
     return this.#controller !== null
   }
 
-  /** Make sure that it's OK to lose the current model, if there is one. Opening a recording does. */
-  confirmLeaving(): Promise<boolean> {
-    return this.#training.confirmDiscard()
-  }
-
   async #open(row: Row): Promise<void> {
     // the list still works while something else is happening
     if (this.#controller) return
@@ -270,7 +265,8 @@ export class Workspace {
       this.showError(problem.text)
       return
     }
-    if (!(await this.confirmLeaving())) return
+    // opening a recording loses the current model, if there is one
+    if (!(await this.#training.confirmDiscard())) return
     this.#list.rememberChannels([row])
     const { recording, labels } = row
     const request = {

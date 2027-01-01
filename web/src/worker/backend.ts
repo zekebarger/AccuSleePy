@@ -32,6 +32,15 @@ async function fetchSampleFile(name: string): Promise<File> {
   return new File([await response.blob()], name, { lastModified: 0 })
 }
 
+/** Get the sample recording, which is only in the hosted app. */
+export async function fetchSample(): Promise<{ recording: File; labels: File }> {
+  const [recording, labels] = await Promise.all([
+    fetchSampleFile(SAMPLE_RECORDING),
+    fetchSampleFile(SAMPLE_LABELS),
+  ])
+  return { recording, labels }
+}
+
 /** Uses Pyodide in a web worker, so nothing has to be installed */
 export class WorkerBackend implements Backend {
   readonly #worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
@@ -103,14 +112,6 @@ export class WorkerBackend implements Backend {
   async getLabelLocation(): Promise<null> {
     // files from an input can only be read
     return null
-  }
-
-  async getSample(): Promise<{ recording: File; labels: File }> {
-    const [recording, labels] = await Promise.all([
-      fetchSampleFile(SAMPLE_RECORDING),
-      fetchSampleFile(SAMPLE_LABELS),
-    ])
-    return { recording, labels }
   }
 
   async getIncludedModel(epochLength: number): Promise<Blob> {

@@ -167,13 +167,11 @@ def server(tmp_path):
     import threading
 
     page = tmp_path / "page"
-    (page / "sample").mkdir(parents=True)
+    (page / "assets").mkdir(parents=True)
     (page / "index.html").write_text(
         "<html><head><title>é</title></head></html>", "utf-8"
     )
     (page / "script.js").write_text("1")
-    (page / "sample" / "sample.parquet").write_text("abc")
-    (page / "sample" / "sample_labels.csv").write_text("abc")
     (tmp_path / "secret.txt").write_text("secret")
     storage = Storage(tmp_path / "storage.json")
     config = ConfigFile(tmp_path / "config" / "config.json")
@@ -256,7 +254,7 @@ def test_token(client, server):
     ],
 )
 def test_refuse_requests(client, headers):
-    for method, path in (("GET", "/"), ("GET", "/script.js"), ("POST", "/api/sample")):
+    for method, path in (("GET", "/"), ("GET", "/script.js"), ("POST", "/api/store")):
         response, _ = client.request(method, path, "null", **headers)
         assert response.status == 403
 
@@ -270,7 +268,7 @@ def test_refuse_other_sites(client, server, origin):
 
 
 @pytest.mark.parametrize(
-    "path", ["/../secret.txt", "/%2e%2e/secret.txt", "/abc", "/sample"]
+    "path", ["/../secret.txt", "/%2e%2e/secret.txt", "/abc", "/assets"]
 )
 def test_missing_files(client, path):
     response, _ = client.request("GET", path)
@@ -407,13 +405,6 @@ def test_keep_other_columns(client, tmp_path, header):
     assert client.call("label-location", file) == (200, None)
 
 
-def test_keep_sample_labels(client, server):
-    """These are part of the package"""
-    (server.page / "sample" / "sample_labels.csv").write_text("brain_state\n1\n")
-    _, sample = client.call("sample")
-    assert client.call("label-location", sample["labels"]) == (200, None)
-
-
 def test_dropped_files(client, server, recording, tmp_path):
     folder = tmp_path / "mouse"
     folder.mkdir()
@@ -515,12 +506,6 @@ def test_update_result(client, server):
 
 def test_channels(client, recording):
     assert client.call("channels", {"id": client.choose(recording)}) == (200, None)
-
-
-def test_sample(client):
-    _, sample = client.call("sample")
-    assert sample["recording"]["name"] == "sample.parquet"
-    assert sample["labels"]["lastModified"] == 0
 
 
 def test_open(client, recording, signals):

@@ -27,6 +27,10 @@
   --primary: light-dark(#2156c4, #2d62d0);
   --primary-hover: light-dark(#1a479f, #2453b5);
 
+  /* the order is reversed in dark mode, since the blue is hard to read there */
+  --logo-front: light-dark(#2e3f96, #f4c344);
+  --logo-back: light-dark(#f4c344, #2e3f96);
+
   --notice-text: light-dark(#6b4500, #f5cf85);
   --notice: light-dark(#fff3d6, #382b10);
   --error-text: light-dark(#8c1233, #ffafc0);
@@ -52,6 +56,21 @@
 [data-local] .hosted-only,
 :root:not([data-local]) .local-only {
   display: none !important;
+}
+
+/* three copies of the name, each one a bit lower and to the right of the one behind it */
+.logo {
+  display: inline-block;
+  /* make room for the copies behind it */
+  padding: 0.19em 0 0 0.19em;
+  font-size: 28px;
+  font-style: italic;
+  font-weight: bold;
+  line-height: 1.2;
+  color: var(--logo-front);
+  text-shadow:
+    -0.095em -0.095em #82a944,
+    -0.19em -0.19em var(--logo-back);
 }
 
 /* where files would go if the user dropped them now */

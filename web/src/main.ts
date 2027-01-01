@@ -23,7 +23,7 @@ import { connectSplitter } from './splitter'
 import { getStorage } from './storage'
 import { connectTheme } from './theme'
 import { connectUpdates } from './updates'
-import { WorkerBackend } from './worker/backend'
+import { fetchSample, WorkerBackend } from './worker/backend'
 import type { PreparedRecording, Stage } from './worker/protocol'
 import { type ProgressHandler, Workspace } from './workspace'
 
@@ -130,7 +130,7 @@ form.addEventListener('submit', async (event) => {
 
 async function openSample(onProgress: ProgressHandler): Promise<void> {
   onProgress('Downloading the sample recording…', null)
-  const { recording, labels } = await backend.getSample().catch((error) => {
+  const { recording, labels } = await fetchSample().catch((error) => {
     throw new Error(
       "The sample recording couldn't be downloaded. Check your internet connection.",
       { cause: error },
@@ -349,9 +349,6 @@ const workspace = new Workspace({
 })
 if (isLocal()) {
   connectDrops((files) => workspace.addDroppedFiles(files))
-  getElement('open-sample-from-list').addEventListener('click', async () => {
-    if (await workspace.confirmLeaving()) await workspace.run(openSample, false)
-  })
   // this is the first screen, so it needs the links from the start page
   getElement('workspace').append(start.querySelector('nav')!)
   const version = globalThis.accusleepyVersion

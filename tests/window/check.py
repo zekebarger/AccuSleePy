@@ -702,17 +702,10 @@ def second_run(app, folder):
     check("updates aren't checked if that's turned off", fetches == [])
     hidden = window.evaluate_js(is_hidden("update"))
     check("there isn't a message about them", hidden)
-    # this comes with the page
-    click(window, "open-sample-from-list")
-    wait(window, f"!{is_hidden('scoring')}")
-    name = get_text(window, "label-name")
-    check("the sample recording can be opened", name == "sample_labels.csv", name)
-    click(window, "close-recording")
-    wait(window, f"{is_hidden('scoring')} && !{is_hidden('workspace')}")
 
-    # the page was reloaded after closing the sample, so these also check that drops still work
     check_training(window, folder)
     check_batch(window, folder)
+    # that reloaded the page, so this also checks that drops still work afterwards
     drop(window, folder / "model.pth")
     is_chosen = "document.getElementById('batch-use-model-file').checked"
     wait(window, f"{is_chosen} && {is_hidden('batch-model-status')}")

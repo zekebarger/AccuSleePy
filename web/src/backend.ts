@@ -86,7 +86,6 @@ export interface Backend {
   readChannels(file: AppFile): Promise<ChannelInfo[] | null>
   /** Get a way to update a label file, or null if the user should choose where to save labels. */
   getLabelLocation(file: AppFile): Promise<SaveLocation | null>
-  getSample(): Promise<{ recording: AppFile; labels: AppFile }>
   /** @param epochLength one of INCLUDED_EPOCH_LENGTHS */
   getIncludedModel(epochLength: number): Promise<AppFile | Blob>
   /** @throws an error with a message for the user */

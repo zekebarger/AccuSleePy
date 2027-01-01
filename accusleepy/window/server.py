@@ -68,9 +68,6 @@ CONTENT_TYPES = {
     ".wasm": "application/wasm",
     ".json": "application/json",
 }
-# files in the page's "sample" folder. web/src/worker/backend.ts has these too.
-SAMPLE_RECORDING = "sample.parquet"
-SAMPLE_LABELS = "sample_labels.csv"
 # files in the page's "models" folder, by epoch length. web/src/model.ts has these too.
 INCLUDED_MODELS = {length: f"ssann_{length}s.pth" for length in (2.5, 4, 5, 10)}
 
@@ -241,9 +238,7 @@ class Server(ThreadingHTTPServer):
         :return: the same as choose_save_location(), or None if the file shouldn't be replaced
         """
         path = self.files[request["id"]]
-        # the sample is part of the page
-        is_in_page = path.resolve().is_relative_to(self.page)
-        if is_in_page or (path.exists() and not has_only_labels(path)):
+        if path.exists() and not has_only_labels(path):
             return None
         return self.describe_save_location(path)
 
@@ -344,14 +339,6 @@ class Server(ThreadingHTTPServer):
         ]
         save_recording_list(str(path), recordings)
         return path.name
-
-    def get_sample(self, _: dict) -> dict:
-        # use the same date every time, so that unsaved labels can be restored
-        folder = self.page / "sample"
-        return {
-            "recording": self.describe_file(folder / SAMPLE_RECORDING, modified=0),
-            "labels": self.describe_file(folder / SAMPLE_LABELS, modified=0),
-        }
 
     def get_included_model(self, request: dict) -> dict:
         name = INCLUDED_MODELS[request["epochLength"]]
@@ -541,7 +528,6 @@ ACTIONS = {
     "/api/check-label-files": Server.check_label_files,
     "/api/open-recording-list": Server.open_recording_list,
     "/api/save-recording-list": Server.save_recording_list,
-    "/api/sample": Server.get_sample,
     "/api/included-model": Server.get_included_model,
     "/api/channels": Server.read_channels,
     "/api/identify-files": Server.identify_files,
