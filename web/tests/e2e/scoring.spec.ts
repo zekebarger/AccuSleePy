@@ -1529,6 +1529,9 @@ const getItems = (page: Page) => page.locator('#recording-list').getByRole('opti
 const getItem = (page: Page, name: string) =>
   getItems(page).filter({ hasText: new RegExp(`^${name}`) })
 
+/** Get the messages on the screen with a list of recordings. */
+const getMessages = (page: Page) => page.locator('#message-log > div')
+
 /** Select a recording in the list, and choose its label file. */
 async function chooseLabels(page: Page, name: string, labels: string): Promise<void> {
   await getItem(page, name).click()
@@ -1635,9 +1638,18 @@ test('train a model', async ({ page }) => {
   await expect(progress).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(progress).toBeHidden()
-  await expect(page.locator('#workspace-error')).toBeHidden()
+  await expect(getMessages(page).last()).toContainText('Canceled')
   await expect(getItem(page, 'mouse4')).toContainText('⚠ Skipped')
   await expect(trainButton).toBeEnabled()
+
+  // messages about problems have a button for finding the recording
+  await expect(getItem(page, 'mouse4')).toHaveAttribute('aria-selected', 'true')
+  await page
+    .locator('#message-log .warning', { hasText: 'mouse2.csv' })
+    .getByRole('button', { name: 'Select' })
+    .click()
+  await expect(getItem(page, 'mouse2')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('#recording-list')).toBeFocused()
 
   // recordings don't have to be processed again if nothing changed, unless there was a problem
   await setHyperparameters(page, { 'Batch size': 16, 'Training epochs': 20 })
@@ -1648,11 +1660,27 @@ test('train a model', async ({ page }) => {
   const result = page.locator('#training-result')
   await expect(result).toBeVisible()
   expect(await getProcessed()).toEqual(['Processing recording 2 of 3: mouse4.csv'])
-  await expect(result).toContainText('It was trained with 2 recordings.')
-  await expect(page.locator('#training-problems li')).toHaveText([
-    /^mouse2\.csv: .*correct its length/,
-    /^mouse4\.csv: The label file has 62 epochs/,
+  await expect(result).toContainText(
+    'It was trained with 2 recordings. 1 recording couldn’t be used.',
+  )
+  // these are the same both times
+  const problems = [
+    /Training a model with 3 recordings…$/,
+    /Warning: mouse2\.csv: .*correct its length.*Select$/,
+    /Error: mouse4\.csv: The label file has 62 epochs.*Select$/,
+  ]
+  await expect(getMessages(page)).toHaveText([
+    /Added 4 recordings\.$/,
+    ...problems,
+    /Canceled\.$/,
+    ...problems,
+    /Warning: Trained a model with 2 recordings\. 1 recording couldn’t be used\.$/,
   ])
+  // there's nothing to select after removing it
+  await getItem(page, 'mouse4').click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(page.locator('#message-log .error button:visible')).toHaveCount(0)
+  await expect(page.locator('#message-log .warning button:visible')).toHaveCount(2)
   const agreement = page.locator('#training-agreement tbody tr')
   await expect(agreement).toHaveCount(4)
   const nCalibration = Math.round((2 * N_EPOCHS - 1) * 0.2)
@@ -1665,6 +1693,7 @@ test('train a model', async ({ page }) => {
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Save model' }).click()
   const download = await downloadPromise
+  await expect(getMessages(page).last()).toContainText('Saved the model to your downloads folder')
   expect(download.suggestedFilename()).toMatch(/^model_2\.5s_\d{4}-\d\d-\d\d\.pth$/)
   const modelFile = await readFile(await download.path())
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -1774,17 +1803,18 @@ test('choose something different for each recording', async ({ page }) => {
 test('check files before training', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: 'Train a model' }).click()
-  const message = page.locator('#recordings-message')
   // label files are chosen separately
   await addRecordings(page, { 'labels.csv': trainingLabels, 'mouse.csv': trainingRecording })
-  await expect(message).toContainText('Not a recording: labels.csv.')
+  await expect(getMessages(page)).toHaveText([
+    /Added 1 recording\.$/,
+    /Warning: Not a recording: labels\.csv\./,
+  ])
   await expect(getItems(page)).toHaveCount(1)
   const status = page.locator('#details-status')
   const trainButton = page.locator('#start-training')
   await page.getByLabel('Default sampling rate').fill(String(SAMPLING_RATE))
   await chooseLabels(page, 'mouse.csv', trainingRecording)
   await expect(status).toContainText('There is no "brain_state" column')
-  await expect(message).toBeHidden()
   await page.getByRole('button', { name: 'Clear the label file' }).click()
   await expect(page.locator('#details-labels')).toHaveText('None')
 
@@ -1802,7 +1832,7 @@ test('check files before training', async ({ page }) => {
   const rate = page.locator('#details').getByLabel('Sampling rate (Hz)')
   await rate.fill('90')
   await trainButton.click()
-  await expect(page.locator('#workspace-error')).toContainText('None of the recordings')
+  await expect(getMessages(page).last()).toContainText('Error: None of the recordings')
   await expect(status).toContainText('EMG sampling rate must be higher than 100 Hz')
   await rate.fill(String(SAMPLING_RATE))
   await expect(status).toContainText('Ready for training')

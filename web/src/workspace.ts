@@ -14,6 +14,7 @@ import {
 } from './dom'
 import { runTask } from './local/backend'
 import { isLocal } from './local/server'
+import { type Log, type MessageKind, MessageLog, type StoredMessage } from './message-log'
 import { type ListState, RecordingList, type Row, type RowStatus } from './recordings'
 import { ModelTraining } from './training'
 
@@ -27,6 +28,7 @@ export type ProgressHandler = (text: string, fraction: number | null) => void
 export interface ActionContext {
   backend: Backend
   list: RecordingList
+  log: Log
   getConfig(): Config
   /** Get the epoch length that the user entered. This isn't a number if it's empty. */
   getEpochLength(): number
@@ -52,6 +54,7 @@ interface WorkspaceState {
   fields: Record<string, string | boolean>
   action: ActionName
   batch: ReturnType<BatchScoring['getState']>
+  messages: StoredMessage[]
 }
 
 interface WorkspaceOptions {
@@ -67,11 +70,11 @@ export class Workspace {
   readonly #options: WorkspaceOptions
   readonly #screen = getElement('workspace')
   readonly #form = getElement<HTMLFormElement>('workspace-form')
-  readonly #fieldset = this.#form.querySelector('fieldset')!
+  readonly #fieldsets = this.#form.querySelectorAll('fieldset')
   readonly #epochLength = getElement<HTMLInputElement>('workspace-epoch-length')
   readonly #samplingRate = getElement<HTMLInputElement>('workspace-sampling-rate')
   readonly #progress = getElement('workspace-progress')
-  readonly #error = getElement('workspace-error')
+  readonly #messages = new MessageLog((row) => this.#list.focusOn(row))
   readonly #list: RecordingList
   readonly #batch: BatchScoring
   readonly #training: ModelTraining
@@ -80,11 +83,14 @@ export class Workspace {
   #action: ActionName = isLocal() ? 'batch' : 'training'
   /** for canceling whatever is happening now, if there is anything */
   #controller: AbortController | null = null
+  /** whether the page was reloaded, so this isn't the first time that it's shown */
+  readonly isRestored: boolean = isLocal() && sessionStorage.getItem(STORAGE_KEY) !== null
 
   constructor(options: WorkspaceOptions) {
     const { backend, config } = options
     this.#options = options
     this.#config = config
+    const log: Log = (...message) => this.#log(...message)
     // Firefox can remember what was in the form before the page was reloaded
     this.#form.reset()
     this.#epochLength.value = String(config.default_epoch_length)
@@ -94,11 +100,12 @@ export class Workspace {
       onChange: () => this.#update(),
       onOpen: (row) => this.#open(row),
       onCreateCalibration: (row) => void this.#createCalibration(row),
-      onError: (error) => this.showError(error),
+      log,
     })
     const context: ActionContext = {
       backend,
       list: this.#list,
+      log,
       getConfig: () => this.#config,
       getEpochLength: () => this.#epochLength.valueAsNumber,
       update: () => this.#update(),
@@ -111,12 +118,6 @@ export class Workspace {
     this.#connectTabs()
     // this includes the fields in the panel
     this.#form.addEventListener('input', () => this.#update())
-    // the user might be fixing whatever caused the last error
-    const hideError = () => {
-      this.#error.hidden = true
-    }
-    this.#fieldset.addEventListener('input', hideError)
-    this.#fieldset.addEventListener('click', hideError, true)
     // pressing enter in a field shouldn't start anything
     this.#form.addEventListener('submit', (event) => event.preventDefault())
     getElement('cancel-action').addEventListener('click', () => this.#controller?.abort())
@@ -146,8 +147,6 @@ export class Workspace {
   }
 
   #showAction(name: ActionName): void {
-    // it could be about the other one
-    if (name !== this.#action) this.#list.showMessage(null)
     this.#action = name
     for (const other of ['batch', 'training'] as const) {
       const tab = getElement(`${other}-tab`)
@@ -164,6 +163,7 @@ export class Workspace {
       fields: getFormValues(this.#form),
       action: this.#action,
       batch: this.#batch.getState(),
+      messages: this.#messages.getState(this.#list.rows),
     }
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
   }
@@ -178,6 +178,7 @@ export class Workspace {
     setFormValues(this.#form, state.fields)
     this.#list.restoreState(state.list)
     this.#batch.restoreResults(state.batch)
+    this.#messages.restoreState(state.messages, this.#list.rows)
   }
 
   /** @param samplingRate what the user entered on the start page, which might be empty */
@@ -205,10 +206,19 @@ export class Workspace {
     this.#update()
   }
 
-  showError(error: unknown): void {
-    this.#error.textContent = error instanceof Error ? error.message : String(error)
-    this.#error.hidden = false
-    this.#error.scrollIntoView({ block: 'nearest' })
+  /** Add a message. If it's about a recording, it starts with the recording's name. */
+  #log(kind: MessageKind, text: string, row: Row | null = null): void {
+    this.#messages.add(kind, row ? `${this.#list.getName(row)}: ${text}` : text, row)
+    // The user is waiting for this. Otherwise, they might be reading the previous messages.
+    if (this.#controller) return
+    if (kind === 'info') this.#messages.scrollToEnd()
+    else this.#messages.reveal()
+  }
+
+  /** @param row the recording that caused it, if there is one */
+  showError(error: unknown, row: Row | null = null): void {
+    this.#log('error', error instanceof Error ? error.message : String(error), row)
+    this.#messages.reveal()
   }
 
   /** Add files that were dropped on the window. */
@@ -219,37 +229,43 @@ export class Workspace {
   /**
    * Do something that takes a while. If it fails, the error is shown.
    *
-   * @param canCancel whether to show a button for canceling it
+   * @param options.canCancel whether to show a button for canceling it
+   * @param options.row the recording that it's about, if there's only one
    */
   async run(
     action: (onProgress: ProgressHandler, signal: AbortSignal) => Promise<void>,
-    canCancel = true,
+    { canCancel = true, row = null }: { canCancel?: boolean; row?: Row | null } = {},
   ): Promise<void> {
     if (this.#controller) return
     const controller = new AbortController()
     this.#controller = controller
-    this.#error.hidden = true
-    this.#list.showMessage(null)
-    this.#fieldset.disabled = true
+    this.#messages.scrollToEnd()
+    this.#setDisabled(true)
     getElement('cancel-action').hidden = !canCancel
     const onProgress: ProgressHandler = (text, fraction) => {
       updateProgress(this.#progress, text, fraction)
       if (!this.#progress.hidden) return
       this.#progress.hidden = false
-      this.#progress.scrollIntoView({ block: 'nearest' })
+      this.#messages.reveal()
     }
     try {
       await action(onProgress, controller.signal)
     } catch (error) {
-      if (!controller.signal.aborted) this.showError(error)
+      if (controller.signal.aborted) this.#log('info', 'Canceled.')
+      else this.showError(error, row)
     } finally {
       this.#controller = null
-      this.#fieldset.disabled = false
+      this.#setDisabled(false)
       this.#progress.hidden = true
       // it might be asking whether to stop
       closeConfirmation()
       this.#update()
     }
+  }
+
+  /** The list and the messages can always be used. */
+  #setDisabled(isDisabled: boolean): void {
+    for (const fieldset of this.#fieldsets) fieldset.disabled = isDisabled
   }
 
   /** Whether something is running, like scoring or training. Only one thing can at a time. */
@@ -262,7 +278,7 @@ export class Workspace {
     if (this.#controller) return
     const problem = this.#checkEpochLength() ?? this.#list.getProblem(row)
     if (problem) {
-      this.showError(problem.text)
+      this.showError(problem.text, row)
       return
     }
     // opening a recording loses the current model, if there is one
@@ -304,33 +320,37 @@ export class Workspace {
   async #createCalibration(row: Row): Promise<void> {
     const problem = this.#getCalibrationProblem(row)
     if (problem) {
-      this.showError(problem)
+      this.showError(problem, row)
       return
     }
-    await this.run(async (onProgress, signal) => {
-      const file = await this.#list.chooseNewFile(row, 'calibration')
-      if (!file) return
-      const text = 'Creating the calibration file…'
-      onProgress(text, 0)
-      this.#list.rememberChannels([row])
-      const { warnings } = await runTask<{ warnings: string[] }>(
-        'create-calibration-file',
-        {
-          recording: row.recording.file,
-          labels: row.labels,
-          calibration: file,
-          samplingRate: row.recording.edf ? 0 : this.#list.getSamplingRate(row),
-          channels: this.#list.getChannels(row),
-          epochLength: this.#epochLength.valueAsNumber,
-          config: getOpenConfig(this.#config),
-        },
-        (fraction) => onProgress(text, fraction),
-        signal,
-      )
-      file.exists = true
-      this.#list.setCalibration(row, file)
-      this.#list.showMessage([`Saved the calibration file to ${file.name}.`, ...warnings].join(' '))
-    })
+    await this.run(
+      async (onProgress, signal) => {
+        const file = await this.#list.chooseNewFile(row, 'calibration')
+        if (!file) return
+        const text = 'Creating the calibration file…'
+        onProgress(text, 0)
+        this.#list.rememberChannels([row])
+        const { warnings } = await runTask<{ warnings: string[] }>(
+          'create-calibration-file',
+          {
+            recording: row.recording.file,
+            labels: row.labels,
+            calibration: file,
+            samplingRate: row.recording.edf ? 0 : this.#list.getSamplingRate(row),
+            channels: this.#list.getChannels(row),
+            epochLength: this.#epochLength.valueAsNumber,
+            config: getOpenConfig(this.#config),
+          },
+          (fraction) => onProgress(text, fraction),
+          signal,
+        )
+        file.exists = true
+        this.#list.setCalibration(row, file)
+        this.#log('info', `Saved a calibration file to ${file.location}`, row)
+        for (const text of warnings) this.#log('warning', text, row)
+      },
+      { row },
+    )
   }
 
   async #close(): Promise<void> {
@@ -359,6 +379,7 @@ export class Workspace {
     // this can be called while the list is being created
     const action = this.#actions?.[this.#action]
     if (!action) return
+    this.#messages.update(this.#list.rows)
     const { usable, isReady } = this.#list.update(
       (row) => this.#list.getProblem(row) ?? this.#checkEpochLength() ?? action.getStatus(row),
     )

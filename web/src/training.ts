@@ -1,9 +1,9 @@
 // Trains a classification model with every recording in the list
 import type { AppFile, AppTrainingRecording, LabelContents } from './backend'
 import { describeLabels } from './batch'
-import { checkLabelsForTraining, countEpochs, isMissing } from './checking'
+import { checkLabelsForTraining, countEpochs, describeLocation, isMissing } from './checking'
 import type { Config } from './config'
-import { confirmChoice, createListItem, getElement, setText } from './dom'
+import { confirmChoice, getElement, setText } from './dom'
 import { isLocal } from './local/server'
 import type { ChannelChoice } from './readers/edf'
 import { formatCount, type Row, type RowStatus } from './recordings'
@@ -68,7 +68,6 @@ export class ModelTraining {
   readonly #calibrationFraction = getElement<HTMLSelectElement>('calibration-fraction')
   readonly #startButton = getElement<HTMLButtonElement>('start-training')
   readonly #resultSection = getElement('training-result')
-  readonly #saveStatus = getElement('model-save-status')
   /** what happened the last time that each recording was processed */
   readonly #results = new WeakMap<Row, ProcessingResult>()
   #model: { file: TrainedModel['file']; name: string; saved: boolean } | null = null
@@ -206,7 +205,7 @@ export class ModelTraining {
   }
 
   async #train(onProgress: ProgressHandler, signal: AbortSignal): Promise<void> {
-    const { backend, list, getConfig, getEpochLength, update } = this.#context
+    const { backend, list, log, getConfig, getEpochLength, update } = this.#context
     const rows = [...list.rows]
     const epochLength = getEpochLength()
     const epochsPerImage = Number(this.#epochsPerImage.value)
@@ -214,23 +213,29 @@ export class ModelTraining {
     const modelType = this.#modelType.value as ModelType
     const { brain_states: brainStates, hyperparameters } = getConfig()
     list.rememberChannels(rows)
+    log('info', `Training a model with ${formatCount(rows.length, 'recording')}…`)
 
     // if this fails, it isn't because of one of the recordings
     onProgress('Loading the software for training…', null)
     await backend.tasks.run('prepare-training', null, undefined, signal)
     for (const [i, row] of rows.entries()) {
       // if it failed last time, the problem might have been temporary
-      if (this.#getResult(row)?.output) continue
-      const text = `Processing recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
-      onProgress(text, i / rows.length)
-      await this.#process(row, signal, (fraction) => onProgress(text, (i + fraction) / rows.length))
-      update()
+      if (!this.#getResult(row)?.output) {
+        const text = `Processing recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
+        const onRowProgress = (fraction: number) => onProgress(text, (i + fraction) / rows.length)
+        onRowProgress(0)
+        await this.#process(row, signal, onRowProgress)
+        update()
+      }
+      const result = this.#getResult(row)
+      if (result?.error) log('error', result.error, row)
+      for (const text of result?.output?.warnings ?? []) log('warning', text, row)
     }
 
     const outputs = rows.map((row) => this.#getResult(row)?.output)
     const recordings = outputs.filter((output) => output != null)
     if (recordings.length === 0) {
-      throw new Error('None of the recordings could be used. Select one to see why.')
+      throw new Error('None of the recordings could be used.')
     }
     onProgress('Training…', 0)
     const start = performance.now()
@@ -296,21 +301,16 @@ export class ModelTraining {
    */
   #showResult({ file, agreement }: TrainedModel, name: string, rows: Row[]): void {
     this.#model = { file, name, saved: false }
-    const results = rows.map((row) => ({
-      name: this.#context.list.getName(row),
-      result: this.#results.get(row)!,
-    }))
-    const nUsed = results.filter(({ result }) => result.output).length
-    const nSkipped = results.length - nUsed
+    const nUsed = rows.filter((row) => this.#results.get(row)?.output).length
+    const nSkipped = rows.length - nUsed
+    const used = formatCount(nUsed, 'recording')
+    const skipped = `${formatCount(nSkipped, 'recording')} couldn’t be used.`
     getElement('training-summary').textContent =
-      `It was trained with ${formatCount(nUsed, 'recording')}.` +
-      (nSkipped > 0 ? ` ${formatCount(nSkipped, 'recording')} couldn’t be used:` : '')
-    const problems = results.flatMap(({ name, result }) =>
-      [result.error, ...(result.output?.warnings ?? [])]
-        .filter((text) => text !== null)
-        .map((text) => `${name}: ${text}`),
+      `It was trained with ${used}.${nSkipped > 0 ? ` ${skipped} The messages explain why.` : ''}`
+    this.#context.log(
+      nSkipped > 0 ? 'warning' : 'info',
+      `Trained a model with ${used}.${nSkipped > 0 ? ` ${skipped}` : ''}`,
     )
-    getElement('training-problems').replaceChildren(...problems.map(createListItem))
 
     const section = getElement('training-agreement')
     section.hidden = agreement === null
@@ -336,7 +336,6 @@ export class ModelTraining {
         row.insertCell().textContent = total.toLocaleString('en')
       }
     }
-    this.#saveStatus.textContent = ''
     this.#resultSection.hidden = false
     this.#resultSection.querySelector('h2')!.focus()
   }
@@ -348,11 +347,10 @@ export class ModelTraining {
       const saved = await download(model.file, model.name, 'application/octet-stream')
       if (!saved) return
       model.saved = true
-      this.#saveStatus.textContent = isLocal()
-        ? `Saved to ${saved.name}`
-        : 'Saved to your downloads folder'
+      const location = saved.file ? describeLocation(saved.file) : 'your downloads folder'
+      this.#context.log('info', `Saved the model to ${location}`)
     } catch (error) {
-      this.#saveStatus.textContent = `The model couldn’t be saved: ${getMessage(error)}`
+      this.#context.log('error', `The model couldn’t be saved: ${getMessage(error)}`)
     }
   }
 }

@@ -68,6 +68,8 @@ export class BatchScoring {
   readonly #startButton = getElement<HTMLButtonElement>('start-batch')
   #model: ModelRequest | null = null
   #results = new WeakMap<Row, ScoringResult>()
+  /** the recordings that would be scored now */
+  #usable: Row[] = []
   /** IDs of the label files that a model's labels were saved to */
   #savedFiles = new Set<string>()
 
@@ -266,6 +268,7 @@ export class BatchScoring {
   }
 
   update(usable: Row[], isReady: boolean): void {
+    this.#usable = usable
     const model = this.#getModelStatus(usable.length > 0)
     setText(this.#modelStatus, model.text ?? '')
     this.#modelStatus.hidden = model.text === null
@@ -284,7 +287,7 @@ export class BatchScoring {
           `The minimum bout length must be at least ${epochLength} seconds (one epoch)`,
         )
       }
-      const rows = this.#context.list.rows.filter((row) => this.getStatus(row).usable)
+      const rows = this.#usable
       if (await this.#confirmReplacing(rows)) await this.#score(rows, onProgress, signal)
     })
   }
@@ -317,8 +320,11 @@ export class BatchScoring {
   }
 
   async #score(rows: Row[], onProgress: ProgressHandler, signal: AbortSignal): Promise<void> {
-    const { list, update } = this.#context
+    const { list, log, update } = this.#context
     list.rememberChannels(rows)
+    const source = this.#getModelSource()
+    const model = typeof source === 'object' ? source.name : 'the included model'
+    log('info', `Scoring ${formatCount(rows.length, 'recording')} with ${model}…`)
     let nScored = 0
     for (const [i, row] of rows.entries()) {
       const text = `Scoring recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
@@ -328,22 +334,20 @@ export class BatchScoring {
       update()
     }
     const nFailed = rows.length - nScored
-    list.showMessage(
+    log(
+      nFailed > 0 ? 'warning' : 'info',
       `${formatCount(nScored, 'recording')} ${nScored === 1 ? 'was' : 'were'} scored.` +
-        (nFailed > 0
-          ? ` ${formatCount(nFailed, 'recording')} couldn’t be scored. Select ` +
-            `${nFailed === 1 ? 'it' : 'one'} to see why.`
-          : ''),
+        (nFailed > 0 ? ` ${formatCount(nFailed, 'recording')} couldn’t be scored.` : ''),
     )
   }
 
-  /** Score a recording and save its labels. If this fails, its status explains why. */
+  /** Score a recording and save its labels. If this fails, its status and a message explain why. */
   async #scoreRow(
     row: Row,
     signal: AbortSignal,
     onProgress: (fraction: number) => void,
   ): Promise<boolean> {
-    const { list } = this.#context
+    const { list, log } = this.#context
     const labels = row.labels as LocalFile
     const options = this.#getOptions(row)
     const result: ScoringResult = {
@@ -374,10 +378,13 @@ export class BatchScoring {
         labels: Float64Array.from(output.labels),
         hasConfidence: options.saveConfidence,
       })
+      log('info', `Saved labels to ${describeLocation(labels)}`, row)
+      for (const text of output.warnings) log('warning', text, row)
     } catch (error) {
       list.updateLabelContents(labels, null)
       signal.throwIfAborted()
       result.error = getMessage(error)
+      log('error', result.error, row)
     }
     this.#results.set(row, result)
     return result.error === null

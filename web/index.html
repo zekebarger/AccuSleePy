@@ -279,14 +279,15 @@
                   </div>
                 </div>
               </div>
-              <p id="details-status" role="status" hidden></p>
               <button type="button" id="open-recording" class="primary local-only">
                 Score manually
               </button>
+              <p id="details-status" role="status" hidden></p>
             </section>
           </div>
-          <p id="recordings-message" class="notice" role="status" hidden></p>
-          <div id="actions">
+        </fieldset>
+        <div id="lower">
+          <fieldset id="actions">
             <div role="tablist" class="local-only" aria-label="Use every recording to">
               <button type="button" role="tab" id="batch-tab" aria-controls="batch-panel">
                 Score automatically
@@ -313,7 +314,6 @@
                   aria-label="Choose a model file"
                 />
               </div>
-              <p id="batch-model-status" role="status" hidden></p>
               <div id="batch-options">
                 <label>
                   <input id="batch-only-undefined" type="checkbox" /> Only overwrite undefined epochs
@@ -326,7 +326,10 @@
                   <input id="batch-min-bout-length" type="number" min="0" step="any" />
                 </label>
               </div>
-              <button type="button" class="primary" id="start-batch">Score</button>
+              <div class="start">
+                <button type="button" class="primary" id="start-batch">Score</button>
+                <p id="batch-model-status" role="status" hidden></p>
+              </div>
             </div>
             <div id="training-panel" role="tabpanel" aria-labelledby="training-tab">
               <p>
@@ -375,15 +378,16 @@
                   <small>These epochs aren’t used for training</small>
                 </label>
               </details>
-              <p id="training-warning" class="notice" role="status" hidden></p>
-              <div class="buttons">
+              <div class="start">
                 <button type="button" class="primary" id="start-training">Train</button>
-                <span id="training-blocked" role="status"></span>
+                <div>
+                  <p id="training-blocked" role="status"></p>
+                  <p id="training-warning" class="notice" role="status" hidden></p>
+                </div>
               </div>
               <section id="training-result" aria-labelledby="training-result-title" hidden>
                 <h2 id="training-result-title" tabindex="-1">Your model is ready</h2>
                 <p id="training-summary"></p>
-                <ul id="training-problems"></ul>
                 <div id="training-agreement">
                   <p>
                     Some epochs were set aside instead of being used for training. This is how often the model
@@ -406,7 +410,6 @@
                 </div>
                 <div class="buttons">
                   <button type="button" id="save-model" class="primary">Save model</button>
-                  <span id="model-save-status" role="status"></span>
                 </div>
                 <p class="hosted-only">
                   To use the model, save it, go back, and open a recording. Then, click “Score
@@ -426,17 +429,21 @@
                 </p>
               </section>
             </div>
-          </div>
-        </fieldset>
-        <div id="workspace-progress" hidden>
-          <span role="status"></span>
-          <progress max="1" aria-label="Progress"></progress>
-          <button type="button" id="cancel-action">Cancel</button>
-          <small class="hosted-only">
-            Keep this tab visible. Training can be much slower if you switch to another one.
-          </small>
+          </fieldset>
+          <!-- These still work while something is happening. See message-log.ts. -->
+          <section id="messages" aria-labelledby="messages-title">
+            <h2 id="messages-title">Messages</h2>
+            <div id="message-log" role="log" tabindex="0" aria-labelledby="messages-title"></div>
+            <div id="workspace-progress" hidden>
+              <span role="status"></span>
+              <progress max="1" aria-label="Progress"></progress>
+              <button type="button" id="cancel-action">Cancel</button>
+              <small class="hosted-only">
+                Keep this tab visible. Training can be much slower if you switch to another one.
+              </small>
+            </div>
+          </section>
         </div>
-        <p id="workspace-error" role="alert" class="error" hidden></p>
       </form>
     </main>
 
@@ -946,7 +953,7 @@
           <li>
             Click <strong>Score</strong>. You’ll see which files would be replaced before anything
             happens. Each label file is saved as soon as it’s ready. Recordings that can’t be scored
-            are skipped. Select one to see why.
+            are skipped, and the messages explain why.
           </li>
           <li>Open the recordings to check their labels.</li>
         </ol>
@@ -980,7 +987,8 @@
             Keep the tab visible, since some browsers slow down the ones that you can’t see. If you want
             to do something else, move it to its own window, and don’t cover it completely.
           </span>
-          Some problems are only found after it starts. Those recordings are left out, and you’ll see why.
+          Some problems are only found after it starts. Those recordings are left out, and the messages
+          explain why.
         </li>
         <li>
           Save the model.

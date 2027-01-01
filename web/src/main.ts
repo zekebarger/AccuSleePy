@@ -342,13 +342,19 @@ const workspace = new Workspace({
   backend,
   config,
   onOpen: (request, row) =>
-    workspace.run((onProgress) => open({ ...request, config }, onProgress, row), false),
+    workspace.run((onProgress) => open({ ...request, config }, onProgress, row), {
+      canCancel: false,
+      row,
+    }),
   onClose: () => {
     start.hidden = false
   },
 })
 if (isLocal()) {
-  connectDrops((files) => workspace.addDroppedFiles(files))
+  connectDrops(
+    (files) => workspace.addDroppedFiles(files),
+    (error) => workspace.showError(error),
+  )
   // this is the first screen, so it needs the links from the start page
   getElement('workspace').append(start.querySelector('nav')!)
   const version = globalThis.accusleepyVersion
@@ -359,7 +365,8 @@ if (isLocal()) {
   connectUpdates(workspace)
   start.hidden = true
   workspace.show()
-  if (configProblem !== null) workspace.showError(configProblem)
+  // the page is reloaded after closing a recording, but this only has to be explained once
+  if (configProblem !== null && !workspace.isRestored) workspace.showError(configProblem)
 } else {
   getElement('open-training').addEventListener('click', () => {
     start.hidden = true

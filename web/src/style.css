@@ -400,7 +400,7 @@ button.dismiss {
 }
 
 #workspace {
-  width: min(1040px, calc(100vw - 32px));
+  width: min(1240px, calc(100vw - 32px));
   margin: 24px auto 32px;
 }
 
@@ -417,7 +417,7 @@ button.dismiss {
   font-size: 20px;
 }
 
-#workspace :is(fieldset, .banner) h2 {
+#workspace :is(form, .banner) h2 {
   font-size: 16px;
 }
 
@@ -465,8 +465,7 @@ button.dismiss {
 #workspace small,
 #recordings-empty,
 #recordings-count,
-#training-blocked,
-#model-save-status {
+#training-blocked {
   color: var(--muted);
 }
 
@@ -478,11 +477,7 @@ button.dismiss {
   font-weight: 400;
 }
 
-#workspace details,
-#recordings-message,
-#training-warning,
-#workspace-progress,
-#workspace-error {
+#workspace details {
   margin: 14px 0;
 }
 
@@ -603,6 +598,11 @@ button.dismiss {
   border-radius: 6px;
 }
 
+/* enough for most recordings, so that selecting another one doesn't move everything below this */
+[data-local] #details {
+  min-height: 380px;
+}
+
 #details-location,
 #details .empty {
   color: var(--muted);
@@ -631,10 +631,109 @@ button.dismiss {
   align-self: flex-start;
 }
 
-@media (max-width: 720px) {
-  #recordings {
-    grid-template-columns: 1fr;
+/* the messages are next to the actions, so that neither one can move the other */
+#lower {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 16px;
+}
+
+@media (max-width: 860px) {
+  #recordings,
+  #lower {
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* the progress bar uses some of the space for messages, so this is always the same height */
+#messages {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 240px;
+}
+
+#message-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--field);
+  /* pywebview prevents text from being selected by default */
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#message-log > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--divider);
+}
+
+#message-log time {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#message-log span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#message-log button {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+#message-log .warning {
+  color: var(--notice-text);
+  background: var(--notice);
+}
+
+#message-log .error {
+  border-radius: 0;
+  color: var(--error-text);
+  background: var(--error);
+}
+
+#message-log :is(.warning, .error) time {
+  color: inherit;
+}
+
+/* a button, and why it can't be used or what to check first. The text can't move the button. */
+.start {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.start > button {
+  flex-shrink: 0;
+}
+
+.start > :not(button) {
+  flex: 1;
+  min-width: 0;
+}
+
+.start p {
+  margin: 0;
+}
+
+.start p:not(.notice, .error, :empty) {
+  padding: 7px 0;
+}
+
+.start p:is(.notice, .error) {
+  padding: 7px 12px;
 }
 
 #actions [role="tablist"] {

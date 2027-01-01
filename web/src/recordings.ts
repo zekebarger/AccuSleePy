@@ -19,6 +19,7 @@ import {
 } from './checking'
 import { getElement, getNextPosition, setText } from './dom'
 import { call, isLocal, type LocalFile } from './local/server'
+import type { Log } from './message-log'
 import type { ChannelChoice } from './readers/edf'
 
 const SIGNALS = ['eeg', 'emg'] as const
@@ -83,7 +84,7 @@ interface ListOptions {
   onOpen: (row: Row) => void
   /** Called when the user wants to create a calibration file from a recording's labels. */
   onCreateCalibration: (row: Row) => void
-  onError: (error: unknown) => void
+  log: Log
 }
 
 export const formatCount = (count: number, noun: string) =>
@@ -100,7 +101,6 @@ function showPath(element: HTMLElement, path: string): void {
 export class RecordingList {
   readonly #options: ListOptions
   readonly #list = getElement('recording-list')
-  readonly #message = getElement('recordings-message')
   readonly #details = getElement('details')
   readonly #ownRate = getElement<HTMLInputElement>('details-sampling-rate')
   readonly #channelMenus = {
@@ -198,8 +198,9 @@ export class RecordingList {
 
   /** Do something, and show the error if it fails. */
   #run(action: () => Promise<void> | void): void {
-    this.showMessage(null)
-    Promise.resolve().then(action).catch(this.#options.onError)
+    Promise.resolve()
+      .then(action)
+      .catch((error) => this.#options.log('error', getMessage(error)))
   }
 
   #connectButton(id: string, action: () => Promise<void> | void): void {
@@ -269,10 +270,9 @@ export class RecordingList {
    * the recording that was dropped with them, or the one that's selected.
    */
   async addFiles(files: AppFile[], areDropped = false): Promise<void> {
-    this.showMessage('Looking for recordings…')
-    const contents = await this.#options.backend
-      .identifyFiles(files)
-      .finally(() => this.showMessage(null))
+    const { backend, log } = this.#options
+    getElement('recordings-count').textContent = 'Looking for recordings…'
+    const contents = await backend.identifyFiles(files).finally(() => this.#showCount())
     const recordings: Recording[] = []
     const others: AppFile[] = []
     files.forEach((file, i) => {
@@ -296,7 +296,21 @@ export class RecordingList {
       else rows.push(row)
       return row
     })
-    if (added.length > 0) this.#setRows(rows, added[0])
+    const nAdded = rows.length - this.#rows.length
+    if (added.length > 0) {
+      this.#setRows(rows, added[0])
+      const nKnown = added.length - nAdded
+      const texts = [
+        ...(nAdded > 0 ? [`Added ${formatCount(nAdded, 'recording')}.`] : []),
+        ...(nKnown > 0
+          ? [
+              `${formatCount(nKnown, 'recording')} ${nKnown === 1 ? 'was' : 'were'} already in the list.`,
+            ]
+          : []),
+      ]
+      log('info', texts.join(' '))
+      this.#logProblems(added)
+    }
 
     const find = (kind: 'labels' | 'calibration') =>
       others.filter((file) => contents[files.indexOf(file)] === kind)
@@ -305,7 +319,8 @@ export class RecordingList {
     if (nKnown < others.length) {
       const known = areDropped ? [...labels, ...calibration] : []
       const names = others.filter((file) => !known.includes(file)).map(({ name }) => name)
-      this.showMessage(
+      log(
+        'warning',
         `Not a recording: ${names.join(', ')}. Recordings need “eeg” and “emg” columns. Add a ` +
           'recording first, and then choose the files that go with it.',
       )
@@ -314,15 +329,23 @@ export class RecordingList {
     if (nKnown === 0) return
     const row = this.#selected
     if (!row) {
-      this.showMessage('Add a recording first, and then choose the files that go with it.')
+      log('warning', 'Add a recording first, and then choose the files that go with it.')
     } else if (recordings.length > 1 || labels.length > 1 || calibration.length > 1) {
-      this.showMessage(
+      log(
+        'warning',
         'It isn’t clear which files go together. Drop one label file or calibration file at a ' +
           'time, after selecting its recording.',
       )
     } else {
       if (labels.length > 0) this.#setLabels(row, labels[0])
       if (calibration.length > 0) this.setCalibration(row, calibration[0])
+    }
+  }
+
+  /** Explain why recordings can't be used, for the ones that we already know about. */
+  #logProblems(rows: Row[]): void {
+    for (const row of rows) {
+      if (row.recording.problem) this.#options.log('error', row.recording.problem, row)
     }
   }
 
@@ -360,12 +383,17 @@ export class RecordingList {
     this.#list.hidden = isEmpty
     this.#details.hidden = isEmpty
     getElement('recordings-empty').hidden = !isEmpty
-    getElement('recordings-count').textContent = isEmpty ? '' : `(${rows.length})`
+    this.#showCount()
     for (const id of ['remove-recording', 'clear-recordings', 'save-list']) {
       getElement<HTMLButtonElement>(id).disabled = isEmpty
     }
     this.#select(selected)
     this.#options.onChange()
+  }
+
+  #showCount(): void {
+    const count = this.#rows.length
+    getElement('recordings-count').textContent = count === 0 ? '' : `(${count})`
   }
 
   #createItem(row: Row): HTMLElement {
@@ -398,6 +426,12 @@ export class RecordingList {
       this.#list.scrollTop = top + height - clientHeight
     }
     this.#showDetails(row)
+  }
+
+  /** Select a recording, and move the focus to the list. */
+  focusOn(row: Row): void {
+    this.#select(row)
+    this.#list.focus()
   }
 
   /** Show everything about the selected recording, except for its status. */
@@ -472,10 +506,13 @@ export class RecordingList {
   async #chooseCalibration(row: Row, file: AppFile): Promise<void> {
     const [contents] = await this.#options.backend.identifyFiles([file])
     if (contents !== 'calibration') {
-      throw new Error(
+      this.#options.log(
+        'error',
         `${file.name} isn’t a calibration file. To create one from this recording’s labels, click ` +
           '“New file”.',
+        row,
       )
+      return
     }
     this.setCalibration(row, file)
   }
@@ -508,9 +545,13 @@ export class RecordingList {
     }
     this.#labelContents.clear()
     this.#setRows(rows)
+    const { log } = this.#options
+    log('info', `Opened ${file.name}, which has ${formatCount(rows.length, 'recording')}.`)
+    this.#logProblems(rows)
     if (nEmpty > 0) {
       const count = formatCount(nEmpty, 'recording')
-      this.showMessage(
+      log(
+        'warning',
         `${count} in the list didn’t have a file, and ${nEmpty === 1 ? 'was' : 'were'} left out.`,
       )
     }
@@ -529,7 +570,7 @@ export class RecordingList {
         channels: this.#getChannelNames(row),
       })),
     })
-    if (name !== null) this.showMessage(`Saved the list to ${name}`)
+    if (name !== null) this.#options.log('info', `Saved the list to ${name}`)
   }
 
   /** Get the names of an EDF file's channels. They're empty if the user hasn't chosen them. */
@@ -604,11 +645,6 @@ export class RecordingList {
     setText(element, text)
     element.hidden = text === ''
     element.classList.toggle('notice', isProblem)
-  }
-
-  showMessage(text: string | null): void {
-    this.#message.textContent = text
-    this.#message.hidden = !text
   }
 
   getState(): ListState {

@@ -148,6 +148,10 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/recordings.ts` is the list, and the panel with the details of the recording that's selected. In the
   native window, it can open and save lists of recordings, including ones from versions before 1.0.0. Lists also
   have the names of the channels to use in EDF files.
+- `src/message-log.ts` is the box with messages on that screen. In the native window, it's in session storage too. The
+  messages are about things that happened. Anything that's true until the user changes something, like why a button
+  is disabled, is shown next to what it's about instead, where it can't move the controls. If a message is about a
+  problem with a recording, it has a button for selecting it.
 - `src/training.ts` trains a model with the recordings in the list. It keeps the processed version of each
   one, so that nothing has to be processed twice. In the native window, Python keeps them.
 - `src/batch.ts` scores all of the recordings in the list. This is only in the native window, because it

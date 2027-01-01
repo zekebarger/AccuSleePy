@@ -107,8 +107,8 @@ def run_app(folder: Path) -> None:
         else:
             check("there isn't an old message", window.evaluate_js(result))
             install()
-            wait("!document.getElementById('workspace-error').hidden")
-            text = get_text("#workspace-error")
+            wait("!!document.querySelector('#message-log .error')")
+            text = get_text("#message-log .error")
             passed = MISSING in text and "nothing was changed" in text
             check("it stays open if the download fails", passed, text)
             available[0] = GOOD

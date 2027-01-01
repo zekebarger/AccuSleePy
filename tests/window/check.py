@@ -186,9 +186,25 @@ def get_text(window, name):
     return window.evaluate_js(f"document.getElementById('{name}').textContent")
 
 
+def get_message(window):
+    """Get the newest message in the log, without the time"""
+    return window.evaluate_js(
+        "document.querySelector('#message-log > div:last-child > span')?.textContent ?? ''"
+    )
+
+
 def is_hidden(name):
     """Get an expression for checking whether something is hidden"""
     return f"document.getElementById('{name}').hidden"
+
+
+# the number of errors in the log
+N_ERRORS = "document.querySelectorAll('#message-log .error').length"
+
+
+def has_new_error(window):
+    """Get an expression for checking whether there are more errors than there are now"""
+    return f"{N_ERRORS} > {window.evaluate_js(N_ERRORS)}"
 
 
 # the status of each recording in the list
@@ -358,8 +374,9 @@ def first_run(app, folder):
         f"{size:.0f} MB, {seconds:.2f} s",
     )
     click(window, "open-recording")
-    error = get_text(window, "workspace-error")
-    check("the sampling rate is needed", error == "Enter the sampling rate", error)
+    error = get_message(window)
+    expected = "Error: recording.parquet: Enter the sampling rate"
+    check("the sampling rate is needed", error == expected, error)
     fill(window, "workspace-sampling-rate", 512)
     fill(window, "workspace-epoch-length", 2.5)
     click(window, "open-recording")
@@ -495,9 +512,10 @@ def check_training(window, folder):
     check("a recording can be dropped", location == str(recording), location)
     location = get_text(window, "details-labels")
     check("its labels can be dropped with it", location == str(labels), location)
+    failed = has_new_error(window)
     drop(window, data)
-    wait(window, f"!{is_hidden('workspace-error')}")
-    problem = get_text(window, "workspace-error")
+    wait(window, failed)
+    problem = get_message(window)
     check("folders can't be dropped", "Folders" in problem, problem)
 
     # cancel it, which closes the connection to Python
@@ -513,16 +531,17 @@ def check_training(window, folder):
         lambda: window.evaluate_js(is_hidden("workspace-progress")),
     )
 
+    failed = has_new_error(window)
+    finished = f"!{is_hidden('training-result')} || {failed}"
     window.evaluate_js(f"{start}.click(), 0")
-    finished = f"!{is_hidden('training-result')} || !{is_hidden('workspace-error')}"
     seconds = wait(window, finished, 200)
-    failed = not window.evaluate_js(is_hidden("workspace-error"))
-    problem = get_text(window, "workspace-error") if failed else ""
+    failed = window.evaluate_js(failed)
+    problem = get_message(window) if failed else ""
     check("a model was trained", not failed, f"{seconds:.1f} s {problem}")
     click(window, "save-model")
     check(
         "the model was saved",
-        lambda: get_text(window, "model-save-status") == "Saved to model.pth",
+        lambda: get_message(window) == f"Saved the model to {folder / 'model.pth'}",
     )
     check("the model can be opened", load_model(str(model))[1] == 2.5)
 
@@ -541,7 +560,7 @@ def check_training(window, folder):
     click(window, "save-model")
     check(
         "a real-time model was saved",
-        lambda: get_text(window, "model-save-status") == "Saved to real-time.pth",
+        lambda: get_message(window) == f"Saved the model to {folder / 'real-time.pth'}",
     )
     metadata = load_model(str(model))[2:4]
     check("its type is correct", metadata == (10, "real-time"), str(metadata))
@@ -596,12 +615,12 @@ def check_calibration(window, folder):
         return (str(path),)
 
     window.create_file_dialog = answer
+    failed = has_new_error(window)
     click(window, "create-calibration")
     location = json.dumps(str(path))
     element = "document.getElementById('details-calibration')"
-    failed = f"!{is_hidden('workspace-error')}"
     seconds = wait(window, f"{element}.textContent === {location} || {failed}")
-    problem = get_text(window, "workspace-error") if window.evaluate_js(failed) else ""
+    problem = get_message(window) if window.evaluate_js(failed) else ""
     check("a calibration file was created", problem == "", f"{seconds:.1f} s {problem}")
     check("its name was suggested", names == ["recording_calibration.csv"], str(names))
     # it has the same labels as the one from make_calibration_file()
@@ -641,9 +660,15 @@ def check_batch(window, folder):
 
     # the second one doesn't have labels yet, but the first one does
     click(window, "create-calibration")
-    problem = get_text(window, "workspace-error")
+    problem = get_message(window)
     check("calibration needs a label file", "label file first" in problem, problem)
     select = "document.querySelectorAll('#recording-list li')"
+    window.evaluate_js(f"{select}[0].click(), 0")
+    window.evaluate_js(
+        "document.querySelector('#message-log > div:last-child button').click(), 0"
+    )
+    selected = window.evaluate_js(f"{select}[1].getAttribute('aria-selected')")
+    check("a message can select its recording", selected == "true", selected)
     window.evaluate_js(f"{select}[0].click(), 0")
     check_calibration(window, folder)
     recordings[0].calibration_file = str(folder / "new_calibration.csv")
@@ -658,10 +683,11 @@ def check_batch(window, folder):
     names = window.evaluate_js(items)
     check("files that would be replaced are listed", names == str(old), names)
     check("nothing has changed yet", old.read_bytes() == old_contents)
+    failed = has_new_error(window)
     window.evaluate_js(f"{dialog}.querySelectorAll('button')[1].click(), 0")
-    message = f"!{is_hidden('recordings-message')} || !{is_hidden('workspace-error')}"
-    seconds = wait(window, message)
-    text = get_text(window, "recordings-message")
+    newest = "document.querySelector('#message-log > div:last-child').textContent"
+    seconds = wait(window, f"{newest}.includes(' scored.') || {failed}")
+    text = get_message(window)
     check("both were scored", text == "2 recordings were scored.", f"{seconds:.1f} s")
     labels = [pd.read_csv(name) for name in (old, new)]
     same = labels[0]["brain_state"].equals(labels[1]["brain_state"])
@@ -675,7 +701,9 @@ def check_batch(window, folder):
     recordings[1].calibration_file = calibration
     check("the list is correct", load_recording_list(str(saved)) == recordings)
 
-    # the page is reloaded after closing a recording, but this should still be there
+    # the page is reloaded after closing a recording, but these should still be there
+    messages = get_text(window, "message-log")
+    check("saving labels was logged", f"Saved labels to {new}" in messages, messages)
     click(window, "open-recording")
     wait(window, f"!{is_hidden('scoring')}")
     name = get_text(window, "label-name")
@@ -684,6 +712,8 @@ def check_batch(window, folder):
     wait(window, f"!{is_hidden('workspace')} && {STATUSES}.join() === 'Scored,Scored'")
     location = get_text(window, "details-calibration")
     check("the list is the same after closing it", location == calibration, location)
+    text = get_text(window, "message-log")
+    check("the messages are the same", text == messages, text)
     click(window, "training-tab")
     warning = is_hidden("training-warning")
     check("labels from a model are noticed", not window.evaluate_js(warning))

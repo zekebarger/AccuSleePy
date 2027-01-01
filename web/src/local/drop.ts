@@ -12,12 +12,9 @@ export interface DroppedFiles {
   nMissing: number
 }
 
-/** Forms that accept files, and where each one shows errors */
-const ERRORS = {
-  'workspace-form': 'workspace-error',
-  automatic: 'automatic-error',
-}
-type Destination = keyof typeof ERRORS
+/** Forms that accept files */
+const DESTINATIONS = ['workspace-form', 'automatic'] as const
+type Destination = (typeof DESTINATIONS)[number]
 
 /** Uses recordings, and the label file or calibration file that goes with one of them */
 type AddFiles = (files: LocalFile[]) => Promise<void>
@@ -25,7 +22,7 @@ type AddFiles = (files: LocalFile[]) => Promise<void>
 /** Find out which form would get files if they were dropped now, if there is one. */
 function getDestination(): Destination | null {
   const dialog = document.querySelector('dialog[open]')
-  const destination = (Object.keys(ERRORS) as Destination[]).find((id) => {
+  const destination = DESTINATIONS.find((id) => {
     const element = getElement(id)
     return dialog ? dialog === element : element.offsetParent !== null
   })
@@ -85,10 +82,14 @@ async function receive(
   else await selectForWorkspace(files, addFiles)
 }
 
-/** Accept files that are dropped anywhere on the window. */
-export function connectDrops(addFiles: AddFiles): void {
+/**
+ * Accept files that are dropped anywhere on the window.
+ *
+ * @param onError shows an error that isn't about the dialog for automatic scoring
+ */
+export function connectDrops(addFiles: AddFiles, onError: (error: unknown) => void): void {
   const highlight = (id: Destination | null) => {
-    for (const other of Object.keys(ERRORS)) {
+    for (const other of DESTINATIONS) {
       getElement(other).toggleAttribute('data-dropping', other === id)
     }
   }
@@ -113,9 +114,13 @@ export function connectDrops(addFiles: AddFiles): void {
   window.addEventListener('files-dropped', (event) => {
     const destination = getDestination()
     if (!destination) return
-    const errorText = getElement(ERRORS[destination])
+    const errorText = getElement('automatic-error')
     errorText.hidden = true
     receive(destination, (event as CustomEvent<DroppedFiles>).detail, addFiles).catch((error) => {
+      if (destination !== 'automatic') {
+        onError(error)
+        return
+      }
       errorText.textContent = error instanceof Error ? error.message : String(error)
       errorText.hidden = false
     })
