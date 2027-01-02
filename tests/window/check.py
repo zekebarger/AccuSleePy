@@ -219,6 +219,9 @@ def check_settings(window, folder):
     field = "document.getElementById('default-epochs-shown')"
     shown = window.evaluate_js(f"{field}.value")
     check("the settings came from config.json", shown == "7", shown)
+    switch = "document.querySelector('#settings-general .theme')"
+    is_visible = window.evaluate_js(f"{switch}.offsetParent !== null")
+    check("the theme is in the general settings", is_visible)
     window.evaluate_js("document.getElementById('settings-training-item').click(), 0")
     groups = [
         window.evaluate_js(f"document.getElementById('{name}').offsetParent !== null")
@@ -362,6 +365,12 @@ def first_run(app, folder):
 
     check_updates(window)
     check_settings(window, folder)
+    window.evaluate_js(
+        "document.querySelector('#workspace [data-guide]:not(.hosted-only)').click(), 0"
+    )
+    guide = "document.getElementById('guide')"
+    check("the guide can be opened", window.evaluate_js(f"{guide}.open"))
+    window.evaluate_js(f"{guide}.close(), 0")
 
     # open a recording
     click(window, "add-recordings")

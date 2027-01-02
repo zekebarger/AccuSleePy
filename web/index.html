@@ -107,7 +107,6 @@
           </svg>
           <a href="https://github.com/zekebarger/AccuSleePy">Desktop app + source code</a>
         </span>
-        <span id="version" class="local-only"></span>
         <button type="button" class="theme" role="switch" aria-label="Dark mode">
           <svg viewBox="0 0 52 26" aria-hidden="true">
             <circle cx="13" cy="13" r="3.2" />
@@ -150,9 +149,11 @@
         <h1>
           <span class="hosted-only">Train a model</span><span class="logo local-only">AccuSleePy</span>
         </h1>
+        <span id="version" class="local-only"></span>
         <button type="button" data-guide="guide" data-section="guide-training" class="hosted-only">Guide</button>
         <span class="buttons local-only">
           <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
+          <button type="button" data-guide="guide"><span aria-hidden="true">📖</span> Guide</button>
         </span>
       </header>
       <form id="workspace-form" novalidate autocomplete="off">
@@ -756,6 +757,21 @@
           <div>
             <section id="settings-general" aria-labelledby="settings-general-title">
               <h3 id="settings-general-title">General</h3>
+              <!-- This isn't in config.json, so it changes right away. See theme.ts. -->
+              <div class="theme-setting local-only">
+                <span>Theme</span>
+                <button type="button" class="theme" role="switch" aria-label="Dark mode">
+                  <svg viewBox="0 0 52 26" aria-hidden="true">
+                    <circle cx="13" cy="13" r="3.2" />
+                    <path
+                      class="rays"
+                      d="M13 8V6.5M13 18v1.5M8 13H6.5M18 13h1.5M9.5 9.5 8.4 8.4M16.5 16.5l1.1 1.1M9.5 16.5l-1.1 1.1M16.5 9.5l1.1-1.1"
+                    />
+                    <path d="M38 8.1A5 5 0 1 0 43.9 14 4.4 4.4 0 0 1 38 8.1z" />
+                    <circle class="knob" cx="13" cy="13" r="8.2" />
+                  </svg>
+                </button>
+              </div>
               <p>These are the defaults. You can change them when you open or score a recording.</p>
               <div class="row">
                 <label>
@@ -962,6 +978,12 @@
           the same on both sides. If you only overwrite undefined epochs, this never changes the labels
           you already had.
         </p>
+        <p>
+          To learn how the model and calibration work, see
+          <a href="https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0224642"
+            >our paper</a
+          >. If you use AccuSleePy in your research, please cite it.
+        </p>
       </div>
 
       <h3 id="guide-training">Training a model</h3>
@@ -1017,6 +1039,9 @@
       <p>
         Choose a group of settings from the list. Saving, importing, exporting, and using the defaults
         apply to every group, not only the one you’re looking at.
+        <span class="local-only">
+          The theme is separate from these. It changes as soon as you click it.
+        </span>
       </p>
       <p>In the “Brain states” group, each one has:</p>
       <ul>

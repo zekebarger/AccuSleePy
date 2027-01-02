@@ -425,6 +425,12 @@ button.dismiss {
   outline: none;
 }
 
+/* next to the logo, instead of halfway between it and the buttons */
+#version {
+  margin-right: auto;
+  color: var(--muted);
+}
+
 #workspace-form {
   padding: 20px 24px;
   border: 1px solid var(--border);
@@ -451,6 +457,12 @@ button.dismiss {
   display: grid;
   justify-items: start;
   gap: 4px;
+}
+
+[data-local] #workspace fieldset .row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 #workspace details label {
@@ -631,12 +643,21 @@ button.dismiss {
   align-self: flex-start;
 }
 
-/* the messages are next to the actions, so that neither one can move the other */
+/* In the hosted app, the messages are next to the actions. In the native window, they're below them. */
 #lower {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: start;
   gap: 16px;
+}
+
+[data-local] #lower {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* as tall as either tab, so that choosing the other one doesn't move the messages */
+[data-local] #actions {
+  min-height: 168px;
 }
 
 @media (max-width: 860px) {
@@ -654,6 +675,11 @@ button.dismiss {
   flex-direction: column;
   gap: 8px;
   height: 240px;
+}
+
+[data-local] #messages {
+  position: static;
+  height: 180px;
 }
 
 #message-log {
@@ -1286,6 +1312,13 @@ dialog header {
 #settings .row label {
   display: grid;
   gap: 4px;
+}
+
+#settings .theme-setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 #settings .button {

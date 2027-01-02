@@ -355,8 +355,6 @@ if (isLocal()) {
     (files) => workspace.addDroppedFiles(files),
     (error) => workspace.showError(error),
   )
-  // this is the first screen, so it needs the links from the start page
-  getElement('workspace').append(start.querySelector('nav')!)
   const version = globalThis.accusleepyVersion
   if (version) {
     getElement('version').textContent = `Version ${version}`
