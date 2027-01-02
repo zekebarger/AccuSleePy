@@ -173,48 +173,44 @@
               <h2 id="recordings-title">
                 Recordings <span id="recordings-count" role="status"></span>
               </h2>
-              <p id="recordings-empty">
-                <span class="local-only">
-                  Add recordings to get started. You can also drop them anywhere on this window.
-                </span>
-                <span class="hosted-only">
-                  Add recordings, then choose a label file for each one. Your browser might call this
-                  “uploading”, but your files stay on your computer.
-                </span>
-              </p>
               <ul
                 id="recording-list"
                 role="listbox"
                 tabindex="0"
                 aria-labelledby="recordings-title"
-                hidden
               ></ul>
               <div class="buttons">
-                <label class="button">
-                  Add…
-                  <input
-                    id="add-recordings"
-                    type="file"
-                    accept=".csv,.parquet,.edf"
-                    multiple
-                    class="visually-hidden"
-                    aria-label="Add recordings"
-                  />
-                </label>
-                <button type="button" id="remove-recording" disabled>Remove</button>
-                <button type="button" id="clear-recordings" disabled>Remove all</button>
+                <button type="button" id="add-recording">Add</button>
+                <button type="button" id="remove-recording">Remove</button>
               </div>
               <div class="buttons local-only">
                 <label class="button">
                   Open list…
                   <input id="open-list" type="file" accept=".json" class="visually-hidden" />
                 </label>
-                <button type="button" id="save-list" disabled>Save list…</button>
+                <button type="button" id="save-list">Save list…</button>
               </div>
             </section>
-            <section id="details" aria-labelledby="details-name" hidden>
+            <section id="details" aria-labelledby="details-name">
               <h2 id="details-name"></h2>
-              <p id="details-location" class="path local-only"></p>
+              <div class="field" role="group" aria-labelledby="details-recording-title">
+                <span id="details-recording-title">Recording file</span>
+                <div>
+                  <span id="details-recording" class="path"></span>
+                  <div class="buttons">
+                    <label class="button">
+                      Choose…
+                      <input
+                        id="choose-recording"
+                        type="file"
+                        accept=".csv,.parquet,.edf"
+                        class="visually-hidden"
+                        aria-label="Choose a recording file"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
               <label class="field">
                 <span>Sampling rate (Hz)</span>
                 <input id="details-sampling-rate" type="number" min="1" step="any" />
@@ -917,9 +913,14 @@
       <div class="local-only">
         <h3 id="guide-list">The list of recordings</h3>
         <p>
-          The first screen has a list of recordings. Select one to see its details, which you can change:
+          The first screen has a list of recordings. Click <strong>Add</strong> to add one, and then choose
+          its files. Select a recording to see its details, which you can change:
         </p>
         <ul>
+          <li>
+            <strong>Recording file:</strong> choose the file with the EEG and EMG. You can also drop files
+            anywhere on the window. If you drop several recordings, they’re all added to the list.
+          </li>
           <li>
             <strong>Sampling rate:</strong> this is the same as the default, unless you change it. EDF
             files have menus for choosing the EEG and EMG channels instead.
@@ -937,8 +938,8 @@
         </ul>
         <p>
           Click <strong>Score manually</strong> to open the recording. The buttons at the bottom of the
-          screen use every recording in the list. Next to each one, you can see whether it’s ready for the
-          tab that’s selected.
+          screen use every recording in the list. If something is wrong with the files you chose, select
+          the recording to see what it is.
         </p>
         <p>
           The list is lost when you close the window, so save it if you want to use it again. For example,
@@ -994,7 +995,8 @@
       <ol>
         <li>
           <span class="hosted-only">Click <strong>Train a model</strong> on the start page.</span>
-          Add recordings, then select each one and choose its label file. Every recording needs at least 3
+          For each recording, click <strong>Add</strong>, and then choose the recording file and its label
+          file. Every recording needs at least 3
           epochs of each brain state that’s scored, but many more are better. Use recordings from several
           subjects, so that the model works for new ones. If a recording’s sampling rate is
           different from the others, change it after selecting the recording.
@@ -1003,8 +1005,8 @@
           Use labels that you’ve checked. If they came from a model, the new one will learn its mistakes.
         </li>
         <li>
-          Click <strong>Train</strong>. If you can’t, there’s a problem with one of the recordings. Select
-          it to see why, and then fix or remove it. Training can take several minutes.
+          Click <strong>Train</strong>. If you can’t, the recordings with problems are listed next to
+          the button. Select one to see why, and then fix or remove it. Training can take several minutes.
           <span class="hosted-only">
             Keep the tab visible, since some browsers slow down the ones that you can’t see. If you want
             to do something else, move it to its own window, and don’t cover it completely.

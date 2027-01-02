@@ -324,8 +324,8 @@ for (const button of document.querySelectorAll<HTMLElement>('[data-settings]')) 
 
 if (isLocal()) {
   const fileInputs = [
-    'add-recordings',
     'open-list',
+    'choose-recording',
     'choose-labels',
     'choose-calibration',
     'batch-model-file',

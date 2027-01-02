@@ -15,7 +15,7 @@ import {
 import { runTask } from './local/backend'
 import { isLocal } from './local/server'
 import { type Log, type MessageKind, MessageLog, type StoredMessage } from './message-log'
-import { type ListState, RecordingList, type Row, type RowStatus } from './recordings'
+import { getName, type ListState, RecordingList, type Row, type RowStatus } from './recordings'
 import { ModelTraining } from './training'
 
 /** Where to keep everything while the page reloads. It's gone after the window closes. */
@@ -40,7 +40,7 @@ export interface ActionContext {
 
 /** Something that can be done with every recording in the list */
 interface Action {
-  /** Check whether a recording can be used, without reading the signals. */
+  /** Check whether a recording can be used, without reading the signals. It always has a file. */
   getStatus(row: Row): RowStatus
   /** Called after checking the recordings, or if the settings of the action change. */
   update(usable: Row[], isReady: boolean): void
@@ -208,7 +208,7 @@ export class Workspace {
 
   /** Add a message. If it's about a recording, it starts with the recording's name. */
   #log(kind: MessageKind, text: string, row: Row | null = null): void {
-    this.#messages.add(kind, row ? `${this.#list.getName(row)}: ${text}` : text, row)
+    this.#messages.add(kind, row ? `${getName(row)}: ${text}` : text, row)
     // The user is waiting for this. Otherwise, they might be reading the previous messages.
     if (this.#controller) return
     if (kind === 'info') this.#messages.scrollToEnd()
@@ -223,7 +223,7 @@ export class Workspace {
 
   /** Add files that were dropped on the window. */
   addDroppedFiles(files: AppFile[]): Promise<void> {
-    return this.#list.addFiles(files, true)
+    return this.#list.addFiles(files)
   }
 
   /**
@@ -278,7 +278,7 @@ export class Workspace {
     if (this.#controller) return
     const problem = this.#checkEpochLength() ?? this.#list.getProblem(row)
     if (problem) {
-      this.showError(problem.text, row)
+      this.showError(problem, row)
       return
     }
     // opening a recording loses the current model, if there is one
@@ -286,7 +286,7 @@ export class Workspace {
     this.#list.rememberChannels([row])
     const { recording, labels } = row
     const request = {
-      recording: recording.file,
+      recording: recording!.file,
       // the file might not have been created yet
       labels: labels && isMissing(labels) ? null : labels,
       samplingRate: this.#list.getSamplingRate(row),
@@ -299,7 +299,7 @@ export class Workspace {
   /** Find out why a recording's labels can't be used for calibration, if there's a problem. */
   #getCalibrationProblem(row: Row): string | null {
     const problem = this.#checkEpochLength() ?? this.#list.getProblem(row)
-    if (problem) return problem.text
+    if (problem) return problem
     const { recording, labels } = row
     if (!labels || isMissing(labels)) {
       return (
@@ -312,7 +312,7 @@ export class Workspace {
     if (!contents) return null
     if ('error' in contents) return contents.error
     const epochLength = this.#epochLength.valueAsNumber
-    const nEpochs = countEpochs(recording, this.#list.getSamplingRate(row), epochLength)
+    const nEpochs = countEpochs(recording!, this.#list.getSamplingRate(row), epochLength)
     return checkLabelsForTraining(contents.labels, this.#config.brain_states, nEpochs)
   }
 
@@ -333,10 +333,10 @@ export class Workspace {
         const { warnings } = await runTask<{ warnings: string[] }>(
           'create-calibration-file',
           {
-            recording: row.recording.file,
+            recording: row.recording!.file,
             labels: row.labels,
             calibration: file,
-            samplingRate: row.recording.edf ? 0 : this.#list.getSamplingRate(row),
+            samplingRate: row.recording!.edf ? 0 : this.#list.getSamplingRate(row),
             channels: this.#list.getChannels(row),
             epochLength: this.#epochLength.valueAsNumber,
             config: getOpenConfig(this.#config),
@@ -369,9 +369,15 @@ export class Workspace {
     this.#options.onClose()
   }
 
-  #checkEpochLength(): RowStatus | null {
-    if (this.#epochLength.valueAsNumber > 0) return null
-    return { usable: false, summary: 'Needs epoch length', text: 'Enter the epoch length' }
+  #checkEpochLength(): string | null {
+    return this.#epochLength.valueAsNumber > 0 ? null : 'Enter the epoch length'
+  }
+
+  #getStatus(row: Row, action: Action): RowStatus {
+    // the panel already shows that there isn't a file
+    if (!row.recording) return { usable: false, text: '' }
+    const problem = this.#list.getProblem(row) ?? this.#checkEpochLength()
+    return problem === null ? action.getStatus(row) : { usable: false, text: problem }
   }
 
   /** Check everything again, after something changes. */
@@ -380,9 +386,7 @@ export class Workspace {
     const action = this.#actions?.[this.#action]
     if (!action) return
     this.#messages.update(this.#list.rows)
-    const { usable, isReady } = this.#list.update(
-      (row) => this.#list.getProblem(row) ?? this.#checkEpochLength() ?? action.getStatus(row),
-    )
+    const { usable, isReady } = this.#list.update((row) => this.#getStatus(row, action))
     action.update(usable, isReady)
   }
 }

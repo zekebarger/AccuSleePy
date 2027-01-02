@@ -475,7 +475,6 @@ button.dismiss {
 }
 
 #workspace small,
-#recordings-empty,
 #recordings-count,
 #training-blocked {
   color: var(--muted);
@@ -522,10 +521,6 @@ button.dismiss {
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 16px;
   margin: 20px 0;
-}
-
-#recordings:has(#details[hidden]) {
-  grid-template-columns: 1fr;
 }
 
 #recordings > section {
@@ -577,30 +572,10 @@ button.dismiss {
   max-height: 300px;
 }
 
-#recording-list li {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-#recording-list li[aria-selected="true"] small {
-  color: inherit;
-}
-
-#recording-list span,
 #workspace .path,
 #details-name {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-#recording-list small {
-  flex-shrink: 0;
-}
-
-#recording-list .problem {
-  color: var(--error-text);
 }
 
 #recordings > #details {
@@ -615,7 +590,6 @@ button.dismiss {
   min-height: 380px;
 }
 
-#details-location,
 #details .empty {
   color: var(--muted);
 }

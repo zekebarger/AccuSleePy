@@ -2,14 +2,13 @@
 // saved next to each recording.
 import type { AppFile } from './backend'
 import { checkLabels, countEpochs, describeLocation, getFileKey, isMissing } from './checking'
-import { type BrainState, type Config, UNDEFINED_LABEL } from './config'
+import type { Config } from './config'
 import { confirmChoice, getElement, setText } from './dom'
 import { runTask } from './local/backend'
 import { selectFiles } from './local/page'
 import { call, type LocalFile } from './local/server'
 import { checkModel, INCLUDED_EPOCH_LENGTHS, type ModelInfo } from './model'
-import { countLabels, describeCounts } from './readers/labels'
-import { formatCount, hasSameLabels, type Row, type RowStatus } from './recordings'
+import { formatCount, getName, hasSameLabels, type Row, type RowStatus } from './recordings'
 import type { ActionContext, ProgressHandler } from './workspace'
 
 /** The result of scoring a recording. It's shown until something related to it changes. */
@@ -46,13 +45,6 @@ interface BatchState {
 const getMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isChecked = (id: string) => getElement<HTMLInputElement>(id).checked
 const getFileId = (file: AppFile) => (file as LocalFile).id
-
-/** Describe the labels that a recording has now, including epochs without one. */
-export function describeLabels(labels: ArrayLike<number>, brainStates: BrainState[]): string {
-  const counts = describeCounts(countLabels(labels, brainStates))
-  const nUndefined = Array.from(labels).filter((label) => label === UNDEFINED_LABEL).length
-  return nUndefined > 0 ? `${counts}, undefined: ${nUndefined.toLocaleString('en')}` : counts
-}
 
 /** Decide what the button for scoring should say. */
 export function describeButton(nUsable: number, nTotal: number): string {
@@ -200,7 +192,7 @@ export class BatchScoring {
     const { list, getConfig, getEpochLength } = this.#context
     const { brain_states, emg_filter, epochs_to_show } = getConfig()
     return {
-      samplingRate: row.recording.edf ? 0 : list.getSamplingRate(row),
+      samplingRate: row.recording!.edf ? 0 : list.getSamplingRate(row),
       channels: list.getChannels(row),
       epochLength: getEpochLength(),
       config: { brain_states, emg_filter, epochs_to_show },
@@ -212,7 +204,9 @@ export class BatchScoring {
 
   /** Describe everything that could affect a recording's labels. */
   #describeOptions(row: Row): string {
-    const files = [row.labels, row.calibration].map((file) => file && getFileKey(file))
+    const files = [row.recording!.file, row.labels, row.calibration].map(
+      (file) => file && getFileKey(file),
+    )
     return JSON.stringify([files, this.#getModelKey(), this.#getOptions(row)])
   }
 
@@ -225,46 +219,25 @@ export class BatchScoring {
   getStatus(row: Row): RowStatus {
     const { list, getConfig, getEpochLength } = this.#context
     const { recording, labels, calibration } = row
-    const problem = (text: string, summary = 'Problem'): RowStatus => ({
-      usable: false,
-      summary,
-      text,
-    })
-    const { brain_states } = getConfig()
-    let current = ''
+    const problem = (text: string): RowStatus => ({ usable: false, text })
     if (labels && !isMissing(labels)) {
       const contents = list.getLabelContents(labels)
-      if (!contents) return { usable: null, summary: 'Checking…', text: 'Reading the labels…' }
+      if (!contents) return { usable: null, text: 'Reading the labels…' }
       if ('error' in contents) return problem(contents.error)
-      const nEpochs = countEpochs(recording, list.getSamplingRate(row), getEpochLength())
-      const message = checkLabels(contents.labels, brain_states, nEpochs)
+      const nEpochs = countEpochs(recording!, list.getSamplingRate(row), getEpochLength())
+      const message = checkLabels(contents.labels, getConfig().brain_states, nEpochs)
       if (message) return problem(message)
-      current = ` Current labels: ${describeLabels(contents.labels, brain_states)}`
     }
-    if (!labels || !calibration) {
-      const needs = [
-        ...(labels ? [] : ['choose a label file or create a new one']),
-        ...(calibration ? [] : ['choose a calibration file']),
-      ]
-      const summary = labels ? 'Needs calibration file' : 'Needs label file'
-      return problem(
-        `To score this automatically, ${needs.join(', and ')}.${current}`,
-        needs.length > 1 ? 'Needs other files' : summary,
-      )
-    }
+    // the panel already shows which files haven't been chosen
+    if (!labels || !calibration) return problem('')
     if (hasSameLabels(row, list.rows)) return problem('Another recording has the same label file')
     if (isMissing(calibration)) return problem('The calibration file couldn’t be found')
 
     const result = this.#getResult(row)
     // there might have been a temporary problem, so it's OK to try again
-    if (result?.error) {
-      return { usable: true, summary: 'Failed', text: result.error, isProblem: true }
-    }
-    if (result) {
-      const text = ['Scored', ...result.warnings].join('. ')
-      return { usable: true, summary: 'Scored', text: `${text}.${current}` }
-    }
-    return { usable: true, summary: 'Ready', text: `Ready to be scored.${current}` }
+    if (result?.error) return { usable: true, text: result.error, isProblem: true }
+    const text = result ? ['Scored', ...result.warnings].join('. ') : 'Ready to be scored'
+    return { usable: true, text: `${text}.` }
   }
 
   update(usable: Row[], isReady: boolean): void {
@@ -327,7 +300,7 @@ export class BatchScoring {
     log('info', `Scoring ${formatCount(rows.length, 'recording')} with ${model}…`)
     let nScored = 0
     for (const [i, row] of rows.entries()) {
-      const text = `Scoring recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
+      const text = `Scoring ${getName(row)} (${i + 1} of ${rows.length})`
       const onRowProgress = (fraction: number) => onProgress(text, (i + fraction) / rows.length)
       onRowProgress(0)
       if (await this.#scoreRow(row, signal, onRowProgress)) nScored++
@@ -358,7 +331,7 @@ export class BatchScoring {
     try {
       const request = {
         ...options,
-        recording: row.recording.file,
+        recording: row.recording!.file,
         labels,
         calibration: row.calibration,
         modelId: this.#model?.output?.id,

@@ -77,8 +77,6 @@ export interface Backend {
   readonly loadTime: number
   /** Get the file that's selected, if there is one. */
   getFile(input: HTMLInputElement): AppFile | undefined
-  /** Get all of the files that are selected. */
-  getFiles(input: HTMLInputElement): AppFile[]
   /** Find out what files are from their contents, since names aren't reliable. */
   identifyFiles(files: AppFile[]): Promise<FileContents[]>
   readLabels(file: AppFile): Promise<LabelContents>

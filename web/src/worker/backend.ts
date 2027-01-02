@@ -85,10 +85,6 @@ export class WorkerBackend implements Backend {
     return input.files?.[0]
   }
 
-  getFiles(input: HTMLInputElement): File[] {
-    return [...(input.files ?? [])]
-  }
-
   identifyFiles(files: AppFile[]): Promise<FileContents[]> {
     return Promise.all(
       files.map((file) =>

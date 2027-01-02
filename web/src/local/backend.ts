@@ -48,10 +48,6 @@ export class LocalBackend implements Backend {
     return getLocalFiles(input)[0]
   }
 
-  getFiles(input: HTMLInputElement): LocalFile[] {
-    return getLocalFiles(input)
-  }
-
   identifyFiles(files: AppFile[]): Promise<FileContents[]> {
     return call('identify-files', { ids: files.map((file) => (file as LocalFile).id) })
   }

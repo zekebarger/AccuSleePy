@@ -1,12 +1,11 @@
 // Trains a classification model with every recording in the list
 import type { AppFile, AppTrainingRecording, LabelContents } from './backend'
-import { describeLabels } from './batch'
 import { checkLabelsForTraining, countEpochs, describeLocation, isMissing } from './checking'
 import type { Config } from './config'
 import { confirmChoice, getElement, setText } from './dom'
 import { isLocal } from './local/server'
 import type { ChannelChoice } from './readers/edf'
-import { formatCount, type Row, type RowStatus } from './recordings'
+import { formatCount, getName, type Recording, type Row, type RowStatus } from './recordings'
 import { download } from './save'
 import type { ModelType, TrainedModel } from './worker/protocol'
 import type { ActionContext, ProgressHandler } from './workspace'
@@ -27,6 +26,8 @@ interface ProcessingOptions {
 /** The result of processing a recording. It can be used again if the options are the same. */
 interface ProcessingResult {
   options: string
+  /** this is a different object if the user chose another file, or the same one again */
+  recording: Recording
   /** this is a different object if the label file was replaced */
   labels: LabelContents
   output: AppTrainingRecording | null
@@ -58,6 +59,14 @@ export function getModelName(epochLength: number, date: Date, type: ModelType): 
 export function formatPercent(count: number, total: number): string {
   if (total === 0) return '–'
   return `${(Math.floor((count / total) * 1000) / 10).toFixed(1)}%`
+}
+
+/** Explain which recordings have to be changed before training, if there are any. */
+export function describeBlocked(rows: Row[]): string {
+  if (rows.length === 0) return ''
+  if (rows.length === 1) return `${getName(rows[0])} can’t be used yet. Fix or remove it first.`
+  const numbers = new Intl.ListFormat('en').format(rows.map(({ number }) => String(number)))
+  return `Recordings ${numbers} can’t be used yet. Fix or remove them first.`
 }
 
 export class ModelTraining {
@@ -110,7 +119,7 @@ export class ModelTraining {
     const { brain_states, emg_filter } = getConfig()
     return {
       // EDF files have their own
-      samplingRate: row.recording.edf ? 0 : list.getSamplingRate(row),
+      samplingRate: row.recording!.edf ? 0 : list.getSamplingRate(row),
       channels: list.getChannels(row),
       epochLength: getEpochLength(),
       epochsPerImage: Number(this.#epochsPerImage.value),
@@ -122,7 +131,7 @@ export class ModelTraining {
   /** Get the output from last time, if nothing has changed. */
   #getResult(row: Row): ProcessingResult | null {
     const result = this.#results.get(row)
-    if (!result || !row.labels) return null
+    if (!result || !row.labels || result.recording !== row.recording) return null
     if (result.labels !== this.#context.list.getLabelContents(row.labels)) return null
     return result.options === JSON.stringify(this.#getOptions(row)) ? result : null
   }
@@ -137,26 +146,21 @@ export class ModelTraining {
 
   getStatus(row: Row): RowStatus {
     const { recording, labels } = row
-    const problem = (text: string, summary = 'Problem'): RowStatus => ({
-      usable: false,
-      summary,
-      text,
-    })
-    if (!labels) return problem('To train a model, choose a label file.', 'Needs label file')
-    if (isMissing(labels)) return problem('The label file doesn’t exist', 'Needs labels')
+    const problem = (text: string): RowStatus => ({ usable: false, text })
+    if (!labels) return problem('To train a model, choose a label file.')
+    if (isMissing(labels)) return problem('The label file doesn’t exist')
     const contents = this.#context.list.getLabelContents(labels)
-    if (!contents) return { usable: null, summary: 'Checking…', text: 'Reading the labels…' }
+    if (!contents) return { usable: null, text: 'Reading the labels…' }
     if ('error' in contents) return problem(contents.error)
     const { samplingRate, epochLength, brain_states } = this.#getOptions(row)
-    const nEpochs = countEpochs(recording, samplingRate, epochLength)
+    const nEpochs = countEpochs(recording!, samplingRate, epochLength)
     const message = checkLabelsForTraining(contents.labels, brain_states, nEpochs)
     if (message) return problem(message)
     const error = this.#getResult(row)?.error
     // this wasn't found until it was processed, so it doesn't prevent the others from being used
-    if (error) return { usable: true, summary: 'Skipped', text: error, isProblem: true }
+    if (error) return { usable: true, text: error, isProblem: true }
     const note = this.#hasModelLabels(row) ? ' These labels seem to have come from a model.' : ''
-    const text = `Ready for training. Labels: ${describeLabels(contents.labels, brain_states)}`
-    return { usable: true, summary: 'Ready', text: note ? `${text}.${note}` : text }
+    return { usable: true, text: `Ready for training.${note}` }
   }
 
   /** The epoch being scored can only be in the center if the number of epochs is odd. */
@@ -182,12 +186,11 @@ export class ModelTraining {
       states.map(({ name }) => name),
     )
     const { rows } = list
-    const nProblems = isReady ? rows.length - usable.length : 0
-    this.#startButton.disabled = !isReady || rows.length === 0 || nProblems > 0
-    const blocked =
-      `${formatCount(nProblems, 'recording')} can’t be used yet. Fix or remove ` +
-      `${nProblems === 1 ? 'it' : 'them'} first.`
-    setText(getElement('training-blocked'), nProblems > 0 ? blocked : '')
+    const problems = isReady ? rows.filter((row) => !usable.includes(row)) : []
+    this.#startButton.disabled = !isReady || problems.length > 0
+    // there's no need to explain this before the user does anything
+    const isEmpty = rows.every(({ recording }) => !recording)
+    setText(getElement('training-blocked'), isEmpty ? '' : describeBlocked(problems))
 
     const nFromModel = rows.filter((row) => this.#hasModelLabels(row)).length
     const warning = getElement('training-warning')
@@ -221,7 +224,7 @@ export class ModelTraining {
     for (const [i, row] of rows.entries()) {
       // if it failed last time, the problem might have been temporary
       if (!this.#getResult(row)?.output) {
-        const text = `Processing recording ${i + 1} of ${rows.length}: ${list.getName(row)}`
+        const text = `Processing ${getName(row)} (${i + 1} of ${rows.length})`
         const onRowProgress = (fraction: number) => onProgress(text, (i + fraction) / rows.length)
         onRowProgress(0)
         await this.#process(row, signal, onRowProgress)
@@ -276,6 +279,7 @@ export class ModelTraining {
     const { epochs_to_show } = getConfig()
     const result: ProcessingResult = {
       options: JSON.stringify(options),
+      recording: row.recording!,
       labels: contents,
       output: null,
       error: null,
@@ -283,7 +287,7 @@ export class ModelTraining {
     try {
       const request = {
         ...others,
-        recording: row.recording.file,
+        recording: row.recording!.file,
         labels: row.labels!,
         config: { brain_states, emg_filter, epochs_to_show },
       }

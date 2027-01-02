@@ -270,7 +270,8 @@ class Server(ThreadingHTTPServer):
     def open_recording_list(self, request: dict) -> dict:
         """Read a list of recordings from save_recording_list(), or an older version
 
-        Some of the files might not exist. In particular, label files don't have to.
+        Some of the files might not exist. In particular, label files don't have to. Files that
+        weren't chosen are None.
         """
         path = self.files[request["id"]]
         try:
@@ -290,22 +291,19 @@ class Server(ThreadingHTTPServer):
             raise ValueError(
                 f"{path.name} isn't a list of recordings from AccuSleePy."
             ) from error
-        # lists from versions before 1.0.0 have at least one recording, even if it's empty
-        used = [row for row in rows if row[0][0] is not None]
-        paths = list(dict.fromkeys(p for row, *_ in used for p in row if p is not None))
+        paths = list(dict.fromkeys(p for row, *_ in rows for p in row if p is not None))
         files = {p: self.describe_location(p) for p in paths}
         return {
             "recordings": [
                 {
-                    "recording": files[recording],
+                    "recording": files.get(recording),
                     "labels": files.get(labels),
                     "calibration": files.get(calibration),
                     "samplingRate": sampling_rate,
                     "channels": channels if any(channels.values()) else None,
                 }
-                for (recording, labels, calibration), sampling_rate, channels in used
+                for (recording, labels, calibration), sampling_rate, channels in rows
             ],
-            "nEmpty": len(rows) - len(used),
         }
 
     def save_recording_list(self, request: dict) -> str | None:

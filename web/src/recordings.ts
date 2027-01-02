@@ -9,14 +9,7 @@ import {
   loadChannelNames,
   storeChannelNames,
 } from './channels'
-import {
-  describeLocation,
-  describeNames,
-  getFileKey,
-  isMissing,
-  isSameFile,
-  isSameLocation,
-} from './checking'
+import { describeLocation, getFileKey, isMissing, isSameLocation } from './checking'
 import { getElement, getNextPosition, setText } from './dom'
 import { call, isLocal, type LocalFile } from './local/server'
 import type { Log } from './message-log'
@@ -31,7 +24,10 @@ export interface Recording extends RecordingSummary {
 
 /** A recording in the list, and what the user chose for it */
 export interface Row {
-  recording: Recording
+  /** for its name, like "Recording 1". Each one is different, but they can have gaps. */
+  number: number
+  /** null if the user hasn't chosen a file yet */
+  recording: Recording | null
   labels: AppFile | null
   /** only used in the native window */
   calibration: AppFile | null
@@ -45,9 +41,7 @@ export interface Row {
 export interface RowStatus {
   /** null if we don't know yet */
   usable: boolean | null
-  /** a few words for the list */
-  summary: string
-  /** an explanation for the panel */
+  /** an explanation for the panel, which is empty if there's nothing to say */
   text: string
   /** By default, only recordings that can't be used are marked as problems. */
   isProblem?: boolean
@@ -56,15 +50,13 @@ export interface RowStatus {
 /** The contents of a list of recordings. See open_recording_list() in accusleepy/window/server.py. */
 interface OpenedList {
   recordings: {
-    recording: LocalFile
+    recording: LocalFile | null
     labels: LocalFile | null
     calibration: LocalFile | null
     samplingRate: number
     /** only for EDF files. A name is empty if the user hadn't chosen that channel. */
     channels: ChannelNames | null
   }[]
-  /** recordings that didn't have a file, so they were left out */
-  nEmpty: number
 }
 
 /** What has to be stored to show the same list after the page is reloaded */
@@ -92,6 +84,47 @@ export const formatCount = (count: number, noun: string) =>
 
 const getMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** Get the name of a recording in the list. This has nothing to do with the name of its file. */
+export const getName = ({ number }: Row) => `Recording ${number}`
+
+/** Get the number for a new recording. */
+export const getNextNumber = (rows: readonly Row[]) =>
+  Math.max(0, ...rows.map(({ number }) => number)) + 1
+
+const createRow = (number: number): Row => ({
+  number,
+  recording: null,
+  labels: null,
+  calibration: null,
+  samplingRate: null,
+  channels: null,
+})
+
+const hasSameChannels = (a: Recording, b: Recording) =>
+  JSON.stringify(a.edf?.channels) === JSON.stringify(b.edf?.channels)
+
+/**
+ * Decide which channels of an EDF file to use, or return null if it's another kind of file.
+ *
+ * @param savedNames names of the channels, if they're from a list
+ */
+function chooseChannels(
+  { edf }: Recording,
+  savedNames: ChannelNames | null = null,
+): Row['channels'] {
+  if (!edf) return null
+  if (savedNames) {
+    const find = (name: string) => findChannel(edf.channels, name)
+    return { eeg: find(savedNames.eeg), emg: find(savedNames.emg) }
+  }
+  const names = loadChannelNames()
+  const guess = (signal: keyof ChannelChoice) => {
+    const index = guessChannel(edf.channels, signal, names[signal])
+    return index === -1 ? null : index
+  }
+  return { eeg: guess('eeg'), emg: guess('emg') }
+}
+
 /** Display a path, and allow it to be divided between lines. */
 function showPath(element: HTMLElement, path: string): void {
   const parts = path.split(/(?<=[/\\])/)
@@ -101,18 +134,16 @@ function showPath(element: HTMLElement, path: string): void {
 export class RecordingList {
   readonly #options: ListOptions
   readonly #list = getElement('recording-list')
-  readonly #details = getElement('details')
   readonly #ownRate = getElement<HTMLInputElement>('details-sampling-rate')
   readonly #channelMenus = {
     eeg: getElement<HTMLSelectElement>('details-eeg'),
     emg: getElement<HTMLSelectElement>('details-emg'),
   }
   readonly #labelsInput = getElement<HTMLInputElement>('choose-labels')
-  #rows: Row[] = []
-  #selected: Row | null = null
+  /** there's always at least one */
+  #rows: Row[] = [createRow(1)]
+  #selected = this.#rows[0]
   #items = new Map<Row, HTMLElement>()
-  /** short names that are different for each recording */
-  #names = new Map<Row, string>()
   readonly #statuses = new WeakMap<Row, RowStatus>()
   #nItems = 0
   /** What was in each label file, or null while it's being read. See getFileKey() for the keys. */
@@ -122,6 +153,7 @@ export class RecordingList {
     this.#options = options
     this.#connectList()
     this.#connectDetails()
+    this.#setRows(this.#rows)
   }
 
   #connectList(): void {
@@ -141,9 +173,9 @@ export class RecordingList {
         if (row) onOpen(row)
       })
     }
-    this.#connectInput('add-recordings', () => {
-      const files = backend.getFiles(getElement<HTMLInputElement>('add-recordings'))
-      return () => this.addFiles(files)
+    this.#connectButton('add-recording', () => {
+      const row = createRow(getNextNumber(this.#rows))
+      this.#setRows([...this.#rows, row], row)
     })
     this.#connectInput('open-list', () => {
       const file = backend.getFile(getElement<HTMLInputElement>('open-list')) as LocalFile
@@ -151,9 +183,8 @@ export class RecordingList {
     })
     this.#connectButton('save-list', () => this.#saveList())
     this.#connectButton('remove-recording', () => this.#removeSelected())
-    this.#connectButton('clear-recordings', () => this.#setRows([]))
     samplingRate.addEventListener('input', () => {
-      if (this.#selected?.samplingRate === null) this.#ownRate.value = samplingRate.value
+      if (this.#selected.samplingRate === null) this.#ownRate.value = samplingRate.value
     })
   }
 
@@ -161,39 +192,44 @@ export class RecordingList {
     const { backend, samplingRate, onOpen, onChange } = this.#options
     // these fields also cause events for the whole form, so there's no need to call onChange()
     this.#ownRate.addEventListener('input', () => {
-      this.#selected!.samplingRate = this.#ownRate.valueAsNumber
+      this.#selected.samplingRate = this.#ownRate.valueAsNumber
     })
     // wait until the user leaves the field, in case they're about to enter something else
     this.#ownRate.addEventListener('change', () => {
       if (this.#ownRate.value !== '' && this.#ownRate.value !== samplingRate.value) return
-      this.#selected!.samplingRate = null
+      this.#selected.samplingRate = null
       this.#ownRate.value = samplingRate.value
       onChange()
     })
     for (const signal of SIGNALS) {
       const menu = this.#channelMenus[signal]
       menu.addEventListener('input', () => {
-        this.#selected!.channels![signal] = menu.value === '' ? null : Number(menu.value)
+        this.#selected.channels![signal] = menu.value === '' ? null : Number(menu.value)
       })
     }
 
+    this.#connectInput('choose-recording', () => {
+      const row = this.#selected
+      const file = backend.getFile(getElement<HTMLInputElement>('choose-recording'))!
+      return () => this.#chooseRecording(row, file)
+    })
     this.#connectInput('choose-labels', () => {
-      const row = this.#selected!
+      const row = this.#selected
       const file = backend.getFile(this.#labelsInput)!
       return async () => this.#setLabels(row, file)
     })
-    this.#connectButton('create-labels', () => this.#chooseNewLabels(this.#selected!))
-    this.#connectButton('clear-labels', () => this.#setLabels(this.#selected!, null))
+    this.#connectButton('create-labels', () => this.#chooseNewLabels(this.#selected))
+    this.#connectButton('clear-labels', () => this.#setLabels(this.#selected, null))
     this.#connectInput('choose-calibration', () => {
-      const row = this.#selected!
+      const row = this.#selected
       const file = backend.getFile(getElement<HTMLInputElement>('choose-calibration'))!
       return () => this.#chooseCalibration(row, file)
     })
     getElement('create-calibration').addEventListener('click', () =>
-      this.#options.onCreateCalibration(this.#selected!),
+      this.#options.onCreateCalibration(this.#selected),
     )
-    this.#connectButton('clear-calibration', () => this.setCalibration(this.#selected!, null))
-    getElement('open-recording').addEventListener('click', () => onOpen(this.#selected!))
+    this.#connectButton('clear-calibration', () => this.setCalibration(this.#selected, null))
+    getElement('open-recording').addEventListener('click', () => onOpen(this.#selected))
   }
 
   /** Do something, and show the error if it fails. */
@@ -222,7 +258,6 @@ export class RecordingList {
   #onKeyDown(event: KeyboardEvent): void {
     const { key } = event
     const row = this.#selected
-    if (!row) return
     const position = getNextPosition(key, this.#rows.indexOf(row), this.#rows.length)
     if (position !== null) this.#select(this.#rows[position])
     else if (key === 'Enter' && isLocal()) this.#options.onOpen(row)
@@ -234,14 +269,9 @@ export class RecordingList {
     return this.#rows
   }
 
-  /** Get a short name for a recording that's different from the others. */
-  getName(row: Row): string {
-    return this.#names.get(row) ?? row.recording.file.name
-  }
-
   /** Get the sampling rate of a recording. This is NaN if it's unknown, or in an EDF file. */
   getSamplingRate({ recording, samplingRate }: Row): number {
-    if (recording.edf) return Number.NaN
+    if (recording?.edf) return Number.NaN
     return samplingRate ?? this.#options.samplingRate.valueAsNumber
   }
 
@@ -251,170 +281,139 @@ export class RecordingList {
   }
 
   /** Describe a problem with a recording that has nothing to do with its other files. */
-  getProblem(row: Row): RowStatus | null {
+  getProblem(row: Row): string | null {
     const { recording, channels } = row
-    const describe = (summary: string, text: string) => ({ usable: false, summary, text })
-    if (recording.problem) return describe('Problem', recording.problem)
+    if (!recording) return 'Choose a recording file'
+    if (recording.problem) return recording.problem
     if (channels) {
       const isComplete = SIGNALS.every((signal) => channels[signal] !== null)
-      return isComplete ? null : describe('Needs channels', 'Choose the EEG and EMG channels')
+      return isComplete ? null : 'Choose the EEG and EMG channels'
     }
-    if (this.getSamplingRate(row) > 0) return null
-    return describe('Needs sampling rate', 'Enter the sampling rate')
+    return this.getSamplingRate(row) > 0 ? null : 'Enter the sampling rate'
+  }
+
+  async #chooseRecording(row: Row, file: AppFile): Promise<void> {
+    const [contents] = await this.#options.backend.identifyFiles([file])
+    if (contents === null || typeof contents !== 'object') {
+      const text = `${file.name} isn’t a recording. Recordings need “eeg” and “emg” columns.`
+      this.#options.log('error', text, row)
+      return
+    }
+    this.#setRecording(row, { file, ...contents })
+    this.#refresh(row)
+    this.#logProblems([row])
+  }
+
+  /** Change a recording's file, and keep its other files. */
+  #setRecording(row: Row, recording: Recording): void {
+    const previous = row.recording
+    row.recording = recording
+    // the user might have chosen the same file again because it changed
+    const isSame = previous !== null && isSameLocation(previous.file, recording.file)
+    if (isSame && hasSameChannels(previous, recording)) return
+    row.channels = chooseChannels(recording)
   }
 
   /**
-   * Add recordings, and select the first one.
+   * Add files that were dropped on the window.
    *
-   * @param areDropped if so, label files and calibration files can be included. They're used for
-   * the recording that was dropped with them, or the one that's selected.
+   * The first recording is used for the one that's selected, if that doesn't have a file yet. Label
+   * files and calibration files are used for the recording that was dropped with them, or the one
+   * that's selected.
    */
-  async addFiles(files: AppFile[], areDropped = false): Promise<void> {
+  async addFiles(files: AppFile[]): Promise<void> {
     const { backend, log } = this.#options
     getElement('recordings-count').textContent = 'Looking for recordings…'
     const contents = await backend.identifyFiles(files).finally(() => this.#showCount())
     const recordings: Recording[] = []
-    const others: AppFile[] = []
     files.forEach((file, i) => {
       const summary = contents[i]
       if (summary !== null && typeof summary === 'object') recordings.push({ file, ...summary })
-      else others.push(file)
     })
     recordings.sort((a, b) =>
       describeLocation(a.file).localeCompare(describeLocation(b.file), 'en', { numeric: true }),
     )
-    const rows = [...this.#rows]
-    const added = recordings.map((recording) => {
-      const known = rows.find((row) => isSameFile(row.recording.file, recording.file))
-      // it might have changed, but keep what the user chose for it
-      if (known && Boolean(known.recording.edf) === Boolean(recording.edf)) {
-        known.recording = recording
-        return known
-      }
-      const row = this.#createRow(recording)
-      if (known) rows[rows.indexOf(known)] = row
-      else rows.push(row)
-      return row
-    })
-    const nAdded = rows.length - this.#rows.length
-    if (added.length > 0) {
-      this.#setRows(rows, added[0])
-      const nKnown = added.length - nAdded
-      const texts = [
-        ...(nAdded > 0 ? [`Added ${formatCount(nAdded, 'recording')}.`] : []),
-        ...(nKnown > 0
-          ? [
-              `${formatCount(nKnown, 'recording')} ${nKnown === 1 ? 'was' : 'were'} already in the list.`,
-            ]
-          : []),
-      ]
-      log('info', texts.join(' '))
-      this.#logProblems(added)
-    }
+    if (recordings.length > 0) this.#addRecordings(recordings)
 
-    const find = (kind: 'labels' | 'calibration') =>
-      others.filter((file) => contents[files.indexOf(file)] === kind)
-    const [labels, calibration] = [find('labels'), find('calibration')]
-    const nKnown = areDropped ? labels.length + calibration.length : 0
-    if (nKnown < others.length) {
-      const known = areDropped ? [...labels, ...calibration] : []
-      const names = others.filter((file) => !known.includes(file)).map(({ name }) => name)
-      log(
-        'warning',
-        `Not a recording: ${names.join(', ')}. Recordings need “eeg” and “emg” columns. Add a ` +
-          'recording first, and then choose the files that go with it.',
-      )
-      return
+    const unknown = files.filter((_, i) => contents[i] === null)
+    if (unknown.length > 0) {
+      const names = unknown.map(({ name }) => name).join(', ')
+      log('warning', `Not a recording, label file, or calibration file: ${names}`)
     }
-    if (nKnown === 0) return
-    const row = this.#selected
-    if (!row) {
-      log('warning', 'Add a recording first, and then choose the files that go with it.')
-    } else if (recordings.length > 1 || labels.length > 1 || calibration.length > 1) {
+    const find = (kind: 'labels' | 'calibration') => files.filter((_, i) => contents[i] === kind)
+    const [labels, calibration] = [find('labels'), find('calibration')]
+    if (labels.length + calibration.length === 0) return
+    if (recordings.length > 1 || labels.length > 1 || calibration.length > 1) {
       log(
         'warning',
         'It isn’t clear which files go together. Drop one label file or calibration file at a ' +
           'time, after selecting its recording.',
       )
-    } else {
-      if (labels.length > 0) this.#setLabels(row, labels[0])
-      if (calibration.length > 0) this.setCalibration(row, calibration[0])
+      return
     }
+    const row = this.#selected
+    if (labels.length > 0) this.#setLabels(row, labels[0])
+    if (calibration.length > 0) this.setCalibration(row, calibration[0])
+  }
+
+  /** Add recordings that were dropped, and select the first one. */
+  #addRecordings(recordings: Recording[]): void {
+    const rows = [...this.#rows]
+    let empty = this.#selected.recording ? null : this.#selected
+    const added = recordings.map((recording) => {
+      const isKnown = (row: Row) => isSameLocation(row.recording?.file ?? null, recording.file)
+      let row = rows.find(isKnown) ?? empty
+      if (!row) {
+        row = createRow(getNextNumber(rows))
+        rows.push(row)
+      }
+      if (row === empty) empty = null
+      this.#setRecording(row, recording)
+      return row
+    })
+    this.#setRows(rows, added[0])
+    this.#logProblems(added)
   }
 
   /** Explain why recordings can't be used, for the ones that we already know about. */
   #logProblems(rows: Row[]): void {
     for (const row of rows) {
-      if (row.recording.problem) this.#options.log('error', row.recording.problem, row)
+      if (row.recording?.problem) this.#options.log('error', row.recording.problem, row)
     }
-  }
-
-  /** @param savedNames names of the channels, if they're from a list */
-  #createRow(recording: Recording, savedNames: ChannelNames | null = null): Row {
-    let channels: Row['channels'] = null
-    if (recording.edf && savedNames) {
-      const find = (name: string) => findChannel(recording.edf!.channels, name)
-      channels = { eeg: find(savedNames.eeg), emg: find(savedNames.emg) }
-    } else if (recording.edf) {
-      const names = loadChannelNames()
-      const guess = (signal: keyof ChannelChoice) => {
-        const index = guessChannel(recording.edf!.channels, signal, names[signal])
-        return index === -1 ? null : index
-      }
-      channels = { eeg: guess('eeg'), emg: guess('emg') }
-    }
-    return { recording, labels: null, calibration: null, samplingRate: null, channels }
   }
 
   #removeSelected(): void {
-    const position = this.#rows.indexOf(this.#selected!)
+    const position = this.#rows.indexOf(this.#selected)
     const rows = this.#rows.filter((row) => row !== this.#selected)
     this.#setRows(rows, rows[Math.min(position, rows.length - 1)])
   }
 
-  /** Replace the list, and display it. */
-  #setRows(rows: Row[], selected: Row | null = rows[0] ?? null): void {
-    this.#rows = rows
-    const names = describeNames(rows.map(({ recording }) => recording.file))
-    this.#names = new Map(rows.map((row, i) => [row, names[i]]))
-    this.#items = new Map(rows.map((row) => [row, this.#createItem(row)]))
+  /** Replace the list, and display it. If it's empty, this adds a recording without any files. */
+  #setRows(rows: Row[], selected?: Row): void {
+    this.#rows = rows.length > 0 ? rows : [createRow(1)]
+    this.#items = new Map(this.#rows.map((row) => [row, this.#createItem(row)]))
     this.#list.replaceChildren(...this.#items.values())
-    const isEmpty = rows.length === 0
-    this.#list.hidden = isEmpty
-    this.#details.hidden = isEmpty
-    getElement('recordings-empty').hidden = !isEmpty
     this.#showCount()
-    for (const id of ['remove-recording', 'clear-recordings', 'save-list']) {
-      getElement<HTMLButtonElement>(id).disabled = isEmpty
-    }
-    this.#select(selected)
+    this.#select(selected ?? this.#rows[0])
     this.#options.onChange()
   }
 
   #showCount(): void {
-    const count = this.#rows.length
-    getElement('recordings-count').textContent = count === 0 ? '' : `(${count})`
+    getElement('recordings-count').textContent = `(${this.#rows.length})`
   }
 
   #createItem(row: Row): HTMLElement {
     const item = document.createElement('li')
     item.id = `recording-item-${this.#nItems++}`
     item.role = 'option'
-    item.title = describeLocation(row.recording.file)
-    const name = document.createElement('span')
-    showPath(name, this.getName(row))
-    item.append(name, document.createElement('small'))
+    item.textContent = getName(row)
     return item
   }
 
-  #select(row: Row | null): void {
+  #select(row: Row): void {
     this.#selected = row
     for (const [other, item] of this.#items) {
       item.setAttribute('aria-selected', String(other === row))
-    }
-    if (!row) {
-      this.#list.removeAttribute('aria-activedescendant')
-      return
     }
     const item = this.#items.get(row)!
     this.#list.setAttribute('aria-activedescendant', item.id)
@@ -437,9 +436,8 @@ export class RecordingList {
   /** Show everything about the selected recording, except for its status. */
   #showDetails(row: Row): void {
     const { recording, labels, calibration, samplingRate, channels } = row
-    const { file, edf } = recording
-    getElement('details-name').textContent = file.name
-    showPath(getElement('details-location'), 'location' in file ? file.location : '')
+    const edf = recording?.edf ?? null
+    getElement('details-name').textContent = getName(row)
     this.#ownRate.closest('label')!.hidden = edf !== null
     this.#ownRate.value =
       samplingRate === null ? this.#options.samplingRate.value : String(samplingRate || '')
@@ -451,20 +449,27 @@ export class RecordingList {
       this.#channelMenus[signal].replaceChildren(new Option('Choose a channel', ''), ...options)
       this.#channelMenus[signal].value = String(channels?.[signal] ?? '')
     }
+    this.#showFile('recording', recording?.file ?? null, 'missing')
     this.#showFile('labels', labels, 'will be created')
     this.#showFile('calibration', calibration, 'missing')
     // start in the same folder, since other recordings can be somewhere else
-    if ('id' in file) this.#labelsInput.dataset.near = file.id
+    if (recording && 'id' in recording.file) this.#labelsInput.dataset.near = recording.file.id
+    else delete this.#labelsInput.dataset.near
+    getElement('clear-labels').hidden = !labels
+    getElement('clear-calibration').hidden = !calibration
     this.#showStatus()
   }
 
   /** @param note what to say if it doesn't exist */
-  #showFile(name: 'labels' | 'calibration', file: AppFile | null, note: string): void {
+  #showFile(
+    name: 'recording' | 'labels' | 'calibration',
+    file: AppFile | null,
+    note: string,
+  ): void {
     const element = getElement(`details-${name}`)
     showPath(element, file ? describeLocation(file) : 'None')
     if (file && isMissing(file)) element.append(` (${note})`)
     element.classList.toggle('empty', !file)
-    getElement(`clear-${name}`).hidden = !file
   }
 
   /** After a row changes, show it if it's selected. */
@@ -481,12 +486,13 @@ export class RecordingList {
   }
 
   /**
-   * Ask where to save something related to a recording. This doesn't create the file yet.
+   * Ask where to save something related to a recording, which needs to have a file. This doesn't
+   * create the new file yet.
    *
    * @returns null if the user cancels
    */
   chooseNewFile(row: Row, kind: 'labels' | 'calibration'): Promise<LocalFile | null> {
-    const { id, name } = row.recording.file as LocalFile
+    const { id, name } = row.recording!.file as LocalFile
     return call('choose-new-file', {
       recording: id,
       suggestedName: `${name.replace(/\.[^.]*$/, '')}_${kind}.csv`,
@@ -494,6 +500,10 @@ export class RecordingList {
   }
 
   async #chooseNewLabels(row: Row): Promise<void> {
+    if (!row.recording) {
+      this.#options.log('error', 'Choose a recording file before creating a label file', row)
+      return
+    }
     const file = await this.chooseNewFile(row, 'labels')
     if (file) this.#setLabels(row, file)
   }
@@ -519,8 +529,8 @@ export class RecordingList {
 
   /** Replace the recordings with the ones in a list, which could be from an older version. */
   async #openList(file: LocalFile): Promise<void> {
-    const { recordings, nEmpty } = await call<OpenedList>('open-recording-list', { id: file.id })
-    const files = recordings.map(({ recording }) => recording)
+    const { recordings } = await call<OpenedList>('open-recording-list', { id: file.id })
+    const files = recordings.flatMap(({ recording }) => recording ?? [])
     const found = files.filter((recording) => !isMissing(recording))
     const contents = await this.#options.backend.identifyFiles(found)
     const describe = (recording: LocalFile): Recording => {
@@ -531,30 +541,27 @@ export class RecordingList {
         : 'This file isn’t a recording'
       return { file: recording, edf: null, nSamples: null, problem }
     }
-    const rows = recordings.map(({ recording, labels, calibration, samplingRate, channels }) => ({
-      ...this.#createRow(describe(recording), channels),
-      labels,
-      calibration,
-      samplingRate: samplingRate > 0 ? samplingRate : null,
-    }))
+    const rows = recordings.map(({ recording: file, channels, samplingRate, ...others }, i) => {
+      const recording = file && describe(file)
+      return {
+        ...others,
+        number: i + 1,
+        recording,
+        samplingRate: samplingRate > 0 ? samplingRate : null,
+        channels: recording && chooseChannels(recording, channels),
+      }
+    })
     const { samplingRate: defaultRate } = this.#options
-    const first = rows.find(({ recording, samplingRate }) => !recording.edf && samplingRate)
+    const first = rows.find(({ recording, samplingRate }) => !recording?.edf && samplingRate)
     if (first) defaultRate.value = String(first.samplingRate)
     for (const row of rows) {
       if (row.samplingRate === defaultRate.valueAsNumber) row.samplingRate = null
     }
     this.#labelContents.clear()
     this.#setRows(rows)
-    const { log } = this.#options
-    log('info', `Opened ${file.name}, which has ${formatCount(rows.length, 'recording')}.`)
+    const count = formatCount(this.#rows.length, 'recording')
+    this.#options.log('info', `Opened ${file.name}, which has ${count}.`)
     this.#logProblems(rows)
-    if (nEmpty > 0) {
-      const count = formatCount(nEmpty, 'recording')
-      log(
-        'warning',
-        `${count} in the list didn’t have a file, and ${nEmpty === 1 ? 'was' : 'were'} left out.`,
-      )
-    }
   }
 
   async #saveList(): Promise<void> {
@@ -562,7 +569,7 @@ export class RecordingList {
     const name = await call<string | null>('save-recording-list', {
       suggestedName: LIST_NAME,
       recordings: this.#rows.map((row) => ({
-        recording: getId(row.recording.file),
+        recording: getId(row.recording?.file ?? null),
         labels: getId(row.labels),
         calibration: getId(row.calibration),
         // this is converted to null if it's empty, or if it's an EDF file
@@ -575,7 +582,7 @@ export class RecordingList {
 
   /** Get the names of an EDF file's channels. They're empty if the user hasn't chosen them. */
   #getChannelNames({ recording, channels }: Row): ChannelNames | null {
-    if (!recording.edf || !channels) return null
+    if (!recording?.edf || !channels) return null
     const getName = (index: number | null) =>
       index === null ? '' : recording.edf!.channels[index].label
     return { eeg: getName(channels.eeg), emg: getName(channels.emg) }
@@ -612,7 +619,7 @@ export class RecordingList {
     if (contents) this.#labelContents.set(key, contents)
     else this.#labelContents.delete(key)
     // it might be a new file
-    if (this.#selected) this.#showDetails(this.#selected)
+    this.#showDetails(this.#selected)
   }
 
   /**
@@ -628,17 +635,13 @@ export class RecordingList {
       if (status.usable) usable.push(row)
       if (status.usable === null) isReady = false
       this.#statuses.set(row, status)
-      const isProblem = status.isProblem ?? status.usable === false
-      const label = this.#items.get(row)!.querySelector('small')!
-      setText(label, isProblem ? `⚠ ${status.summary}` : status.summary)
-      label.classList.toggle('problem', isProblem)
     }
     this.#showStatus()
     return { usable, isReady }
   }
 
   #showStatus(): void {
-    const status = this.#selected && this.#statuses.get(this.#selected)
+    const status = this.#statuses.get(this.#selected)
     const element = getElement('details-status')
     const isProblem = status ? (status.isProblem ?? status.usable === false) : false
     const text = status?.text ?? ''
@@ -648,7 +651,7 @@ export class RecordingList {
   }
 
   getState(): ListState {
-    return { rows: this.#rows, selected: this.#rows.indexOf(this.#selected!) }
+    return { rows: this.#rows, selected: this.#rows.indexOf(this.#selected) }
   }
 
   /** @param state from getState(), possibly after it was converted to JSON */

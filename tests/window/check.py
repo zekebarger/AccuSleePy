@@ -186,6 +186,11 @@ def get_text(window, name):
     return window.evaluate_js(f"document.getElementById('{name}').textContent")
 
 
+def wait_for_text(window, name, text):
+    element = f"document.getElementById('{name}')"
+    return wait(window, f"{element}.textContent === {json.dumps(str(text))}")
+
+
 def get_message(window):
     """Get the newest message in the log, without the time"""
     return window.evaluate_js(
@@ -207,9 +212,9 @@ def has_new_error(window):
     return f"{N_ERRORS} > {window.evaluate_js(N_ERRORS)}"
 
 
-# the status of each recording in the list
-STATUSES = (
-    "[...document.querySelectorAll('#recording-list small')].map((s) => s.textContent)"
+# the name of each recording in the list
+NAMES = (
+    "[...document.querySelectorAll('#recording-list li')].map((li) => li.textContent)"
 )
 
 
@@ -373,18 +378,21 @@ def first_run(app, folder):
     window.evaluate_js(f"{guide}.close(), 0")
 
     # open a recording
-    click(window, "add-recordings")
+    names = window.evaluate_js(NAMES)
+    check("the list starts with one recording", names == ["Recording 1"], str(names))
+    for button in ("open-recording", "create-labels", "create-calibration"):
+        click(window, button)
+        error = get_message(window)
+        expected = "Error: Recording 1: Choose a recording file"
+        check(f"{button} needs a recording", error.startswith(expected), error)
+    check("there weren't any dialogs", dialogs == [], str(dialogs))
+    click(window, "choose-recording")
     size = recording.stat().st_size / 1e6
-    seconds = wait(window, f"{STATUSES}.length === 1")
-    location = get_text(window, "details-location")
-    check(
-        "recording was added with our dialog",
-        location == str(recording),
-        f"{size:.0f} MB, {seconds:.2f} s",
-    )
+    seconds = wait_for_text(window, "details-recording", recording)
+    check("recording was chosen", True, f"{size:.0f} MB, {seconds:.2f} s")
     click(window, "open-recording")
     error = get_message(window)
-    expected = "Error: recording.parquet: Enter the sampling rate"
+    expected = "Error: Recording 1: Enter the sampling rate"
     check("the sampling rate is needed", error == expected, error)
     fill(window, "workspace-sampling-rate", 512)
     fill(window, "workspace-epoch-length", 2.5)
@@ -503,22 +511,26 @@ def check_training(window, folder):
     window.create_file_dialog = answer
     click(window, "training-tab")
     fill(window, "workspace-sampling-rate", 512)
-    click(window, "add-recordings")
-    wait(window, f"{STATUSES}.join() === '⚠ Needs label file'")
+    click(window, "choose-recording")
+    wait_for_text(window, "details-status", "To train a model, choose a label file.")
     start = "document.getElementById('start-training')"
     check("labels are needed", window.evaluate_js(f"{start}.disabled"))
     click(window, "choose-labels")
     wait(window, f"!{start}.disabled")
     status = get_text(window, "details-status")
-    check("the labels were counted", "REM: " in status, status)
+    check("the recording is ready", status == "Ready for training.", status)
 
     # add it again, by dropping it on the window
-    click(window, "clear-recordings")
-    check("the recording was removed", window.evaluate_js(f"{STATUSES}.length === 0"))
+    click(window, "remove-recording")
+    wait_for_text(window, "details-recording", "None")
+    names = window.evaluate_js(NAMES)
+    check("the last recording was cleared", names == ["Recording 1"], str(names))
     drop(window, recording, labels)
     wait(window, f"!{start}.disabled")
-    location = get_text(window, "details-location")
+    location = get_text(window, "details-recording")
     check("a recording can be dropped", location == str(recording), location)
+    names = window.evaluate_js(NAMES)
+    check("it was used for the empty one", names == ["Recording 1"], str(names))
     location = get_text(window, "details-labels")
     check("its labels can be dropped with it", location == str(labels), location)
     failed = has_new_error(window)
@@ -657,7 +669,7 @@ def check_batch(window, folder):
     drop(window, path)
     start = "document.getElementById('start-batch')"
     is_ready = f"{is_hidden('batch-model-status')} && !{start}.disabled"
-    wait(window, f"{STATUSES}.length === 2 && {is_ready}")
+    wait(window, f"{NAMES}.length === 2 && {is_ready}")
     text = window.evaluate_js(f"{start}.textContent")
     check("a list can be dropped", text == "Score 1 of 2 recordings", text)
     window.create_file_dialog = lambda *_, **__: (calibration,)
@@ -718,7 +730,8 @@ def check_batch(window, folder):
     name = get_text(window, "label-name")
     check("a recording in the list can be opened", name == new.name, name)
     click(window, "close-recording")
-    wait(window, f"!{is_hidden('workspace')} && {STATUSES}.join() === 'Scored,Scored'")
+    wait(window, f"!{is_hidden('workspace')}")
+    wait_for_text(window, "details-status", "Scored.")
     location = get_text(window, "details-calibration")
     check("the list is the same after closing it", location == calibration, location)
     text = get_text(window, "message-log")
@@ -754,13 +767,11 @@ def second_run(app, folder):
     check("a model can be dropped", name == "model.pth", name)
     check_channels(window, folder)
 
-    click(window, "clear-recordings")
+    click(window, "remove-recording")
+    wait_for_text(window, "details-recording", "None")
     labels = folder / "recording_labels.csv"
     drop(window, labels, folder / "recording.parquet")
-    location = json.dumps(str(labels))
-    wait(
-        window, f"document.getElementById('details-labels').textContent === {location}"
-    )
+    wait_for_text(window, "details-labels", labels)
     click(window, "open-recording")
     wait(window, f"!{is_hidden('scoring')}")
     check(

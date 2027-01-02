@@ -145,7 +145,8 @@ renamed. They use 9 epochs at a time, and their brain states are REM, wake, and 
 - `src/workspace.ts` is the screen with a list of recordings, and the things that can be done with all of
   them. It's the first screen in the native window. In the hosted app, it's only for training models.
   Closing a recording reloads the page, so in the native window, the list is kept in session storage.
-- `src/recordings.ts` is the list, and the panel with the details of the recording that's selected. In the
+- `src/recordings.ts` is the list, and the panel with the details of the recording that's selected. There's always
+  at least one recording in the list, which might not have any files yet. Their names are only numbers. In the
   native window, it can open and save lists of recordings, including ones from versions before 1.0.0. Lists also
   have the names of the channels to use in EDF files.
 - `src/message-log.ts` is the box with messages on that screen. In the native window, it's in session storage too. The

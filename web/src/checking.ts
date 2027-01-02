@@ -67,41 +67,8 @@ export const getFileKey = (file: AppFile): string | AppFile => ('id' in file ? f
 export const isSameLocation = (a: AppFile | null, b: AppFile | null): boolean =>
   a !== null && b !== null && getFileKey(a) === getFileKey(b)
 
-/** Check whether two files are probably the same one, added twice. */
-export const isSameFile = (a: AppFile, b: AppFile): boolean =>
-  'id' in a || 'id' in b
-    ? isSameLocation(a, b)
-    : a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
-
 /** Check whether a file hasn't been created yet, or is gone. Only the native window knows. */
 export const isMissing = (file: AppFile): boolean => 'exists' in file && file.exists === false
-
-/**
- * Get a short name for each file that's different from the others.
- *
- * This includes the folders that are needed to tell them apart, like "Day1/recording.csv". If
- * that isn't possible, because we don't know their folders, they're numbered.
- */
-export function describeNames(files: AppFile[]): string[] {
-  const paths = files.map(describeLocation)
-  const parts = paths.map((path) => path.split(/[/\\]/))
-  const names = files.map(({ name }) => name)
-  let unclear = files.map((_, i) => i)
-  for (let depth = 1; unclear.length > 0; depth++) {
-    const pathsByName = new Map<string, Set<string>>()
-    for (const i of unclear) {
-      names[i] = parts[i].slice(-depth).join('/')
-      pathsByName.set(names[i], (pathsByName.get(names[i]) ?? new Set()).add(paths[i]))
-    }
-    unclear = unclear.filter((i) => pathsByName.get(names[i])!.size > 1 && depth < parts[i].length)
-  }
-  const counts = new Map<string, number>()
-  return names.map((name) => {
-    const count = (counts.get(name) ?? 0) + 1
-    counts.set(name, count)
-    return count === 1 ? name : `${name} (${count})`
-  })
-}
 
 /** Get the number of epochs in a recording, or null if we'd have to read all of it. */
 export function countEpochs(

@@ -1188,14 +1188,14 @@ def test_recording_lists(client, server, training_folder, tmp_path):
     save_recording_list(str(path), recordings)
     status, opened = client.call("open-recording-list", {"id": client.choose(path)})
     assert status == 200
-    assert opened["nEmpty"] == 1
-    first, second, third = opened["recordings"]
+    first, second, third, empty = opened["recordings"]
     assert first["recording"]["location"] == recordings[0].recording_file
-    assert [row["recording"]["exists"] for row in opened["recordings"]] == [
+    assert [row["recording"]["exists"] for row in (first, second, third)] == [
         True,
         True,
         False,
     ]
+    assert empty["recording"] is empty["labels"] is empty["calibration"] is None
     assert (second["labels"]["name"], second["labels"]["exists"]) == ("new.csv", False)
     assert first["calibration"] == second["calibration"]
     assert first["calibration"]["exists"]
@@ -1218,10 +1218,9 @@ def test_recording_lists(client, server, training_folder, tmp_path):
     server.dialogs.save_location = tmp_path / "saved.json"
     assert client.call("save-recording-list", request) == (200, "saved.json")
     saved = load_recording_list(str(tmp_path / "saved.json"))
-    for old, new in zip(recordings, saved, strict=False):
+    for old, new in zip(recordings, saved, strict=True):
         old.name = new.name
         assert old == new
-    assert len(saved) == 3
 
 
 def test_channels_in_lists(client, server, recording, tmp_path):
@@ -1277,4 +1276,8 @@ def test_empty_recording_list(client, tmp_path):
     path = tmp_path / "list.json"
     save_recording_list(str(path), [Recording()])
     _, opened = client.call("open-recording-list", {"id": client.choose(path)})
-    assert opened == {"recordings": [], "nEmpty": 1}
+    [row] = opened["recordings"]
+    assert row["recording"] is None
+    path.write_text('{"recording_list": []}')
+    _, opened = client.call("open-recording-list", {"id": client.choose(path)})
+    assert opened == {"recordings": []}

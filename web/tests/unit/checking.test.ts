@@ -6,10 +6,8 @@ import {
   checkLabelsForTraining,
   countEpochs,
   describeLocation,
-  describeNames,
   identifyFile,
   isMissing,
-  isSameFile,
   isSameLocation,
 } from '../../src/checking'
 import { DEFAULT_CONFIG } from '../../src/config'
@@ -104,21 +102,15 @@ describe('identifying files', () => {
 describe('comparing files', () => {
   it('uses their locations if they are known', () => {
     const [first, second] = ['/1/a.csv', '/2/a.csv'].map((path) => makeLocalFile(path))
-    for (const isSame of [isSameFile, isSameLocation]) {
-      expect(isSame(first, makeLocalFile('/1/a.csv'))).toBe(true)
-      // everything else about them is the same
-      expect(isSame(first, second)).toBe(false)
-    }
+    expect(isSameLocation(first, makeLocalFile('/1/a.csv'))).toBe(true)
+    // everything else about them is the same
+    expect(isSameLocation(first, second)).toBe(false)
     expect(isSameLocation(null, null)).toBe(false)
     expect(isSameLocation(null, first)).toBe(false)
   })
 
-  it('guesses whether a file was added twice in browsers', () => {
+  it('never guesses whether files are the same in browsers', () => {
     const file = makeFile('a.csv', 'abc')
-    expect(isSameFile(file, makeFile('a.csv', 'abc'))).toBe(true)
-    expect(isSameFile(file, makeFile('a.csv', 'abcd'))).toBe(false)
-    expect(isSameFile(file, makeFile('b.csv', 'abc'))).toBe(false)
-    // this has to be certain
     expect(isSameLocation(file, makeFile('a.csv', 'abc'))).toBe(false)
     expect(isSameLocation(file, file)).toBe(true)
   })
@@ -132,31 +124,6 @@ describe('comparing files', () => {
   it('describes where they are', () => {
     expect(describeLocation(makeLocalFile('/1/a.csv'))).toBe('/1/a.csv')
     expect(describeLocation(makeFile('a.csv'))).toBe('a.csv')
-  })
-})
-
-describe('naming recordings', () => {
-  const describePaths = (paths: string[]) => describeNames(paths.map((path) => makeLocalFile(path)))
-
-  it('only includes folders if they are necessary', () => {
-    expect(describePaths([])).toEqual([])
-    expect(describePaths(['/data/1/a.csv', '/data/2/b.csv'])).toEqual(['a.csv', 'b.csv'])
-    expect(
-      describePaths(['/data/1/a.csv', '/data/2/a.csv', '/data/2/b.csv', 'C:\\data\\3\\a.csv']),
-    ).toEqual(['1/a.csv', '2/a.csv', 'b.csv', '3/a.csv'])
-  })
-
-  it('uses as many folders as it needs to', () => {
-    const paths = ['/M1/Day1/a.csv', '/M2/Day1/a.csv', '/M1/Day2/a.csv']
-    expect(describePaths(paths)).toEqual(['M1/Day1/a.csv', 'M2/Day1/a.csv', 'Day2/a.csv'])
-    // one is at the end of the other
-    expect(describePaths(['/a.csv', '/1/a.csv'])).toEqual(['/a.csv', '1/a.csv'])
-  })
-
-  it('numbers them if there is no other difference', () => {
-    expect(describePaths(['/a.csv', '/a.csv', '/b.csv'])).toEqual(['a.csv', 'a.csv (2)', 'b.csv'])
-    const files = ['a.csv', 'b.csv', 'a.csv'].map((name) => makeFile(name))
-    expect(describeNames(files)).toEqual(['a.csv', 'b.csv', 'a.csv (2)'])
   })
 })
 
