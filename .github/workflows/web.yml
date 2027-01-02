@@ -39,7 +39,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [ chromium, firefox, webkit ]
+        # the others are slower, so divide their tests between two computers
+        include:
+        - { browser: chromium, shard: 1/1 }
+        - { browser: firefox, shard: 1/2 }
+        - { browser: firefox, shard: 2/2 }
+        - { browser: webkit, shard: 1/2 }
+        - { browser: webkit, shard: 2/2 }
     steps:
     - uses: actions/checkout@v6
 
@@ -60,7 +66,7 @@ jobs:
       run: npx playwright install --with-deps ${{ matrix.browser }}
 
     - name: Run browser tests
-      run: npm run test:e2e -- --project=${{ matrix.browser }}
+      run: npm run test:e2e -- --project=${{ matrix.browser }} --shard=${{ matrix.shard }}
 
     # publish the same files that were tested
     - name: Upload site

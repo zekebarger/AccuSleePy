@@ -33,7 +33,7 @@ def test_initial_parameters_match_pytorch(n_classes):
         assert ours.shape == theirs.shape
         assert ours.dtype == theirs.dtype
         # both are either constant, or uniform and centered at 0
-        limit = np.abs(theirs).max()
+        limit = float(np.abs(theirs).max())
         assert np.abs(ours).max() == pytest.approx(limit, rel=0.01)
         assert ours.std() == pytest.approx(theirs.std(), rel=0.05)
         # with this many values, the error of the difference is about 0.03 * limit

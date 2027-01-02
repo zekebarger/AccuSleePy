@@ -7,6 +7,7 @@
     "setup": "node scripts/fetch-pyodide.mjs",
     "dev": "npm run setup && vite",
     "build": "npm run setup && tsc --noEmit && vite build",
+    "build:package": "npm run build && node scripts/copy-page.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "biome check --error-on-warnings .",

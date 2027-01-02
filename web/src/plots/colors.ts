@@ -17,7 +17,7 @@ const VIRIDIS =
   'addc30b0dd2fb2dd2db5de2bb8de29bade28bddf26c0df25c2df23c5e021c8e020cae11fcde11dd0e11cd2e21bd5e21a' +
   'd8e219dae319dde318dfe318e2e418e5e419e7e419eae51aece51befe51cf1e51df4e61ef6e620f8e621fbe723fde725'
 
-// matplotlib's tab10 colors, in the order used by the desktop app: 1234567890.
+// matplotlib's tab10 colors, in the order of the keys: 1234567890.
 // The gray that is normally used for 8 was replaced, since undefined epochs are gray.
 const STATE_COLORS = [
   '#1f77b4',

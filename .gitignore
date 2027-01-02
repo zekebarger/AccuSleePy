@@ -172,5 +172,9 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
+# Copy of the web app's page, for building the package
+accusleepy/window/page/
+
 # Planning notes
 docs/web-app-plan.md
+docs/web-app-history.md

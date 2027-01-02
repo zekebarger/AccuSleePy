@@ -1,9 +1,7 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { type Download, expect, type Page, test } from '@playwright/test'
-import type { Config } from '../../src/config'
 import type { ScoringScreen } from '../../src/scoring'
 import { makeEdf } from '../edf'
 
@@ -197,8 +195,8 @@ function makeEdfRecording(name = 'mouse.edf', annotation?: string) {
 test('open an EDF file', async ({ page }) => {
   await disableFilePicker(page)
   await page.goto('./?performance')
-  const eeg = page.getByLabel('EEG channel')
-  const emg = page.getByLabel('EMG channel')
+  const eeg = page.locator('#open').getByLabel('EEG channel')
+  const emg = page.locator('#open').getByLabel('EMG channel')
   const samplingRate = page.locator('#sampling-rate')
   await samplingRate.fill('500')
   await expect(eeg).toBeHidden()
@@ -263,7 +261,7 @@ test('require channels to be selected if their names are unclear', async ({ page
   await page
     .locator('#recording')
     .setInputFiles({ name: 'a.edf', mimeType: 'application/octet-stream', buffer })
-  const eeg = page.getByLabel('EEG channel')
+  const eeg = page.locator('#open').getByLabel('EEG channel')
   await expect(eeg.locator('option:checked')).toHaveText('Choose a channel')
   await page.getByRole('button', { name: 'View recording' }).click()
   await expect(eeg).toBeFocused()
@@ -559,10 +557,11 @@ test('use the space bar after closing a dialog', async ({ page }) => {
   const getEpoch = async () => (await getState(page)).epoch
 
   await page.locator('#scoring').getByRole('button', { name: 'Guide' }).click()
-  await page.locator('#close-guide').click()
+  const guide = page.getByRole('dialog', { name: 'Manual scoring guide' })
+  await guide.getByRole('button', { name: 'Close' }).click()
   await page.keyboard.press('Space')
   await expect.poll(getEpoch).toBe(10)
-  await expect(page.locator('#guide')).toBeHidden()
+  await expect(guide).toBeHidden()
 
   await page.keyboard.press('1')
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -618,6 +617,10 @@ test('adjust the plots', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   // measurements below the plots could change the size of the plots
   await page.addStyleTag({ content: '#performance { display: none }' })
+  // the plots are resized in the next frame
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
   /** Remember what a canvas looks like. */
   const remember = (id: string) =>
     page.locator(id).evaluate((canvas: HTMLCanvasElement) => {
@@ -999,6 +1002,42 @@ test('close the guide by clicking outside of it', async ({ page }) => {
   await expect(guide).toBeHidden()
 })
 
+test('show a different guide on each screen', async ({ page }) => {
+  await disableFilePicker(page)
+  await page.goto('./')
+  const mainGuide = page.getByRole('dialog', { name: 'Guide', exact: true })
+  const scoringGuide = page.getByRole('dialog', { name: 'Manual scoring guide' })
+  const [start, training] = ['Opening a recording', 'Training a model'].map((name) =>
+    mainGuide.getByRole('heading', { name }),
+  )
+  const openGuide = () => page.getByRole('button', { name: 'Guide' }).click()
+
+  await openGuide()
+  await expect(start).toBeInViewport()
+  await expect(scoringGuide).toBeHidden()
+  await mainGuide.getByRole('button', { name: 'Close' }).click()
+
+  // this starts at the section about training
+  await page.getByRole('button', { name: 'Train a model' }).click()
+  await openGuide()
+  await expect(training).toBeInViewport()
+  await expect(start).not.toBeInViewport()
+  await mainGuide.getByRole('button', { name: 'Close' }).click()
+
+  await openRecording(page, recording)
+  await expect(page.locator('#scoring')).toBeVisible()
+  await openGuide()
+  await expect(scoringGuide.getByRole('heading', { name: 'Shortcuts' })).toBeVisible()
+  await expect(mainGuide).toBeHidden()
+})
+
+/** Choose which group of settings to display. */
+async function selectSettings(page: Page, group: string): Promise<void> {
+  const list = page.getByRole('listbox', { name: 'Groups of settings' })
+  await list.getByRole('option', { name: group }).click()
+  await expect(page.locator('#settings').getByRole('region', { name: group })).toBeVisible()
+}
+
 test('keep the epoch length when other settings change', async ({ page }) => {
   await page.goto('./')
   const epochLength = page.locator('#epoch-length')
@@ -1023,22 +1062,38 @@ test('try to load Python again if it fails', async ({ page }) => {
 test('change, import, and export settings', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: 'Settings' }).click()
+  await selectSettings(page, 'Brain states')
   await page.getByLabel('Use brain state 0').check()
   await page.getByLabel('Name of brain state 0').fill('REM')
+  // an error shows the group it's about
+  await selectSettings(page, 'Training')
+  await expect(page.getByLabel('Name of brain state 0')).toBeHidden()
   await page.getByRole('button', { name: 'Save settings' }).click()
   const error = page.locator('#settings [role=alert]')
   await expect(error).toHaveText('Each brain state needs a different name')
+  await expect(page.getByLabel('Name of brain state 0')).toBeVisible()
   // the header stays in place when the settings are scrolled
   const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 1280, height: 400 })
-  await page.locator('#default-autoscroll').scrollIntoViewIfNeeded()
+  await page.locator('#frequency-total').scrollIntoViewIfNeeded()
   await expect(page.getByRole('button', { name: 'Export' })).not.toBeInViewport()
   await expect(page.getByRole('button', { name: 'Save settings' })).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 })
   await expect(error).toBeInViewport({ ratio: 1 })
   await page.setViewportSize(viewport)
   await page.getByLabel('Name of brain state 0').fill('Artifact')
+  await selectSettings(page, 'General')
   await page.locator('#default-epoch-length').fill('5')
+  await selectSettings(page, 'Automatic scoring')
+  await page.locator('#default-min-bout-length').fill('20')
+  await page.locator('#default-only-undefined').check()
+  await page.locator('#default-include-confidence').uncheck()
+  await selectSettings(page, 'Training')
+  await page.locator('#learning-rate').fill('0')
+  await selectSettings(page, 'EMG filter')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(error).toHaveText('The learning rate must be between 0 and 100')
+  await page.locator('#learning-rate').fill('0.01')
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.locator('#settings')).toBeHidden()
   await expect(page.locator('#epoch-length')).toHaveValue('5')
@@ -1050,6 +1105,9 @@ test('change, import, and export settings', async ({ page }) => {
   await expect(page.locator('#announcement')).toHaveText('Epoch 1, Artifact')
   await expect.poll(async () => (await getState(page)).labels[0]).toBe(0)
   await expect(page.locator('#save-status')).toHaveText('Unsaved changes')
+  await expect(page.locator('#min-bout-length')).toHaveValue('20')
+  await expect(page.locator('#only-undefined')).toBeChecked()
+  await expect(page.locator('#include-confidence')).not.toBeChecked()
 
   // this shouldn't also show the browser's warning, which Playwright would cancel
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -1073,7 +1131,13 @@ test('change, import, and export settings', async ({ page }) => {
     'Wake',
     'NREM',
   ])
-  expect(exported.hyperparameters.batch_size).toBe(64)
+  expect(exported.hyperparameters).toEqual({
+    batch_size: 64,
+    learning_rate: 0.01,
+    momentum: 0.9,
+    training_epochs: 6,
+  })
+  expect(exported.default_min_bout_length).toBe(20)
 
   exported.emg_filter.bp_upper = 45
   await page.locator('#import-settings').setInputFiles({
@@ -1082,9 +1146,43 @@ test('change, import, and export settings', async ({ page }) => {
     buffer: Buffer.from(JSON.stringify(exported)),
   })
   await expect(page.locator('#filter-upper')).toHaveValue('45')
+  // this isn't only for the group that's showing
+  await selectSettings(page, 'General')
   await page.getByRole('button', { name: 'Use defaults' }).click()
   await expect(page.locator('#filter-upper')).toHaveValue('50')
+  await expect(page.locator('#learning-rate')).toHaveValue('0.001')
   await expect(page.getByLabel('Use brain state 0')).not.toBeChecked()
+})
+
+test('choose a group of settings with the keyboard', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const list = page.getByRole('listbox', { name: 'Groups of settings' })
+  await expect(list).toBeFocused()
+  const expectGroup = async (name: string) => {
+    await expect(list.getByRole('option', { selected: true })).toHaveText(name)
+    await expect(page.locator('#settings').getByRole('region')).toHaveCount(1)
+    await expect(page.locator('#settings').getByRole('region', { name })).toBeVisible()
+  }
+  await expectGroup('General')
+  await page.keyboard.press('ArrowUp')
+  await expectGroup('General')
+  await page.keyboard.press('ArrowDown')
+  await expectGroup('Brain states')
+  await page.keyboard.press('End')
+  await expectGroup('Training')
+  await page.keyboard.press('Home')
+  await expectGroup('General')
+
+  // the list is above the settings if there isn't much space
+  const panel = page.locator('#settings-general')
+  const isAbove = async () => {
+    const [top, bottom] = [(await list.boundingBox())!, (await panel.boundingBox())!]
+    return top.y + top.height <= bottom.y
+  }
+  expect(await isAbove()).toBe(false)
+  await page.setViewportSize({ width: 500, height: 700 })
+  expect(await isAbove()).toBe(true)
 })
 
 test('restore labels after closing the page without saving', async ({ page }) => {
@@ -1150,7 +1248,7 @@ test('get the same scores as the desktop app', async ({ page }) => {
   await page.goto('./?performance')
   await page.getByRole('button', { name: 'Try a sample recording' }).click()
   await automaticButton(page).click()
-  await expect(page.getByLabel('Minimum bout length')).toHaveValue('5')
+  await expect(page.locator('#automatic').getByLabel('Minimum bout length')).toHaveValue('5')
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   await expect(page.locator('#warnings')).toBeHidden()
@@ -1202,13 +1300,15 @@ test('score automatically', async ({ page }) => {
   const error = dialog.getByRole('alert')
   await expect(error).toHaveText(/Check your internet connection/)
   await expect(page.locator('#label-counts')).toHaveText('REM: 20, Wake: 20, NREM: 20')
-  await expect(page.getByLabel('Included model for 2.5-second epochs')).toBeChecked()
+  await expect(
+    page.locator('#automatic').getByLabel('Included model for 2.5-second epochs'),
+  ).toBeChecked()
   await page.unroute('**/ort-wasm*.wasm')
 
-  await page.getByLabel('Minimum bout length').fill('2')
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2')
   await scoreButton(page).click()
   await expect(error).toHaveText(/must be at least 2.5 seconds/)
-  await page.getByLabel('Minimum bout length').fill('2.5')
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2.5')
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
   await expect(page.locator('#message')).toHaveText(/Scoring is complete/)
@@ -1239,7 +1339,7 @@ test('score automatically', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await getState(page)).labels).toEqual(original)
   await automaticButton(page).click()
-  await page.getByLabel('Include confidence scores').uncheck()
+  await page.locator('#automatic').getByLabel('Include confidence scores').uncheck()
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
   expect((await getState(page)).labels).toEqual(scored)
@@ -1277,22 +1377,26 @@ test('only score undefined epochs, using a calibration file', async ({ page }) =
   await scoreButton(page).click()
   await expect(error).toHaveText(/At least 3 labeled epochs per brain state .* Only 0 'REM'/)
 
-  const calibrationFile = page.getByLabel('Choose a calibration file')
+  const calibrationFile = page.locator('#automatic').getByLabel('Choose a calibration file')
   const makeFile = (text: string) => ({
     name: 'calibration.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(text),
   })
   await calibrationFile.setInputFiles(makeFile('mixture_mean,mixture_sd\n1,2\n'))
-  await expect(error).toHaveText(/^calibration.csv: This file has 1 rows, but .* needs 184/)
+  await expect(error).toHaveText(
+    /^calibration.csv: The calibration file has 1 rows, but .* needs 184/,
+  )
   await calibrationFile.setInputFiles(makeFile(contents.replace(/\n[^,]+,/, '\n,')))
   await expect(error).toHaveText(/are missing or invalid/)
   await calibrationFile.setInputFiles(makeFile(contents))
   await expect(error).toBeHidden()
-  await expect(page.getByLabel('Calibration file', { exact: true })).toBeChecked()
+  await expect(
+    page.locator('#automatic').getByLabel('Calibration file', { exact: true }),
+  ).toBeChecked()
 
-  await page.getByLabel('Only overwrite undefined epochs').check()
-  await page.getByLabel('Minimum bout length').fill('2.5')
+  await page.locator('#automatic').getByLabel('Only overwrite undefined epochs').check()
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2.5')
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   const { labels } = await getState(page)
@@ -1307,12 +1411,12 @@ test('open a classification model', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   await automaticButton(page).click()
   await expect(page.locator('#no-included-model')).toContainText('This recording uses 1 seconds')
-  await expect(page.getByLabel('Included model')).toBeHidden()
+  await expect(page.locator('#automatic').getByLabel('Included model')).toBeHidden()
   const dialog = page.locator('#automatic')
   const error = dialog.getByRole('alert')
   await scoreButton(page).click()
   await expect(error).toHaveText('Choose a model file')
-  await page.getByLabel('Choose a model file').setInputFiles(testModel)
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles(testModel)
   await expect(error).toHaveText(/needs an epoch length of 2.5 seconds/)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
@@ -1320,10 +1424,10 @@ test('open a classification model', async ({ page }) => {
   await openRecording(page, recording, makeLabels(N_EPOCHS))
   await expect(page.locator('#scoring')).toBeVisible()
   await automaticButton(page).click()
-  await page.getByLabel('Choose a model file').setInputFiles(makeLabels(1))
-  await expect(page.getByLabel('Model file', { exact: true })).toBeChecked()
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles(makeLabels(1))
+  await expect(page.locator('#automatic').getByLabel('Model file', { exact: true })).toBeChecked()
   await expect(error).toHaveText("This isn't a model file created by AccuSleePy")
-  await page.getByLabel('Choose a model file').setInputFiles(testModel)
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles(testModel)
   await expect(error).toBeHidden()
   await scoreButton(page).click()
   await expect(dialog).toBeHidden()
@@ -1343,7 +1447,10 @@ test('score recordings with different sampling rates', async ({ page }) => {
   await expect(page.locator('#automatic')).toBeHidden()
   expect(await getConfidence(page)).toHaveLength(75)
   await automaticButton(page).click()
-  await page.getByLabel('Choose a calibration file').setInputFiles(calibration)
+  await page
+    .locator('#automatic')
+    .getByLabel('Choose a calibration file')
+    .setInputFiles(calibration)
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
 
@@ -1352,7 +1459,10 @@ test('score recordings with different sampling rates', async ({ page }) => {
   await page.goto('./?performance')
   await page.locator('#recording').setInputFiles(makeEdfRecording())
   await page.locator('#labels').setInputFiles(makeLabels(N_EPOCHS))
-  await page.getByLabel('EEG channel').selectOption({ label: 'Motion (50 Hz, uV)' })
+  await page
+    .locator('#open')
+    .getByLabel('EEG channel')
+    .selectOption({ label: 'Motion (50 Hz, uV)' })
   await page.getByRole('button', { name: 'View recording' }).click()
   await expect(page.locator('#scoring')).toBeVisible()
   await automaticButton(page).click()
@@ -1395,35 +1505,60 @@ test('cancel automatic scoring', async ({ page }) => {
   await expect(page.locator('#automatic-progress')).toBeHidden()
   await expect(page.locator('#model-status')).toBeHidden()
   expect((await getState(page)).labels).toEqual(labels)
-  await expect(page.getByLabel('Minimum bout length')).toBeEnabled()
+  await expect(page.locator('#automatic').getByLabel('Minimum bout length')).toBeEnabled()
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   expect((await getState(page)).labels).not.toEqual(labels)
 })
 
-// There isn't an interface for this yet, so use the worker directly
-/** Create a folder for testing, given the contents of each file. */
-async function makeFolder(name: string, files: Record<string, string | Uint8Array>) {
-  const folder = test.info().outputPath(name)
-  for (const [path, contents] of Object.entries(files)) {
-    const location = join(folder, path)
-    await mkdir(dirname(location), { recursive: true })
-    await writeFile(location, contents)
+const makeFile = (name: string, contents: string | Uint8Array) => ({
+  name,
+  mimeType: 'text/csv',
+  buffer: Buffer.from(contents),
+})
+
+const chooseRecording = (page: Page, name: string, contents: string | Uint8Array) =>
+  page.getByLabel('Choose a recording file').setInputFiles(makeFile(name, contents))
+
+/** Choose files for the recording that's selected, and then for new ones. */
+async function addRecordings(
+  page: Page,
+  files: Record<string, string | Uint8Array>,
+): Promise<void> {
+  for (const [i, [name, contents]] of Object.entries(files).entries()) {
+    if (i > 0) await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await chooseRecording(page, name, contents)
+    await expect(page.locator('#details-recording')).toHaveText(name)
   }
-  return folder
 }
 
-/** Change the settings for training, which can only be done by importing a file. */
-async function importHyperparameters(page: Page, hyperparameters: object): Promise<void> {
-  const url = new URL('../../../accusleepy/default_config.json', import.meta.url)
-  const config: Config = JSON.parse(await readFile(url, 'utf8'))
-  Object.assign(config.hyperparameters, hyperparameters)
+/** Get every recording in the list. */
+const getItems = (page: Page) => page.locator('#recording-list').getByRole('option')
+
+const getItem = (page: Page, number: number) =>
+  page.locator('#recording-list').getByRole('option', { name: `Recording ${number}`, exact: true })
+
+const isSelected = (page: Page, number: number) =>
+  expect(getItem(page, number)).toHaveAttribute('aria-selected', 'true')
+
+/** Get the messages on the screen with a list of recordings. */
+const getMessages = (page: Page) => page.locator('#message-log > div')
+
+/** Select a recording in the list, and choose its label file. */
+async function chooseLabels(page: Page, number: number, labels: string): Promise<void> {
+  await getItem(page, number).click()
+  await page.getByLabel('Choose a label file').setInputFiles(makeFile('labels.csv', labels))
+}
+
+/** Change the settings for training. */
+async function setHyperparameters(page: Page, values: Record<string, number>): Promise<void> {
   await page.getByRole('button', { name: 'Change this in the settings' }).click()
-  await page.locator('#import-settings').setInputFiles({
-    name: 'config.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(config)),
-  })
+  // this is next to a list of brain states
+  await expect(page.getByLabel('Name of brain state 1')).toBeVisible()
+  await selectSettings(page, 'Training')
+  for (const [name, value] of Object.entries(values)) {
+    await page.locator('#settings').getByLabel(name).fill(String(value))
+  }
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.locator('#settings')).toBeHidden()
 }
@@ -1436,93 +1571,119 @@ test('train a model', async ({ page }) => {
   // this processes several recordings
   test.slow()
   await disableFilePicker(page)
-  const folder = await makeFolder('data', {
-    'Mouse1/recording.csv': trainingRecording,
-    'Mouse1/labels.csv': trainingLabels,
-    'Mouse1/calibration.csv': 'mixture_mean,mixture_sd\n1,2\n',
-    'Mouse2/recording.csv': trainingRecording,
-    // the last label is missing, which can be corrected
-    'Mouse2/labels.csv': trainingLabels.slice(0, -2),
-    'Mouse2/other.csv': trainingLabels,
-    // there isn't any REM sleep
-    'Mouse3/recording.csv': trainingRecording,
-    'Mouse3/labels.csv': trainingLabels.replaceAll('1', '2'),
-    // we can't tell that this is wrong until the recording is processed
-    'Mouse4/recording.csv': trainingRecording,
-    'Mouse4/recording_labels.csv': `${trainingLabels}1\n1\n`,
-    'Mouse5/recording.csv': trainingRecording,
-  })
   await page.goto('./')
   await page.locator('#sampling-rate').fill(String(SAMPLING_RATE))
   await page.getByRole('button', { name: 'Train a model' }).click()
   const trainButton = page.locator('#start-training')
+  const blocked = page.locator('#training-blocked')
+  const status = page.locator('#details-status')
   await expect(trainButton).toBeDisabled()
-  await page.locator('#add-folder').setInputFiles(folder)
+  // this isn't about a problem, since the user hasn't done anything yet
+  await expect(blocked).toBeEmpty()
+  const names = ['mouse1.csv', 'mouse2.csv', 'mouse3.csv', 'mouse4.csv']
+  await addRecordings(page, Object.fromEntries(names.map((name) => [name, trainingRecording])))
+  await expect(getItems(page)).toHaveText(names.map((_, i) => `Recording ${i + 1}`))
 
   // problems are shown right away
-  await expect(page.locator('#training-count')).toHaveText('5 recordings')
-  const rows = page.locator('#training-table tbody tr')
-  await expect(rows.nth(0)).toContainText('data/Mouse1/recording.csv')
-  await expect(rows.nth(0)).toContainText('REM: 20, Wake: 20, NREM: 20')
-  await expect(rows.nth(1)).toContainText('Choose a label file')
-  await expect(rows.nth(2)).toContainText('there are only 0 of REM')
-  await expect(rows.nth(3)).toContainText('REM: 22, Wake: 20, NREM: 20')
-  await expect(rows.nth(4)).toContainText('Choose a label file')
-  await expect(trainButton).toHaveText('Train with 2 of 5 recordings')
-  await page.getByLabel('Labels for data/Mouse2/recording.csv').selectOption('labels.csv')
-  await expect(rows.nth(1)).toContainText('REM: 20, Wake: 20, NREM: 19')
-  await expect(trainButton).toHaveText('Train with 3 of 5 recordings')
-  await page.getByRole('button', { name: 'Remove data/Mouse5/recording.csv' }).click()
-  await expect(trainButton).toHaveText('Train with 3 of 4 recordings')
+  await isSelected(page, 4)
+  await expect(status).toHaveText('To train a model, choose a label file.')
+  await expect(blocked).toContainText('Recordings 1, 2, 3, and 4 can’t be used yet')
+  // the last label is missing, which can be corrected
+  await chooseLabels(page, 1, trainingLabels.slice(0, -2))
+  await expect(status).toHaveText('Ready for training.')
+  await expect(blocked).toContainText('Recordings 2, 3, and 4 can’t be used yet')
+  // there isn't any REM sleep
+  await chooseLabels(page, 2, trainingLabels.replaceAll('1', '2'))
+  await expect(status).toContainText('there are only 0 of REM')
+  // we can't tell that this is wrong until the recording is processed
+  await chooseLabels(page, 3, `${trainingLabels}1\n1\n`)
+  await expect(status).toHaveText('Ready for training.')
+  await chooseLabels(page, 4, trainingLabels)
+  // every problem has to be fixed first
+  await expect(blocked).toHaveText('Recording 2 can’t be used yet. Fix or remove it first.')
+  await expect(trainButton).toBeDisabled()
+  await getItem(page, 2).click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await isSelected(page, 3)
+  await expect(trainButton).toBeEnabled()
+  await expect(blocked).toBeEmpty()
 
   // these can change too quickly to check them one at a time
   await page.evaluate(() => {
     const texts: string[] = []
     Object.assign(window, { progressTexts: texts })
-    const label = document.querySelector('#training-progress span')!
+    const label = document.querySelector('#workspace-progress span')!
     new MutationObserver(() => texts.push(label.textContent)).observe(label, { childList: true })
   })
   type ProgressWindow = Window & { progressTexts: string[] }
-  const getProgress = () => page.evaluate(() => (window as unknown as ProgressWindow).progressTexts)
+  const getProcessed = async () =>
+    (await page.evaluate(() => (window as unknown as ProgressWindow).progressTexts)).filter(
+      (text) => text.startsWith('Processing'),
+    )
   const clearProgress = () =>
     page.evaluate(() => {
       ;(window as unknown as ProgressWindow).progressTexts.length = 0
     })
 
   // stop in the middle of a long process
-  await importHyperparameters(page, { batch_size: 16, training_epochs: 1e6 })
+  await setHyperparameters(page, { 'Batch size': 16, 'Training epochs': 1e6 })
   await trainButton.click()
-  const progress = page.locator('#training-progress')
-  await expect(page.locator('#add-files')).toBeDisabled()
+  const progress = page.locator('#workspace-progress')
+  await expect(page.locator('#add-recording')).toBeDisabled()
   await expect(progress).toContainText('Training…')
   await expect(progress).toContainText('hours left')
-  expect((await getProgress()).filter((text) => text.startsWith('Processing'))).toEqual(
-    ['Mouse1', 'Mouse2', 'Mouse4'].map(
-      (mouse, i) => `Processing recording ${i + 1} of 3: data/${mouse}/recording.csv`,
-    ),
+  expect(await getProcessed()).toEqual(
+    [1, 3, 4].map((number, i) => `Processing Recording ${number} (${i + 1} of 3)`),
   )
+  // the list can still be used to see what happened
+  await getItem(page, 3).click()
+  await expect(status).toContainText('The label file has 62 epochs, but the recording has 60')
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await page.getByRole('button', { name: 'Keep training' }).click()
   await expect(progress).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(progress).toBeHidden()
-  await expect(page.locator('#training-error')).toBeHidden()
-  await expect(rows.nth(3)).toContainText('The label file has 62 epochs, but the recording has 60')
-  await expect(trainButton).toHaveText('Train with 2 of 4 recordings')
+  await expect(getMessages(page).last()).toContainText('Canceled')
+  await expect(trainButton).toBeEnabled()
 
-  // recordings don't have to be processed again if nothing changed
-  await importHyperparameters(page, { batch_size: 16, training_epochs: 20 })
+  // messages about problems have a button for finding the recording
+  await isSelected(page, 3)
+  await page
+    .locator('#message-log .warning', { hasText: 'Recording 1:' })
+    .getByRole('button', { name: 'Select' })
+    .click()
+  await isSelected(page, 1)
+  await expect(page.locator('#recording-list')).toBeFocused()
+
+  // recordings don't have to be processed again if nothing changed, unless there was a problem
+  await setHyperparameters(page, { 'Batch size': 16, 'Training epochs': 20 })
   await clearProgress()
   await page.getByText('More options').click()
   await page.getByLabel('Calibrate confidence scores').selectOption('With 20% of epochs')
   await trainButton.click()
   const result = page.locator('#training-result')
   await expect(result).toBeVisible()
-  expect(await getProgress()).not.toContainEqual(expect.stringContaining('Processing'))
-  await expect(result).toContainText('It was trained with 2 recordings.')
-  await expect(page.locator('#training-problems li')).toHaveText([
-    /^data\/Mouse2\/recording\.csv: .*correct its length/,
+  expect(await getProcessed()).toEqual(['Processing Recording 3 (2 of 3)'])
+  await expect(result).toContainText(
+    'It was trained with 2 recordings. 1 recording couldn’t be used.',
+  )
+  // these are the same both times
+  const problems = [
+    /Training a model with 3 recordings…$/,
+    /Warning: Recording 1: .*correct its length.*Select$/,
+    /Error: Recording 3: The label file has 62 epochs.*Select$/,
+  ]
+  await expect(getMessages(page)).toHaveText([
+    ...problems,
+    /Canceled\.$/,
+    ...problems,
+    /Warning: Trained a model with 2 recordings\. 1 recording couldn’t be used\.$/,
   ])
+  // there's nothing to select after removing it
+  await getItem(page, 3).click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(page.locator('#message-log .error button:visible')).toHaveCount(0)
+  await expect(page.locator('#message-log .warning button:visible')).toHaveCount(2)
   const agreement = page.locator('#training-agreement tbody tr')
   await expect(agreement).toHaveCount(4)
   const nCalibration = Math.round((2 * N_EPOCHS - 1) * 0.2)
@@ -1535,6 +1696,7 @@ test('train a model', async ({ page }) => {
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Save model' }).click()
   const download = await downloadPromise
+  await expect(getMessages(page).last()).toContainText('Saved the model to your downloads folder')
   expect(download.suggestedFilename()).toMatch(/^model_2\.5s_\d{4}-\d\d-\d\d\.pth$/)
   const modelFile = await readFile(await download.path())
   await page.getByRole('button', { name: 'Back', exact: true }).click()
@@ -1546,12 +1708,12 @@ test('train a model', async ({ page }) => {
   await expect(page.locator('#scoring')).toBeVisible()
   const { labels } = await getState(page)
   await automaticButton(page).click()
-  await page.getByLabel('Choose a model file').setInputFiles({
+  await page.locator('#automatic').getByLabel('Choose a model file').setInputFiles({
     name: 'model.pth',
     mimeType: 'application/octet-stream',
     buffer: modelFile,
   })
-  await page.getByLabel('Minimum bout length').fill('2.5')
+  await page.locator('#automatic').getByLabel('Minimum bout length').fill('2.5')
   await scoreButton(page).click()
   await expect(page.locator('#automatic')).toBeHidden()
   const { labels: scored } = await getState(page)
@@ -1561,87 +1723,166 @@ test('train a model', async ({ page }) => {
   expect(await getConfidence(page)).toHaveLength(N_EPOCHS)
 })
 
-test('use the same choices for every recording in the training set', async ({ page }) => {
-  const getValue = () => 0
+test('choose something different for each recording', async ({ page }) => {
   const channels = ['EEG 1', 'EEG 2', 'neck'].map((label) => ({
     label,
     samplesPerRecord: SAMPLING_RATE,
-    getValue,
+    getValue: () => 0,
   }))
   const edf = makeEdf(channels, EPOCH_LENGTH * N_EPOCHS)
-  const files = { 'recording.edf': edf, 'a.csv': trainingLabels, 'b.csv': trainingLabels }
-  const folder = await makeFolder('data', {
-    ...Object.fromEntries(
-      ['1', '2', '3'].flatMap((mouse) =>
-        Object.entries(files).map(([name, contents]) => [`${mouse}/${name}`, contents]),
-      ),
-    ),
-    // this one doesn't have the same files
-    '4/recording.edf': makeEdf(channels.slice(1), EPOCH_LENGTH * N_EPOCHS),
-    '4/c.csv': trainingLabels,
-  })
   await page.goto('./')
   await page.getByRole('button', { name: 'Train a model' }).click()
-  await page.locator('#add-folder').setInputFiles(folder)
-  const eeg = page.getByLabel(/^EEG channel for/)
-  const emg = page.getByLabel(/^EMG channel for/)
-  const labels = page.getByLabel(/^Labels for/)
-  const getSelected = (menus: typeof eeg) =>
-    menus.evaluateAll((all) =>
-      all.map((menu) => (menu as HTMLSelectElement).selectedOptions[0].text.replace(/ \(.*/, '')),
-    )
-  await expect(eeg).toHaveCount(4)
-  expect(await getSelected(eeg)).toEqual(['EEG 1', 'EEG 1', 'EEG 1', 'EEG 2'])
-  expect(await getSelected(labels)).toEqual([...Array(3).fill('Choose labels…'), 'c.csv'])
+  // this is only in the native window
+  await expect(page.getByRole('tab')).toHaveCount(0)
+  await expect(page.locator('#open-recording')).toBeHidden()
+  await addRecordings(page, { '1.edf': edf, '2.edf': edf, '3.csv': trainingRecording })
+  const eeg = page.locator('#details').getByLabel('EEG channel')
+  const emg = page.locator('#details').getByLabel('EMG channel')
+  const rate = page.locator('#details').getByLabel('Sampling rate (Hz)')
+  const status = page.locator('#details-status')
+  const list = page.getByRole('listbox', { name: 'Recordings' })
+  await list.press('Home')
+  await expect(rate).toBeHidden()
+  await expect(eeg).toHaveValue('0')
+  await expect(status).toHaveText('Choose the EEG and EMG channels')
+  await emg.selectOption({ index: 3 })
+  await expect(status).toHaveText('To train a model, choose a label file.')
 
-  await emg.nth(1).selectOption({ index: 3 })
-  expect(await getSelected(emg)).toEqual(['neck', 'neck', 'neck', 'neck'])
-  await labels.first().selectOption('b.csv')
-  expect(await getSelected(labels)).toEqual(['b.csv', 'b.csv', 'b.csv', 'c.csv'])
-  await expect(page.locator('#start-training')).toHaveText('Train')
-  // this only affects recordings that don't have labels yet
-  await labels.nth(1).selectOption('a.csv')
-  expect(await getSelected(labels)).toEqual(['b.csv', 'a.csv', 'b.csv', 'c.csv'])
+  // the arrow keys work too. The other recording didn't change.
+  await list.press('ArrowDown')
+  await isSelected(page, 2)
+  await expect(emg).toHaveValue('')
+  await expect(status).toHaveText('Choose the EEG and EMG channels')
+  await eeg.selectOption({ index: 2 })
+  await list.press('End')
+  await expect(eeg).toBeHidden()
+
+  // it uses the default sampling rate until it's changed
+  const defaultRate = page.getByLabel('Default sampling rate')
+  await expect(status).toHaveText('Enter the sampling rate')
+  await defaultRate.fill('1000')
+  await expect(rate).toHaveValue('1000')
+  await rate.fill('500')
+  await defaultRate.fill('800')
+  await expect(rate).toHaveValue('500')
+  await rate.fill('')
+  await expect(status).toHaveText('Enter the sampling rate')
+  await rate.blur()
+  await expect(rate).toHaveValue('800')
+  await defaultRate.fill('1000')
+  await expect(rate).toHaveValue('1000')
+  await rate.fill('500')
 
   // the list is still there after going back
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await page.getByRole('button', { name: 'Train a model' }).click()
-  await expect(eeg).toHaveCount(4)
-  // adding the folder again doesn't create duplicates, or change what the user chose
-  await page.locator('#add-folder').setInputFiles(folder)
-  await expect(page.locator('#training-message')).toBeHidden()
-  expect(await getSelected(labels)).toEqual(['b.csv', 'a.csv', 'b.csv', 'c.csv'])
-  expect(await getSelected(emg)).toEqual(['neck', 'neck', 'neck', 'neck'])
+  await list.press('Home')
+  await expect(eeg).toHaveValue('0')
+  await expect(emg).toHaveValue('2')
+
+  // choosing another file keeps everything that could still be right
+  await chooseLabels(page, 1, trainingLabels)
+  await chooseRecording(page, '3.csv', trainingRecording)
+  await expect(eeg).toBeHidden()
+  await expect(rate).toHaveValue('1000')
+  await expect(page.locator('#details-labels')).toHaveText('labels.csv')
+  await chooseRecording(page, '1.edf', edf)
+  await expect(eeg).toHaveValue('0')
+  await expect(emg).toHaveValue('')
 })
 
-test('check individual files before training', async ({ page }) => {
+test('add and remove recordings', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: 'Train a model' }).click()
-  const add = (files: Record<string, string>) =>
-    page.locator('#add-files').setInputFiles(
-      Object.entries(files).map(([name, contents]) => ({
-        name,
-        mimeType: 'text/csv',
-        buffer: Buffer.from(contents),
-      })),
-    )
-  await add({ 'mouse_labels.csv': trainingLabels, 'notes.csv': 'text\n' })
-  await expect(page.locator('#training-message')).toContainText('label file: notes.csv')
-  await expect(page.locator('#training-count')).toHaveText('1 label file, but no recordings yet')
-  await add({ 'mouse.csv': trainingRecording })
-  const row = page.locator('#training-table tbody tr')
-  await expect(row).toContainText('Enter the sampling rate')
-  // the sampling rate of one recording can be different
-  await page.locator('#training-sampling-rate').fill('1000')
-  await expect(row).toContainText('REM: 20, Wake: 20, NREM: 20')
-  await page.getByLabel('Sampling rate for mouse.csv').fill('90')
-  await page.locator('#start-training').click()
-  await expect(page.locator('#training-error')).toContainText('None of the recordings')
-  await expect(row).toContainText('EMG sampling rate must be higher than 100 Hz')
-  await expect(page.locator('#start-training')).toBeDisabled()
-  // it can be used after the problem is fixed
-  await page.getByLabel('Sampling rate for mouse.csv').fill(String(SAMPLING_RATE))
-  await expect(page.locator('#start-training')).toBeEnabled()
+  const title = page.locator('#details').getByRole('heading')
+  const file = page.locator('#details-recording')
+  const add = page.getByRole('button', { name: 'Add', exact: true })
+  const remove = page.getByRole('button', { name: 'Remove', exact: true })
+  const expectNumbers = (...numbers: number[]) =>
+    expect(getItems(page)).toHaveText(numbers.map((number) => `Recording ${number}`))
+  await expectNumbers(1)
+  await expect(title).toHaveText('Recording 1')
+  await expect(file).toHaveText('None')
+  await expect(page.locator('#details-status')).toBeHidden()
+
+  await add.click()
+  await add.click()
+  await expectNumbers(1, 2, 3)
+  await isSelected(page, 3)
+  await expect(title).toHaveText('Recording 3')
+  // new ones are numbered after the highest number, even if there's a gap
+  await getItem(page, 2).click()
+  await remove.click()
+  await expectNumbers(1, 3)
+  await isSelected(page, 3)
+  await add.click()
+  await expectNumbers(1, 3, 4)
+  await remove.click()
+  await isSelected(page, 3)
+  await getItem(page, 1).click()
+  await remove.click()
+  await expectNumbers(3)
+
+  // the last one is cleared instead
+  await chooseRecording(page, 'mouse.csv', trainingRecording)
+  await expect(file).toHaveText('mouse.csv')
+  await chooseLabels(page, 3, trainingLabels)
+  await page.locator('#details').getByLabel('Sampling rate (Hz)').fill('123')
+  await remove.click()
+  await expectNumbers(1)
+  await isSelected(page, 1)
+  await expect(title).toHaveText('Recording 1')
+  await expect(file).toHaveText('None')
+  await expect(page.locator('#details-labels')).toHaveText('None')
+  await expect(page.locator('#details').getByLabel('Sampling rate (Hz)')).toHaveValue('')
+  await expect(getMessages(page)).toHaveCount(0)
+})
+
+test('check files before training', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Train a model' }).click()
+  await chooseRecording(page, 'labels.csv', trainingLabels)
+  await expect(getMessages(page)).toHaveText([
+    /Error: Recording 1: labels\.csv isn’t a recording\./,
+  ])
+  await expect(page.locator('#details-recording')).toHaveText('None')
+  await addRecordings(page, { 'mouse.csv': trainingRecording })
+  const status = page.locator('#details-status')
+  const trainButton = page.locator('#start-training')
+  await page.getByLabel('Default sampling rate').fill(String(SAMPLING_RATE))
+  await chooseLabels(page, 1, trainingRecording)
+  await expect(status).toContainText('There is no "brain_state" column')
+  await page.getByRole('button', { name: 'Clear the label file' }).click()
+  await expect(page.locator('#details-labels')).toHaveText('None')
+
+  const confident = trainingLabels
+    .trim()
+    .split('\n')
+    .map((line, i) => `${line},${i === 0 ? 'confidence_score' : 0.5}`)
+  await chooseLabels(page, 1, confident.join('\n'))
+  await expect(page.locator('#training-warning')).toContainText('come from a model')
+  await expect(trainButton).toBeEnabled()
+  await chooseLabels(page, 1, trainingLabels)
+  await expect(page.locator('#training-warning')).toBeHidden()
+
+  // this isn't noticed until the recording is processed
+  const rate = page.locator('#details').getByLabel('Sampling rate (Hz)')
+  await rate.fill('90')
+  await trainButton.click()
+  await expect(getMessages(page).last()).toContainText('Error: None of the recordings')
+  await expect(status).toContainText('EMG sampling rate must be higher than 100 Hz')
+  await rate.fill(String(SAMPLING_RATE))
+  await expect(status).toContainText('Ready for training')
+
+  // what happened to one file has nothing to do with the next one
+  await trainButton.click()
+  await expect(page.locator('#training-result')).toBeVisible()
+  await chooseRecording(page, 'short.csv', makeRecording('eeg,emg', [20]).slice(0, 200_000))
+  await expect(page.locator('#details-recording')).toHaveText('short.csv')
+  await trainButton.click()
+  await page.getByRole('button', { name: 'Continue without saving' }).click()
+  await expect(getMessages(page).last()).toContainText('Error: None of the recordings')
+  await expect(status).toContainText('The label file has 60 epochs')
 })
 
 test('try the sample recording', async ({ page }) => {
@@ -1712,23 +1953,27 @@ for (const theme of ['light', 'dark']) {
     await page.goto('./')
     if (theme === 'dark') await page.getByRole('switch', { name: 'Dark mode' }).click()
     await check()
-    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: 'Guide' }).click()
+    await expect(page.locator('#guide')).toBeVisible()
     await check()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Settings' }).click()
+    for (const name of ['General', 'Brain states', 'EMG filter', 'Automatic scoring', 'Training']) {
+      await selectSettings(page, name)
+      await check()
+    }
     await page.getByRole('button', { name: 'Cancel' }).click()
     await page.getByRole('button', { name: 'Train a model' }).click()
     await check()
-    const files = [
-      { name: 'mouse.csv', mimeType: 'text/csv', buffer: Buffer.from(trainingRecording) },
-      makeLabels(N_EPOCHS),
-    ]
-    await page.locator('#training-sampling-rate').fill(String(SAMPLING_RATE))
-    await page.locator('#add-files').setInputFiles(files[0])
-    await expect(page.locator('#training-table')).toContainText('Add a label file')
+    await page.getByLabel('Default sampling rate').fill(String(SAMPLING_RATE))
+    await addRecordings(page, { 'mouse.csv': trainingRecording, 'other.csv': trainingRecording })
+    await expect(page.locator('#details-status')).toContainText('choose a label file')
     await check()
-    await page.locator('#add-files').setInputFiles(files[1])
-    await page.getByLabel('Labels for mouse.csv').selectOption('existing.csv')
+    await getItem(page, 2).click()
+    await page.getByRole('button', { name: 'Remove', exact: true }).click()
+    await chooseLabels(page, 1, trainingLabels)
     await page.getByText('More options').click()
-    await importHyperparameters(page, { training_epochs: 1 })
+    await setHyperparameters(page, { 'Training epochs': 1 })
     await page.locator('#start-training').click()
     await expect(page.locator('#training-result')).toBeVisible()
     await check()
@@ -1744,7 +1989,7 @@ for (const theme of ['light', 'dark']) {
     await automaticButton(page).click()
     await expect(page.locator('#model-status')).toBeHidden()
     await check()
-    await page.getByLabel('Minimum bout length').fill('1')
+    await page.locator('#automatic').getByLabel('Minimum bout length').fill('1')
     await scoreButton(page).click()
     await expect(page.locator('#automatic-error')).toBeVisible()
     await check()
@@ -1757,7 +2002,7 @@ for (const theme of ['light', 'dark']) {
     await check()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Guide' }).click()
-    await expect(page.locator('#guide')).toBeVisible()
+    await expect(page.locator('#scoring-guide')).toBeVisible()
     await check()
   })
 }

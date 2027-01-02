@@ -1,0 +1,85 @@
+# Installs the package on each system, and checks that the native window works in its web engine
+name: Native window
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  window:
+    needs: build
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: macOS
+          os: macos-latest
+          command: python
+        - name: Windows
+          os: windows-latest
+          command: python
+        # Some versions of Ubuntu prevent Qt's web engine from using its sandbox. If only this
+        # one fails, users would have the same problem.
+        - name: Linux
+          os: ubuntu-latest
+          command: xvfb-run -a python
+          arguments: --gui qt
+        - name: Linux without the sandbox
+          os: ubuntu-latest
+          command: xvfb-run -a python
+          arguments: --gui qt
+          disable-sandbox: "1"
+    env:
+      PYTHONUTF8: "1"
+      QT_API: pyside6
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.13"
+
+    - uses: actions/download-artifact@v7
+      with:
+        name: package
+        path: dist
+
+    - name: Install libraries for Qt
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb libegl1 libgl1 libnss3 libasound2t64 libxkbcommon-x11-0 \
+          libxkbfile1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+          libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcomposite1 libxdamage1 \
+          libxrandr2 libxtst6
+
+    - name: Install the package
+      run: pip install dist/*.whl --extra-index-url https://download.pytorch.org/whl/cpu
+
+    - name: Create a recording
+      run: python web/scripts/make_recording.py recording.parquet
+
+    - name: Check the window
+      run: |
+        if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
+        ${{ matrix.command }} tests/window/check.py recording.parquet --installed ${{ matrix.arguments }}
+
+    # this replaces the package, so it has to be last
+    - name: Check that it can update itself
+      run: |
+        if [ -n "${{ matrix.disable-sandbox }}" ]; then export QTWEBENGINE_DISABLE_SANDBOX=1; fi
+        ${{ matrix.command }} tests/window/check_update.py dist/*.whl ${{ matrix.arguments }}

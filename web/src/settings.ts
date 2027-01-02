@@ -1,13 +1,17 @@
 import {
   type BrainState,
   type Config,
+  ConfigError,
   DEFAULT_CONFIG,
   formatConfig,
   getKeyboardOrder,
   parseConfig,
+  type SettingsGroup,
   storeConfig,
   validateConfig,
 } from './config'
+import { getElement, getNextPosition } from './dom'
+import { isLocal } from './local/server'
 import { getStateColor } from './plots/colors'
 import { download } from './save'
 
@@ -22,14 +26,20 @@ interface StateRow {
 /** Add up frequencies without showing rounding errors, like 0.30000000000000004. */
 const round = (value: number) => Number(value.toFixed(6))
 
-/** The dialog for editing settings. They're stored in the browser. */
+/** The dialog for editing settings. They're stored in the browser, or in a file. */
 export class SettingsDialog {
   readonly #dialog = document.querySelector<HTMLDialogElement>('#settings')!
   readonly #error = this.#dialog.querySelector<HTMLElement>('[role=alert]')!
   readonly #total = this.#dialog.querySelector<HTMLElement>('#frequency-total')!
+  readonly #list = this.#dialog.querySelector<HTMLElement>('[role=listbox]')!
+  /** The hosted app doesn't have every group. The arrow keys shouldn't select the hidden ones. */
+  readonly #items = [...this.#list.querySelectorAll<HTMLElement>('[role=option]')].filter(
+    (item) => isLocal() || !item.classList.contains('local-only'),
+  )
   readonly #rows: StateRow[]
   readonly #onChange: (config: Config) => void
   #config: Config
+  #group: SettingsGroup = 'general'
   /** settings from an imported file, which might include some that aren't shown */
   #draft: Config
 
@@ -41,6 +51,18 @@ export class SettingsDialog {
     digits.sort((a, b) => getKeyboardOrder(a) - getKeyboardOrder(b))
     this.#rows = digits.map((digit) => this.#createRow(digit))
 
+    this.#list.addEventListener('click', (event) => {
+      const item = (event.target as Element).closest<HTMLElement>('[role=option]')
+      if (item) this.#selectItem(item)
+    })
+    this.#list.addEventListener('keydown', (event) => {
+      const selected = this.#items.findIndex(({ dataset }) => dataset.group === this.#group)
+      const position = getNextPosition(event.key, selected, this.#items.length)
+      if (position === null) return
+      this.#selectItem(this.#items[position])
+      event.preventDefault()
+    })
+
     const form = this.#dialog.querySelector('form')!
     form.addEventListener('submit', (event) => {
       event.preventDefault()
@@ -51,7 +73,10 @@ export class SettingsDialog {
     this.#onClick('#reset-settings', () => this.#show(DEFAULT_CONFIG))
     this.#onClick('#export-settings', () => {
       const edited = this.#read()
-      if (edited) download(formatConfig(edited), 'config.json', 'application/json')
+      if (!edited) return
+      download(formatConfig(edited), 'config.json', 'application/json').catch((error) =>
+        this.#showError(error),
+      )
     })
     const importInput = this.#dialog.querySelector<HTMLInputElement>('#import-settings')!
     importInput.addEventListener('change', async () => {
@@ -67,10 +92,27 @@ export class SettingsDialog {
     })
   }
 
-  open(): void {
+  /** @param group which settings to display first */
+  open(group: SettingsGroup = 'general'): void {
     this.#show(this.#config)
+    this.#selectGroup(group)
     this.#dialog.showModal()
     this.#dialog.scrollTop = 0
+  }
+
+  #selectItem(item: HTMLElement): void {
+    this.#selectGroup(item.dataset.group as SettingsGroup)
+  }
+
+  /** Display a group of settings, and hide the others. */
+  #selectGroup(group: SettingsGroup): void {
+    this.#group = group
+    for (const item of this.#items) {
+      const isSelected = item.dataset.group === group
+      item.setAttribute('aria-selected', String(isSelected))
+      getElement(`settings-${item.dataset.group}`).hidden = !isSelected
+      if (isSelected) this.#list.setAttribute('aria-activedescendant', item.id)
+    }
   }
 
   #onClick(selector: string, action: () => void): void {
@@ -121,6 +163,14 @@ export class SettingsDialog {
     this.#input('default-epoch-length').valueAsNumber = config.default_epoch_length
     this.#input('default-epochs-shown').valueAsNumber = config.epochs_to_show
     this.#input('default-autoscroll').checked = config.autoscroll_state
+    this.#input('default-only-undefined').checked = config.default_overwrite_setting
+    this.#input('default-include-confidence').checked = config.save_confidence_setting
+    this.#input('default-min-bout-length').valueAsNumber = config.default_min_bout_length
+    this.#input('batch-size').valueAsNumber = config.hyperparameters.batch_size
+    this.#input('learning-rate').valueAsNumber = config.hyperparameters.learning_rate
+    this.#input('momentum').valueAsNumber = config.hyperparameters.momentum
+    this.#input('training-epochs').valueAsNumber = config.hyperparameters.training_epochs
+    this.#input('check-for-updates').checked = config.check_for_updates
     this.#updateRows()
   }
 
@@ -137,7 +187,7 @@ export class SettingsDialog {
 
   /** Get the settings in the form, or show what's wrong with them. */
   #read(): Config | null {
-    // the desktop app stores brain states in this order
+    // config.json has brain states in this order
     const rows = [...this.#rows].sort((a, b) => a.digit - b.digit)
     const brainStates = rows
       .filter(({ enabled }) => enabled.checked)
@@ -161,10 +211,26 @@ export class SettingsDialog {
         default_epoch_length: this.#input('default-epoch-length').valueAsNumber,
         epochs_to_show: this.#input('default-epochs-shown').valueAsNumber,
         autoscroll_state: this.#input('default-autoscroll').checked,
+        default_overwrite_setting: this.#input('default-only-undefined').checked,
+        save_confidence_setting: this.#input('default-include-confidence').checked,
+        default_min_bout_length: this.#input('default-min-bout-length').valueAsNumber,
+        hyperparameters: {
+          ...this.#draft.hyperparameters,
+          batch_size: this.#input('batch-size').valueAsNumber,
+          learning_rate: this.#input('learning-rate').valueAsNumber,
+          momentum: this.#input('momentum').valueAsNumber,
+          training_epochs: this.#input('training-epochs').valueAsNumber,
+        },
+        check_for_updates: this.#input('check-for-updates').checked,
       })
       this.#error.hidden = true
       return config
     } catch (error) {
+      // the problem might be in a group that isn't visible
+      if (error instanceof ConfigError && error.group !== this.#group) {
+        this.#selectGroup(error.group)
+        this.#dialog.scrollTop = 0
+      }
       this.#showError(error)
       return null
     }
@@ -179,6 +245,13 @@ export class SettingsDialog {
       storeConfig(config)
     } catch (error) {
       console.error(error)
+      if (isLocal()) {
+        this.#showError(
+          `The settings couldn't be saved: ${error instanceof Error ? error.message : error}. ` +
+            "They'll only be used until you close a recording or this window.",
+        )
+        return
+      }
       this.#showError(
         "This browser didn't allow the settings to be stored. They'll be used until you close " +
           'this page. Export them if you want to use them again.',

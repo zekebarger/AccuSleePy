@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   type Config,
+  ConfigError,
   DEFAULT_CONFIG,
   formatConfig,
   loadConfig,
@@ -21,11 +22,11 @@ describe('settings', () => {
     expect(parseConfig(formatConfig(DEFAULT_CONFIG))).toEqual(DEFAULT_CONFIG)
   })
 
-  it('keep values that are only used by the desktop app', () => {
+  it('keep values that are only used by older versions', () => {
     expect(parse({ delete_training_images: false }).delete_training_images).toBe(false)
   })
 
-  it('use defaults for missing values, like the desktop app', () => {
+  it('use defaults for missing values', () => {
     const { brain_states, default_epoch_length } = DEFAULT_CONFIG
     const config = parseConfig(JSON.stringify({ brain_states, default_epoch_length: 4 }))
     expect(config).toEqual({ ...DEFAULT_CONFIG, default_epoch_length: 4 })
@@ -72,6 +73,25 @@ describe('settings', () => {
     expect(() => parse(changes)).toThrow(message)
   })
 
+  it.each([
+    [{ brain_states: [] }, 'states'],
+    [{ brain_states: [rem, wake] }, 'states'],
+    [{ emg_filter: { order: 8, bp_lower: 50, bp_upper: 20 } }, 'filter'],
+    [{ default_epoch_length: 0 }, 'general'],
+    [{ epochs_to_show: 1 }, 'general'],
+    [{ default_min_bout_length: -1 }, 'scoring'],
+    [{ hyperparameters: { momentum: 1 } }, 'training'],
+  ])('have errors that say which group they are in (%#)', (changes, group) => {
+    let error: unknown
+    try {
+      parse(changes)
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(ConfigError)
+    expect((error as ConfigError).group).toBe(group)
+  })
+
   it.each(['', '[]', '{}', '{"recording_list": []}', 'brain_state\n1'])(
     'reject other files (%#)',
     (text) => {
@@ -89,6 +109,20 @@ describe('settings', () => {
     const config: Config = { ...DEFAULT_CONFIG, default_epoch_length: 10 }
     storeConfig(config)
     expect(loadConfig()).toEqual(config)
+  })
+
+  it('come from config.json in the native window', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('accusleepyItems', {})
+    vi.stubGlobal('accusleepyConfig', null)
+    const onProblem = vi.fn()
+    expect(loadConfig(onProblem)).toEqual(DEFAULT_CONFIG)
+    vi.stubGlobal('accusleepyConfig', formatConfig({ ...DEFAULT_CONFIG, epochs_to_show: 9 }))
+    expect(loadConfig(onProblem).epochs_to_show).toBe(9)
+    expect(onProblem).not.toHaveBeenCalled()
+    vi.stubGlobal('accusleepyConfig', formatConfig({ ...DEFAULT_CONFIG, epochs_to_show: 1 }))
+    expect(loadConfig(onProblem)).toEqual(DEFAULT_CONFIG)
+    expect(onProblem.mock.calls[0][0]).toContain('at least 3')
   })
 
   it('use defaults if storage is disabled', () => {

@@ -9,9 +9,12 @@
     />
     <title>AccuSleePy</title>
     <script>
+      // The native window has its own items. style.css hides anything that isn't available there.
+      if (window.accusleepyItems) document.documentElement.dataset.local = ''
       // Set the theme before anything is displayed. The rest of this is in theme.ts.
       try {
-        if (localStorage.getItem('accusleepy.theme') === 'dark') {
+        // the native window has its own storage (see storage.ts)
+        if ((window.accusleepyItems ?? localStorage)['accusleepy.theme'] === 'dark') {
           document.documentElement.dataset.theme = 'dark'
         }
       } catch {
@@ -21,8 +24,8 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <main id="start">
-      <section id="welcome" aria-labelledby="welcome-title" hidden>
+    <main id="start" class="hosted-only">
+      <section id="welcome" class="banner hosted-only" aria-labelledby="welcome-title" hidden>
         <h2 id="welcome-title">AccuSleep now works in your browser!</h2>
         <p>
           You can score recordings manually or automatically, without installing anything. Your files
@@ -30,11 +33,13 @@
           score recordings in batches, use the
           <a href="https://github.com/zekebarger/AccuSleePy">desktop app</a>.
         </p>
-        <button type="button" id="dismiss-welcome" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
+        <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
       </section>
       <form id="open" autocomplete="off">
-        <h1>AccuSleePy</h1>
-        <p>Label brain states in EEG and EMG recordings. Your files stay on your computer.</p>
+        <h1><span class="logo">AccuSleePy</span></h1>
+        <p>
+          Label brain states in EEG and EMG recordings. Your files stay on your computer.
+        </p>
         <fieldset>
           <div class="buttons">
             <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
@@ -88,13 +93,13 @@
       <nav>
         <span>
           <span class="icon" aria-hidden="true">📖</span>
-          <button type="button" class="link" data-guide>Guide</button>
+          <button type="button" class="link" data-guide="guide">Guide</button>
         </span>
         <span>
           <span class="icon" aria-hidden="true">📄</span>
           <a href="https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0224642">Paper</a>
         </span>
-        <span>
+        <span class="hosted-only">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
             <path
               d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"
@@ -116,136 +121,327 @@
       </nav>
     </main>
 
-    <main id="training" hidden>
+    <!-- This is the first screen in the native window. In the hosted app, it's only for training. -->
+    <main id="workspace" hidden>
+      <section id="update-result" class="banner local-only" aria-label="Last update" hidden>
+        <p></p>
+        <code class="command"></code>
+        <div class="log">
+          <p>The details are in this file:</p>
+          <code></code>
+        </div>
+        <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
+      </section>
+      <section id="update" class="banner local-only" aria-labelledby="update-title" hidden>
+        <h2 id="update-title">Version <span id="update-version"></span> is available</h2>
+        <p><a id="update-notes">See what’s new</a></p>
+        <button type="button" id="install-update" aria-describedby="update-instructions">
+          Update and restart
+        </button>
+        <p id="update-instructions"></p>
+        <code id="update-command"></code>
+        <button type="button" class="dismiss" aria-label="Dismiss" title="Dismiss">×</button>
+      </section>
       <header>
-        <button type="button" id="close-training"><span aria-hidden="true">←</span> Back</button>
-        <h1>Train a model</h1>
-        <button type="button" data-guide="guide-training">Guide</button>
+        <button type="button" id="close-workspace" class="hosted-only">
+          <span aria-hidden="true">←</span> Back
+        </button>
+        <h1>
+          <span class="hosted-only">Train a model</span><span class="logo local-only">AccuSleePy</span>
+        </h1>
+        <span id="version" class="local-only"></span>
+        <button type="button" data-guide="guide" data-section="guide-training" class="hosted-only">Guide</button>
+        <span class="buttons local-only">
+          <button type="button" data-settings><span aria-hidden="true">⚙️</span> Settings</button>
+          <button type="button" data-guide="guide"><span aria-hidden="true">📖</span> Guide</button>
+        </span>
       </header>
-      <form novalidate autocomplete="off">
+      <form id="workspace-form" novalidate autocomplete="off">
         <fieldset>
           <div class="row">
             <label>
               Epoch length (sec)
-              <input id="training-epoch-length" type="number" min="0.1" step="any" />
+              <input id="workspace-epoch-length" type="number" min="0.1" step="any" />
             </label>
             <label>
-              Sampling rate (Hz)
-              <input id="training-sampling-rate" type="number" min="1" step="any" />
+              Default sampling rate (Hz)
+              <input id="workspace-sampling-rate" type="number" min="1" step="any" />
             </label>
           </div>
-          <p>
-            The model will score <span id="training-states"></span>.
-            <button type="button" class="link" data-settings>Change this in the settings</button>
-          </p>
-          <div class="buttons">
-            <label class="button">
-              Add files…
-              <input
-                id="add-files"
-                type="file"
-                accept=".csv,.parquet,.edf"
-                multiple
-                class="visually-hidden"
-              />
-            </label>
-            <label class="button">
-              Add folder…
-              <input id="add-folder" type="file" webkitdirectory class="visually-hidden" />
-            </label>
-            <span id="training-count" role="status"></span>
-            <button type="button" id="clear-training" hidden>Remove all</button>
-          </div>
-          <p id="training-empty">
-            Add recordings and their label files. If you add a folder, everything inside of it is
-            included. Your browser might call this “uploading”, but your files stay on your computer.
-          </p>
-          <p id="training-message" class="notice" role="status" hidden></p>
-          <div id="training-table" hidden>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Recording</th>
-                  <th scope="col">Sampling rate or channels</th>
-                  <th scope="col">Labels</th>
-                  <th scope="col">Status</th>
-                  <td></td>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <details>
-            <summary>More options</summary>
-            <label>
-              Epochs per image
-              <select id="epochs-per-image">
-                <option>9</option>
-                <option>11</option>
-                <option>13</option>
-                <option>15</option>
-              </select>
-              <small>How many epochs the model sees at once, centered on the one it’s scoring</small>
-            </label>
-            <label>
-              Calibrate confidence scores
-              <select id="calibration-fraction">
-                <option value="0">No</option>
-                <option value="0.1">With 10% of epochs</option>
-                <option value="0.15" selected>With 15% of epochs</option>
-                <option value="0.2">With 20% of epochs</option>
-                <option value="0.3">With 30% of epochs</option>
-                <option value="0.4">With 40% of epochs</option>
-                <option value="0.5">With 50% of epochs</option>
-              </select>
-              <small>These epochs aren’t used for training</small>
-            </label>
-          </details>
-          <div class="buttons">
-            <button type="submit" class="primary" id="start-training">Train</button>
+          <div id="recordings">
+            <section aria-labelledby="recordings-title">
+              <h2 id="recordings-title">
+                Recordings <span id="recordings-count" role="status"></span>
+              </h2>
+              <ul
+                id="recording-list"
+                role="listbox"
+                tabindex="0"
+                aria-labelledby="recordings-title"
+              ></ul>
+              <div class="buttons">
+                <button type="button" id="add-recording">Add</button>
+                <button type="button" id="remove-recording">Remove</button>
+              </div>
+              <div class="buttons local-only">
+                <label class="button">
+                  Open list…
+                  <input id="open-list" type="file" accept=".json" class="visually-hidden" />
+                </label>
+                <button type="button" id="save-list">Save list…</button>
+              </div>
+            </section>
+            <section id="details" aria-labelledby="details-name">
+              <h2 id="details-name"></h2>
+              <div class="field" role="group" aria-labelledby="details-recording-title">
+                <span id="details-recording-title">Recording file</span>
+                <div>
+                  <span id="details-recording" class="path"></span>
+                  <div class="buttons">
+                    <label class="button">
+                      Choose…
+                      <input
+                        id="choose-recording"
+                        type="file"
+                        accept=".csv,.parquet,.edf"
+                        class="visually-hidden"
+                        aria-label="Choose a recording file"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <label class="field">
+                <span>Sampling rate (Hz)</span>
+                <input id="details-sampling-rate" type="number" min="1" step="any" />
+              </label>
+              <!-- EDF files contain their sampling rate, so these replace it -->
+              <div id="details-channels" hidden>
+                <label class="field">
+                  <span>EEG channel</span>
+                  <select id="details-eeg"></select>
+                </label>
+                <label class="field">
+                  <span>EMG channel</span>
+                  <select id="details-emg"></select>
+                </label>
+              </div>
+              <div class="field" role="group" aria-labelledby="details-labels-title">
+                <span id="details-labels-title">Labels</span>
+                <div>
+                  <span id="details-labels" class="path"></span>
+                  <div class="buttons">
+                    <label class="button">
+                      Choose…
+                      <input
+                        id="choose-labels"
+                        type="file"
+                        accept=".csv"
+                        class="visually-hidden"
+                        aria-label="Choose a label file"
+                      />
+                    </label>
+                    <button type="button" id="create-labels" class="local-only">New file…</button>
+                    <button type="button" id="clear-labels" aria-label="Clear the label file">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="field local-only" role="group" aria-labelledby="details-calibration-title">
+                <span id="details-calibration-title">Calibration</span>
+                <div>
+                  <span id="details-calibration" class="path"></span>
+                  <div class="buttons">
+                    <label class="button">
+                      Choose…
+                      <input
+                        id="choose-calibration"
+                        type="file"
+                        accept=".csv"
+                        class="visually-hidden"
+                        aria-label="Choose a calibration file for this recording"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      id="create-calibration"
+                      aria-label="Create a calibration file from this recording’s labels"
+                    >
+                      New file…
+                    </button>
+                    <button type="button" id="clear-calibration" aria-label="Clear the calibration file">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <button type="button" id="open-recording" class="primary local-only">
+                Score manually
+              </button>
+              <p id="details-status" role="status" hidden></p>
+            </section>
           </div>
         </fieldset>
-        <div id="training-progress" hidden>
-          <span role="status"></span>
-          <progress max="1" aria-label="Training progress"></progress>
-          <button type="button" id="cancel-training">Cancel</button>
-          <small>Keep this tab visible. Training can be much slower if you switch to another one.</small>
+        <div id="lower">
+          <fieldset id="actions">
+            <div role="tablist" class="local-only" aria-label="Use every recording to">
+              <button type="button" role="tab" id="batch-tab" aria-controls="batch-panel">
+                Score automatically
+              </button>
+              <button type="button" role="tab" id="training-tab" aria-controls="training-panel">
+                Train a model
+              </button>
+            </div>
+            <!-- This saves labels next to each recording, which browsers can't do. See batch.ts. -->
+            <div id="batch-panel" role="tabpanel" aria-labelledby="batch-tab" class="local-only">
+              <div id="batch-model" role="radiogroup" aria-labelledby="batch-model-title">
+                <span id="batch-model-title">Model</span>
+                <label>
+                  <input id="batch-use-included-model" type="radio" name="batch-model" checked />
+                  Included model
+                </label>
+                <label>
+                  <input id="batch-use-model-file" type="radio" name="batch-model" /> Model file
+                </label>
+                <input
+                  id="batch-model-file"
+                  type="file"
+                  accept=".pth"
+                  aria-label="Choose a model file"
+                />
+              </div>
+              <div id="batch-options">
+                <label>
+                  <input id="batch-only-undefined" type="checkbox" /> Only overwrite undefined epochs
+                </label>
+                <label>
+                  <input id="batch-include-confidence" type="checkbox" /> Include confidence scores
+                </label>
+                <label>
+                  Minimum bout length (sec)
+                  <input id="batch-min-bout-length" type="number" min="0" step="any" />
+                </label>
+              </div>
+              <div class="start">
+                <button type="button" class="primary" id="start-batch">Score</button>
+                <p id="batch-model-status" role="status" hidden></p>
+              </div>
+            </div>
+            <div id="training-panel" role="tabpanel" aria-labelledby="training-tab">
+              <p>
+                The model will score <span id="training-states"></span>.
+                <button type="button" class="link" data-settings="states">
+                  Change this in the settings
+                </button>
+              </p>
+              <details>
+                <summary>More options</summary>
+                <label class="local-only">
+                  Type of model
+                  <select id="model-type">
+                    <option value="default">Default</option>
+                    <option value="real-time">Real-time</option>
+                  </select>
+                  <small>
+                    Real-time models don’t use later epochs. They’re for your own code, and can’t score
+                    recordings here.
+                  </small>
+                </label>
+                <label>
+                  Epochs per image
+                  <select id="epochs-per-image">
+                    <option>9</option>
+                    <option>10</option>
+                    <option>11</option>
+                    <option>12</option>
+                    <option>13</option>
+                    <option>14</option>
+                    <option>15</option>
+                  </select>
+                  <small id="epochs-per-image-note"></small>
+                </label>
+                <label>
+                  Calibrate confidence scores
+                  <select id="calibration-fraction">
+                    <option value="0">No</option>
+                    <option value="0.1">With 10% of epochs</option>
+                    <option value="0.15" selected>With 15% of epochs</option>
+                    <option value="0.2">With 20% of epochs</option>
+                    <option value="0.3">With 30% of epochs</option>
+                    <option value="0.4">With 40% of epochs</option>
+                    <option value="0.5">With 50% of epochs</option>
+                  </select>
+                  <small>These epochs aren’t used for training</small>
+                </label>
+              </details>
+              <div class="start">
+                <button type="button" class="primary" id="start-training">Train</button>
+                <div>
+                  <p id="training-blocked" role="status"></p>
+                  <p id="training-warning" class="notice" role="status" hidden></p>
+                </div>
+              </div>
+              <section id="training-result" aria-labelledby="training-result-title" hidden>
+                <h2 id="training-result-title" tabindex="-1">Your model is ready</h2>
+                <p id="training-summary"></p>
+                <div id="training-agreement">
+                  <p>
+                    Some epochs were set aside instead of being used for training. This is how often the model
+                    agreed with your labels in those epochs:
+                  </p>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Brain state</th>
+                        <th scope="col">Agreement</th>
+                        <th scope="col">Epochs</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                  <p>
+                    This is probably optimistic, because these epochs came from the same recordings. The best
+                    test is to score a recording that wasn’t used for training.
+                  </p>
+                </div>
+                <div class="buttons">
+                  <button type="button" id="save-model" class="primary">Save model</button>
+                </div>
+                <p class="hosted-only">
+                  To use the model, save it, go back, and open a recording. Then, click “Score
+                  automatically” and choose this model file. It also works in the desktop app.
+                </p>
+                <p id="use-default-model" class="local-only">
+                  To use the model, save it, and then choose this file as the model for automatic
+                  scoring.
+                </p>
+                <p id="use-real-time-model" class="local-only" hidden>
+                  This model is for real-time scoring, so it can’t score recordings here. To use it in
+                  your own code, save it, and then start from
+                  <a
+                    href="https://github.com/zekebarger/AccuSleePy/blob/main/accusleepy/real_time_scoring_example.py"
+                    >this example</a
+                  >.
+                </p>
+              </section>
+            </div>
+          </fieldset>
+          <!-- These still work while something is happening. See message-log.ts. -->
+          <section id="messages" aria-labelledby="messages-title">
+            <h2 id="messages-title">Messages</h2>
+            <div id="message-log" role="log" tabindex="0" aria-labelledby="messages-title"></div>
+            <div id="workspace-progress" hidden>
+              <span role="status"></span>
+              <progress max="1" aria-label="Progress"></progress>
+              <button type="button" id="cancel-action">Cancel</button>
+              <small class="hosted-only">
+                Keep this tab visible. Training can be much slower if you switch to another one.
+              </small>
+            </div>
+          </section>
         </div>
-        <p id="training-error" role="alert" class="error" hidden></p>
       </form>
-      <section id="training-result" aria-labelledby="training-result-title" hidden>
-        <h2 id="training-result-title" tabindex="-1">Your model is ready</h2>
-        <p id="training-summary"></p>
-        <ul id="training-problems"></ul>
-        <div id="training-agreement">
-          <p>
-            Some epochs were set aside instead of being used for training. This is how often the model
-            agreed with your labels in those epochs:
-          </p>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Brain state</th>
-                <th scope="col">Agreement</th>
-                <th scope="col">Epochs</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-          <p>
-            This is probably optimistic, because these epochs came from the same recordings. The best
-            test is to score a recording that wasn’t used for training.
-          </p>
-        </div>
-        <div class="buttons">
-          <button type="button" id="save-model" class="primary">Save model</button>
-          <span id="model-save-status" role="status"></span>
-        </div>
-        <p>
-          To use the model, save it, go back, and open a recording. Then, click “Score automatically”
-          and choose this model file. It also works in the desktop app.
-        </p>
-      </section>
     </main>
 
     <main id="scoring" hidden>
@@ -273,7 +469,7 @@
           <button type="button" id="redo" data-action="redo">Redo</button>
           <button type="button" id="open-automatic">Score automatically</button>
           <button type="button" popovertarget="options">Options</button>
-          <button type="button" data-guide>Guide</button>
+          <button type="button" data-guide="scoring-guide">Guide</button>
           <button type="button" id="save" class="primary" data-action="save">Save labels</button>
         </span>
       </header>
@@ -452,9 +648,10 @@
       </div>
     </dialog>
 
-    <dialog id="confirm-training" aria-labelledby="confirm-training-title">
-      <h2 id="confirm-training-title"></h2>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
       <p></p>
+      <ul></ul>
       <div class="buttons">
         <button type="button" class="primary"></button>
         <button type="button"></button>
@@ -540,58 +737,147 @@
             Import… <input id="import-settings" type="file" accept=".json" class="visually-hidden" />
           </label>
           <button type="button" id="export-settings">Export</button>
-          <button type="button" id="reset-settings">Use defaults</button>
+          <button type="button" id="reset-settings">Use defaults for all settings</button>
         </div>
-        <h3>Brain states</h3>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Use</th>
-              <th scope="col">Key</th>
-              <th scope="col">Name</th>
-              <th scope="col">Scored</th>
-              <th scope="col">Frequency</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-          <tfoot>
-            <tr>
-              <td colspan="4">Total (must be 1)</td>
-              <td id="frequency-total"></td>
-            </tr>
-          </tfoot>
-        </table>
-        <h3>EMG filter</h3>
-        <div class="row">
-          <label>Lower cutoff (Hz) <input id="filter-lower" type="number" step="any" /></label>
-          <label>Upper cutoff (Hz) <input id="filter-upper" type="number" step="any" /></label>
-          <label>Order <input id="filter-order" type="number" min="1" max="10" /></label>
+        <div id="settings-groups">
+          <ul role="listbox" tabindex="0" aria-label="Groups of settings" autofocus>
+            <li role="option" id="settings-general-item" data-group="general">General</li>
+            <li role="option" id="settings-states-item" data-group="states">Brain states</li>
+            <li role="option" id="settings-filter-item" data-group="filter">EMG filter</li>
+            <li role="option" id="settings-scoring-item" data-group="scoring">Automatic scoring</li>
+            <li role="option" id="settings-training-item" data-group="training">Training</li>
+            <li role="option" id="settings-updates-item" data-group="updates" class="local-only">
+              Updates
+            </li>
+          </ul>
+          <div>
+            <section id="settings-general" aria-labelledby="settings-general-title">
+              <h3 id="settings-general-title">General</h3>
+              <!-- This isn't in config.json, so it changes right away. See theme.ts. -->
+              <div class="theme-setting local-only">
+                <span>Theme</span>
+                <button type="button" class="theme" role="switch" aria-label="Dark mode">
+                  <svg viewBox="0 0 52 26" aria-hidden="true">
+                    <circle cx="13" cy="13" r="3.2" />
+                    <path
+                      class="rays"
+                      d="M13 8V6.5M13 18v1.5M8 13H6.5M18 13h1.5M9.5 9.5 8.4 8.4M16.5 16.5l1.1 1.1M9.5 16.5l-1.1 1.1M16.5 9.5l1.1-1.1"
+                    />
+                    <path d="M38 8.1A5 5 0 1 0 43.9 14 4.4 4.4 0 0 1 38 8.1z" />
+                    <circle class="knob" cx="13" cy="13" r="8.2" />
+                  </svg>
+                </button>
+              </div>
+              <p>These are the defaults. You can change them when you open or score a recording.</p>
+              <div class="row">
+                <label>
+                  Epoch length (sec) <input id="default-epoch-length" type="number" step="any" />
+                </label>
+                <label>
+                  Epochs in lower plots
+                  <input id="default-epochs-shown" type="number" min="3" step="2" />
+                </label>
+              </div>
+              <label>
+                <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after
+                labeling one
+              </label>
+            </section>
+            <section id="settings-states" aria-labelledby="settings-states-title" hidden>
+              <h3 id="settings-states-title">Brain states</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Use</th>
+                    <th scope="col">Key</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Scored</th>
+                    <th scope="col">Frequency</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="4">Total (must be 1)</td>
+                    <td id="frequency-total"></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </section>
+            <section id="settings-filter" aria-labelledby="settings-filter-title" hidden>
+              <h3 id="settings-filter-title">EMG filter</h3>
+              <div class="row">
+                <label>
+                  Lower cutoff (Hz) <input id="filter-lower" type="number" step="any" />
+                </label>
+                <label>
+                  Upper cutoff (Hz) <input id="filter-upper" type="number" step="any" />
+                </label>
+                <label>Order <input id="filter-order" type="number" min="1" max="10" /></label>
+              </div>
+            </section>
+            <section id="settings-scoring" aria-labelledby="settings-scoring-title" hidden>
+              <h3 id="settings-scoring-title">Automatic scoring</h3>
+              <p>These are the defaults. You can change them each time you score.</p>
+              <div class="row">
+                <label>
+                  Minimum bout length (sec)
+                  <input id="default-min-bout-length" type="number" min="0" step="any" />
+                </label>
+              </div>
+              <div>
+                <label>
+                  <input id="default-only-undefined" type="checkbox" /> Only overwrite undefined
+                  epochs
+                </label>
+              </div>
+              <div>
+                <label>
+                  <input id="default-include-confidence" type="checkbox" /> Include confidence scores
+                </label>
+              </div>
+            </section>
+            <section id="settings-training" aria-labelledby="settings-training-title" hidden>
+              <h3 id="settings-training-title">Training</h3>
+              <div class="row">
+                <label>Batch size <input id="batch-size" type="number" min="1" max="9999" /></label>
+                <label>
+                  Learning rate <input id="learning-rate" type="number" min="0" step="any" />
+                </label>
+                <label>
+                  Momentum <input id="momentum" type="number" min="0" max="1" step="any" />
+                </label>
+                <label>Training epochs <input id="training-epochs" type="number" min="1" /></label>
+              </div>
+            </section>
+            <section
+              id="settings-updates"
+              class="local-only"
+              aria-labelledby="settings-updates-title"
+              hidden
+            >
+              <h3 id="settings-updates-title">Updates</h3>
+              <p id="installed-version"></p>
+              <label>
+                <input id="check-for-updates" type="checkbox" /> Check for a new version each time
+                AccuSleePy starts
+              </label>
+              <button type="button" id="check-now">Check now</button>
+              <p id="update-status" role="status"></p>
+            </section>
+          </div>
         </div>
-        <h3>Defaults</h3>
-        <div class="row">
-          <label>
-            Epoch length (sec) <input id="default-epoch-length" type="number" step="any" />
-          </label>
-          <label>
-            Epochs in lower plots <input id="default-epochs-shown" type="number" min="3" step="2" />
-          </label>
-        </div>
-        <label>
-          <input id="default-autoscroll" type="checkbox" /> Move to the next epoch after labeling one
-        </label>
       </form>
     </dialog>
 
-    <dialog id="guide" aria-labelledby="guide-title">
+    <dialog id="guide" class="guide" aria-labelledby="guide-title">
       <header>
         <h2 id="guide-title">Guide</h2>
-        <button type="button" id="close-guide">Close</button>
+        <button type="button" data-close-guide>Close</button>
       </header>
-      <h3>Your data stays on your computer</h3>
       <p>
-        Recordings and labels are processed inside this page. They’re never uploaded, and there is no
-        account or tracking. Your settings and any unsaved labels are stored in this browser, on this
-        computer.
+        The screen for scoring a recording manually has its own guide, which includes the keyboard
+        shortcuts. To see it, open a recording and click <strong>Guide</strong>.
       </p>
 
       <h3>Opening a recording</h3>
@@ -605,13 +891,17 @@
           Their sampling rates come from the file, and can be different. Files with gaps in them
           aren’t supported. Labels are saved to a separate CSV file, and the EDF file never changes. If it already
           contains labels or other annotations, they aren’t imported.
-          The desktop app can’t open EDF files.
         </li>
         <li>
           To continue from existing labels, also choose a label file. This is a CSV file with one row
           per epoch and a <code>brain_state</code> column. Undefined epochs are −1. It can also have a
-          <code>confidence_score</code> column. Files from the desktop app work here, and files saved
-          here work in the desktop app.
+          <code>confidence_score</code> column.
+          <span class="hosted-only">
+            Files from the desktop app work here, and files saved here work in the desktop app.
+          </span>
+          <span class="local-only">
+            Files from accusleep.info and older versions of AccuSleePy work too.
+          </span>
         </li>
         <li>
           The sampling rate and epoch length must be the ones used to create the label file, if there
@@ -620,6 +910,195 @@
         <li>If your brain states aren’t REM, wake, and NREM, change them in the settings first.</li>
       </ul>
 
+      <div class="local-only">
+        <h3 id="guide-list">The list of recordings</h3>
+        <p>
+          The first screen has a list of recordings. Click <strong>Add</strong> to add one, and then choose
+          its files. Select a recording to see its details, which you can change:
+        </p>
+        <ul>
+          <li>
+            <strong>Recording file:</strong> choose the file with the EEG and EMG. You can also drop files
+            anywhere on the window. If you drop several recordings, they’re all added to the list.
+          </li>
+          <li>
+            <strong>Sampling rate:</strong> this is the same as the default, unless you change it. EDF
+            files have menus for choosing the EEG and EMG channels instead.
+          </li>
+          <li>
+            <strong>Labels:</strong> choose a label file, or click <strong>New file</strong> to decide
+            where new labels will be saved. If you score a recording manually without choosing a file,
+            you can choose one when you save, and it’s added to the list.
+          </li>
+          <li>
+            <strong>Calibration:</strong> choose a calibration file for scoring the recording
+            automatically, or click <strong>New file</strong> to create one from its labels. If you
+            create one after opening the recording, it’s added to the list.
+          </li>
+        </ul>
+        <p>
+          Click <strong>Score manually</strong> to open the recording. The buttons at the bottom of the
+          screen use every recording in the list. If something is wrong with the files you chose, select
+          the recording to see what it is.
+        </p>
+        <p>
+          The list is lost when you close the window, so save it if you want to use it again. For example,
+          you could save a list of the recordings that you used to train a model. Lists from older versions
+          of AccuSleePy work too. They contain the locations of your files, so they stop working if you
+          move those. They include the channels you chose in EDF files, but not the epoch length or the
+          model.
+        </p>
+
+        <h3 id="guide-batch">Scoring multiple recordings</h3>
+        <p>
+          You can score every recording in the list at once, using the same model and epoch length for all
+          of them. There are trained models for epoch lengths of 2.5, 4, 5, and 10 seconds, with REM, wake,
+          and NREM as the brain states. You can also use a model that you trained.
+        </p>
+        <ol>
+          <li>
+            Create a calibration file for each subject, which adjusts for differences between subjects
+            and recording equipment. Open one of its recordings, label at least a few minutes of each
+            brain state, and save the labels. Then go back to the list, and click
+            <strong>New file</strong> next to Calibration.
+          </li>
+          <li>
+            Choose a calibration file and a label file for each recording. The
+            labels will be saved to that file. If it already exists, it will be replaced, but you can
+            choose to only overwrite undefined epochs.
+          </li>
+          <li>
+            Click <strong>Score</strong>. You’ll see which files would be replaced before anything
+            happens. Each label file is saved as soon as it’s ready. Recordings that can’t be scored
+            are skipped, and the messages explain why.
+          </li>
+          <li>Open the recordings to check their labels.</li>
+        </ol>
+        <p>
+          Any bout shorter than the minimum length is changed to match the epochs around it, if they’re
+          the same on both sides. If you only overwrite undefined epochs, this never changes the labels
+          you already had.
+        </p>
+        <p>
+          To learn how the model and calibration work, see
+          <a href="https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0224642"
+            >our paper</a
+          >. If you use AccuSleePy in your research, please cite it.
+        </p>
+      </div>
+
+      <h3 id="guide-training">Training a model</h3>
+      <p>
+        You can train your own model if the included ones don’t work well for your recordings, or if
+        you use a different epoch length or different brain states.
+      </p>
+      <ol>
+        <li>
+          <span class="hosted-only">Click <strong>Train a model</strong> on the start page.</span>
+          For each recording, click <strong>Add</strong>, and then choose the recording file and its label
+          file. Every recording needs at least 3
+          epochs of each brain state that’s scored, but many more are better. Use recordings from several
+          subjects, so that the model works for new ones. If a recording’s sampling rate is
+          different from the others, change it after selecting the recording.
+        </li>
+        <li>
+          Use labels that you’ve checked. If they came from a model, the new one will learn its mistakes.
+        </li>
+        <li>
+          Click <strong>Train</strong>. If you can’t, the recordings with problems are listed next to
+          the button. Select one to see why, and then fix or remove it. Training can take several minutes.
+          <span class="hosted-only">
+            Keep the tab visible, since some browsers slow down the ones that you can’t see. If you want
+            to do something else, move it to its own window, and don’t cover it completely.
+          </span>
+          Some problems are only found after it starts. Those recordings are left out, and the messages
+          explain why.
+        </li>
+        <li>
+          Save the model.
+          <span class="hosted-only">
+            It’s one file, which works here and in the desktop app. It isn’t kept in this browser.
+          </span>
+        </li>
+      </ol>
+      <p>
+        The model sees several epochs at once. You can choose how many before training it, and about 30
+        seconds of data is usually enough. The settings have other options, like the learning rate.
+        <span class="hosted-only">To train a model for real-time scoring, use the desktop app.</span>
+      </p>
+      <p class="local-only">
+        You can also train a model for real-time scoring, like for closed-loop experiments. These models
+        only use the current epoch and the ones before it. They can’t score recordings in this window, so
+        you’ll need to write your own code. There’s
+        <a
+          href="https://github.com/zekebarger/AccuSleePy/blob/main/accusleepy/real_time_scoring_example.py"
+          >an example</a
+        >
+        to start from.
+      </p>
+
+      <h3>Changing the settings</h3>
+      <p>
+        Choose a group of settings from the list. Saving, importing, exporting, and using the defaults
+        apply to every group, not only the one you’re looking at.
+        <span class="local-only">
+          The theme is separate from these. It changes as soon as you click it.
+        </span>
+      </p>
+      <p>In the “Brain states” group, each one has:</p>
+      <ul>
+        <li>
+          <strong>Key:</strong> what you press to label an epoch, and the number in label files
+        </li>
+        <li>
+          <strong>Scored:</strong> whether models should give epochs this label. Turn this off for
+          labels that aren’t really brain states, like one for artifacts.
+        </li>
+        <li>
+          <strong>Frequency:</strong> about how much of the time a subject spends in this state, from 0
+          to 1. This is used for automatic scoring, and doesn’t have to be very accurate.
+        </li>
+      </ul>
+      <p>
+        The EMG filter is applied before calculating EMG power. If you change it or the brain states,
+        your existing models and calibration files might not work as expected, so you’ll probably want
+        to create new ones.
+      </p>
+
+      <div class="hosted-only">
+        <h3>Using settings from the desktop app</h3>
+        <p>
+          Export the settings in the desktop app, and import that file here. You can also import
+          <code>config.json</code>, which is where the desktop app keeps them:
+        </p>
+        <ul>
+          <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
+          <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
+          <li>Linux: <code>~/.config/accusleepy</code></li>
+        </ul>
+
+        <h3>Browsers</h3>
+        <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
+      </div>
+
+      <h3>Your data stays on your computer</h3>
+      <p class="hosted-only">
+        Recordings and labels are processed inside this page. They’re never uploaded, and there is no
+        account or tracking. Your settings and any unsaved labels are stored in this browser, on this
+        computer.
+      </p>
+      <p class="local-only">
+        When AccuSleePy starts, it checks <a href="https://pypi.org/project/accusleepy/">PyPI</a> for a
+        new version. This doesn’t send any information about you or your recordings, and nothing is
+        installed automatically. You can turn it off in the “Updates” group in the settings.
+      </p>
+    </dialog>
+
+    <dialog id="scoring-guide" class="guide" aria-labelledby="scoring-guide-title">
+      <header>
+        <h2 id="scoring-guide-title">Manual scoring guide</h2>
+        <button type="button" data-close-guide>Close</button>
+      </header>
       <h3>Reading the plots</h3>
       <p>
         The upper plots show the whole recording: brain states, the EEG spectrogram, and EMG power.
@@ -632,73 +1111,6 @@
         least certain epochs are red. Point at them to see a score. If there are multiple epochs at
         that position, it’s the lowest one. The scores describe the original labels, so they don’t change
         when you edit a label.
-      </p>
-
-      <h3>Scoring automatically</h3>
-      <p>
-        A classification model can label the recording for you. This also happens on your computer.
-      </p>
-      <ol>
-        <li>
-          Label at least a few minutes of each brain state. These labels are used for calibration,
-          which adjusts for differences between subjects and recording equipment. More labels can
-          improve the accuracy.
-        </li>
-        <li>
-          Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
-          2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
-          model that you trained here or with the desktop app.
-        </li>
-        <li>
-          Check the results, starting with the epochs that have low confidence scores. If you don’t
-          like them, you can undo all of the changes at once.
-        </li>
-      </ol>
-      <p>
-        If you have other recordings of the same subject, made with the same equipment and epoch
-        length, save the calibration file and use it for those too. Then, you don’t have to label any
-        of their epochs first. Calibration files also work in the desktop app.
-      </p>
-      <p>
-        The new labels replace your existing ones, unless you choose to only overwrite undefined
-        epochs. Next, any bout shorter than the minimum length is changed to match the epochs around
-        it, if they’re the same on both sides. This can affect labels that you added.
-      </p>
-
-      <h3 id="guide-training">Training a model</h3>
-      <p>
-        You can train your own model if the included ones don’t work well for your recordings, or if
-        you use a different epoch length or different brain states. Click
-        <strong>Train a model</strong> on the start page.
-      </p>
-      <ol>
-        <li>
-          Add recordings, and a label file for each one. Every recording needs at least 3 epochs of
-          each brain state that’s scored, but many more are better. Use recordings from several
-          subjects, so that the model works for new ones.
-        </li>
-        <li>
-          Check the table. Label files are chosen automatically if they’re named like
-          <code>mouse_labels.csv</code> for a recording named <code>mouse.csv</code>, or if a folder
-          contains only one recording and one label file. When you choose a file yourself, the
-          file with the same name is chosen for other recordings that don’t have labels yet, unless
-          there are several recordings in the same folder.
-        </li>
-        <li>
-          Click <strong>Train</strong>. This can take several minutes. Keep the tab visible, since
-          some browsers slow down the ones that you can’t see. If you want to do something else, move
-          it to its own window, and don’t cover it completely. Recordings that can’t be used are left
-          out, and you’ll see why.
-        </li>
-        <li>
-          Save the model. It’s one file, which works here and in the desktop app. It isn’t kept in
-          this browser.
-        </li>
-      </ol>
-      <p>
-        The other settings for training, like the learning rate, can be changed by importing a
-        settings file from the desktop app. To train a model for real-time scoring, use the desktop
-        app.
       </p>
 
       <h3>Shortcuts</h3>
@@ -763,59 +1175,71 @@
         Higher frequencies have much less power, so they’re easier to see if you also use a log scale.
       </p>
 
-      <h3>Saving</h3>
+      <h3>Scoring automatically</h3>
       <p>
+        A classification model can label the recording for you. This also happens on your computer.
+      </p>
+      <ol>
+        <li>
+          Label at least a few minutes of each brain state. These labels are used for calibration,
+          which adjusts for differences between subjects and recording equipment. More labels can
+          improve the accuracy.
+        </li>
+        <li>
+          Click <strong>Score automatically</strong>. There are trained models for epoch lengths of
+          2.5, 4, 5, and 10 seconds, with REM, wake, and NREM as the brain states. You can also open a
+          model that you trained<span class="hosted-only"> here or with the desktop app</span>.
+        </li>
+        <li>
+          Check the results, starting with the epochs that have low confidence scores. If you don’t
+          like them, you can undo all of the changes at once.
+        </li>
+      </ol>
+      <p>
+        If you have other recordings of the same subject, made with the same equipment and epoch
+        length, save the calibration file and use it for those too. Then, you don’t have to label any
+        of their epochs first.
+        <span class="hosted-only">Calibration files also work in the desktop app.</span>
+      </p>
+      <p>
+        The new labels replace your existing ones, unless you choose to only overwrite undefined
+        epochs. Next, any bout shorter than the minimum length is changed to match the epochs around
+        it, if they’re the same on both sides. If you only overwrite undefined epochs, this never
+        changes the labels you already had, so some of those bouts can still be short.
+      </p>
+
+      <h3>Saving</h3>
+      <div class="local-only">
+        <p>
+          Labels are saved to the label file that you chose. If you didn’t choose one, you’ll be asked
+          where to save them the first time. You’ll also be asked if that file has other columns, since
+          replacing it would delete them.
+        </p>
+        <p>
+          If the window closes before you save, open the same recording again, and you can restore your
+          labels.
+        </p>
+      </div>
+      <p class="hosted-only">
         In <strong>Chrome and Edge</strong>, you choose a file the first time you save. After that,
         saving updates the same file.
       </p>
-      <p>
+      <p class="hosted-only">
         <strong>Firefox and Safari</strong> don’t let pages change files, so you export your labels
         instead. Each time, a new copy appears in your downloads folder, and the file you opened stays
         the same. Extra copies have names like <code>labels (1).csv</code>, so check which is the
         newest. To replace the old file instead, ask your browser to let you choose where downloads go:
       </p>
-      <ul>
+      <ul class="hosted-only">
         <li>
           Firefox: in Settings, General, Downloads, choose “Always ask you where to save files”
         </li>
         <li>Safari: in Settings, General, set “File download location” to “Ask for each download”</li>
       </ul>
-      <p>
+      <p class="hosted-only">
         If the page closes before you save, or you cancel an export by accident, open the same
         recording in the same browser, and you can restore your labels.
       </p>
-
-      <h3>Changing the settings</h3>
-      <p>Each brain state has:</p>
-      <ul>
-        <li>
-          <strong>Key:</strong> what you press to label an epoch, and the number in label files
-        </li>
-        <li>
-          <strong>Scored:</strong> whether models should give epochs this label. Turn this off for
-          labels that aren’t really brain states, like one for artifacts.
-        </li>
-        <li>
-          <strong>Frequency:</strong> about how much of the time a subject spends in this state, from 0
-          to 1. This is used for automatic scoring, and doesn’t have to be very accurate.
-        </li>
-      </ul>
-      <p>
-        The EMG filter is applied before calculating EMG power. If you change it or the brain states,
-        your existing models and calibration files might not work as expected, so you’ll probably want
-        to create new ones.
-      </p>
-
-      <h3>Using settings from the desktop app</h3>
-      <p>Import <code>config.json</code> in the settings. The desktop app keeps it here:</p>
-      <ul>
-        <li>Windows: <code>%LOCALAPPDATA%\accusleepy\accusleepy</code></li>
-        <li>macOS: <code>~/Library/Application Support/accusleepy</code></li>
-        <li>Linux: <code>~/.config/accusleepy</code></li>
-      </ul>
-
-      <h3>Browsers</h3>
-      <p>Use a current version of Chrome, Edge, Firefox, or Safari on a computer.</p>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

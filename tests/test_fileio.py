@@ -26,7 +26,7 @@ from accusleepy.fileio import (
 def test_load_config(tmp_path, monkeypatch):
     """Test the configuration file loads successfully, copying default to user dir"""
     user_config = str(tmp_path / "config.json")
-    monkeypatch.setattr("accusleepy.fileio._get_user_config_path", lambda: user_config)
+    monkeypatch.setattr("accusleepy.fileio.get_user_config_path", lambda: user_config)
 
     # User config doesn't exist yet — load_config should copy the default
     assert not os.path.exists(user_config)
@@ -206,6 +206,31 @@ def test_load_recording_list(tmp_path):
     assert result[1].recording_file == "/path/to/rec2.csv"
     assert result[1].sampling_rate == 256
     assert result[1].name == 2
+
+
+def test_load_recording_list_unknown_fields(tmp_path):
+    """Lists from newer versions can have fields that don't exist yet"""
+    json_filename = str(tmp_path / "recordings.json")
+    row = {"recording_file": "a.edf", "eeg_channel": "EEG 1", "new_field": 1}
+    with open(json_filename, "w") as f:
+        json.dump({c.RECORDING_LIST_NAME: [row], "other": 2}, f)
+    expected = [Recording(recording_file="a.edf", eeg_channel="EEG 1")]
+    assert load_recording_list(json_filename) == expected
+
+
+def test_recording_list_channels(tmp_path):
+    """Channels are only in the file if there are any, so older versions can open it"""
+    json_filename = str(tmp_path / "recordings.json")
+    recordings = [
+        Recording(1, "a.csv", sampling_rate=512),
+        Recording(2, "b.edf", eeg_channel="EEG 1", emg_channel="EMG"),
+    ]
+    save_recording_list(json_filename, recordings)
+    assert load_recording_list(json_filename) == recordings
+    with open(json_filename) as f:
+        first, second = json.load(f)[c.RECORDING_LIST_NAME]
+    assert "eeg_channel" not in first
+    assert second["eeg_channel"] == "EEG 1"
 
 
 def test_save_recording_list(tmp_path):

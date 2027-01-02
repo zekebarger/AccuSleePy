@@ -230,6 +230,9 @@ def finalize_labels(
 ) -> np.ndarray:
     """Combine a model's labels with existing ones, and remove short bouts
 
+    If only undefined epochs are overwritten, then removing short bouts doesn't
+    change any of the other existing labels either.
+
     :param labels: brain state labels from interpret_model_output()
     :param existing_labels: labels the recording already had, if any
     :param only_overwrite_undefined: only overwrite epochs labeled as undefined
@@ -237,10 +240,13 @@ def finalize_labels(
     :param min_bout_length: minimum bout length, in seconds
     :return: updated brain state labels
     """
+    keep = None
     if existing_labels is not None and only_overwrite_undefined:
-        labels = np.where(existing_labels != UNDEFINED_LABEL, existing_labels, labels)
+        keep = existing_labels != UNDEFINED_LABEL
+        labels = np.where(keep, existing_labels, labels)
     return enforce_min_bout_length(
         labels=labels,
         epoch_length=epoch_length,
         min_bout_length=min_bout_length,
+        keep=keep,
     )

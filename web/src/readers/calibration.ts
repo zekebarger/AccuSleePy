@@ -1,7 +1,7 @@
 import type { Calibration } from '../worker/protocol'
 import { concatenate, readCsv } from './csv'
 
-const MEAN_COLUMN = 'mixture_mean'
+export const MEAN_COLUMN = 'mixture_mean'
 const SD_COLUMN = 'mixture_sd'
 
 /** Read a calibration file. This doesn't validate the values. */

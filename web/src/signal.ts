@@ -96,7 +96,7 @@ export interface DisplayScale {
 }
 
 const HISTOGRAM_BINS = 4096
-/** Same heuristics as transform_eeg_emg() in the desktop app */
+// chosen so that artifacts don't make the rest of the signal too small
 const SCALE_PERCENTILE = 0.98
 const SCALE_MARGIN = 2.2
 

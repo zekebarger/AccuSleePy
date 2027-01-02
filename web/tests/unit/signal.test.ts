@@ -57,8 +57,7 @@ describe('ChunkedSignal', () => {
 })
 
 describe('getDisplayScale', () => {
-  it('matches the desktop app', () => {
-    // see transform_eeg_emg() in accusleepy/gui/manual_scoring.py
+  it('uses the mean and a percentile', () => {
     const values = Float32Array.from({ length: 10_000 }, (_, i) => 50 + ((i * 7919) % 10_000) / 100)
     values[5] = 1e5 // an artifact shouldn't make the result less precise
     const signal = new ChunkedSignal()

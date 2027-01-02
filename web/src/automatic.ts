@@ -1,11 +1,12 @@
 // The dialog for scoring a recording automatically
+import type { AppFile, AppTaskRunner, Backend } from './backend'
 import type { Config } from './config'
 import { getElement, openDialog } from './dom'
-import { checkModel, getIncludedModelPath, INCLUDED_EPOCH_LENGTHS } from './model'
+import type { LocalFile } from './local/server'
+import { checkModel, INCLUDED_EPOCH_LENGTHS } from './model'
 import { formatCalibration } from './readers/calibration'
 import { countLabels, describeCounts } from './readers/labels'
 import { download } from './save'
-import type { TaskRunner } from './worker/client'
 import type { Calibration } from './worker/protocol'
 
 export interface AutomaticScores {
@@ -25,7 +26,7 @@ interface OpenedModel {
 }
 
 interface ModelRequest {
-  source: File | 'included'
+  source: AppFile | 'included'
   promise: Promise<OpenedModel>
   failed: boolean
 }
@@ -38,25 +39,15 @@ interface RecordingInfo {
   config: Config
   /** get the current labels */
   getLabels: () => Int8Array
+  /** called after the user saves a calibration file, if we know where it is */
+  onCalibrationSaved: (file: LocalFile) => void
 }
 
 const isChecked = (id: string) => getElement<HTMLInputElement>(id).checked
 
-async function fetchIncludedModel(epochLength: number): Promise<Blob> {
-  try {
-    const response = await fetch(new URL(getIncludedModelPath(epochLength), document.baseURI))
-    if (!response.ok) throw new Error(`HTTP status ${response.status}`)
-    return await response.blob()
-  } catch (error) {
-    throw new Error(
-      "The included model couldn't be downloaded. Check your internet connection and try again.",
-      { cause: error },
-    )
-  }
-}
-
 export class AutomaticScoringDialog {
-  readonly #tasks: TaskRunner
+  readonly #backend: Backend
+  readonly #tasks: AppTaskRunner
   readonly #recording: RecordingInfo
   readonly #onScored: (scores: AutomaticScores) => void
   readonly #dialog = getElement<HTMLDialogElement>('automatic')
@@ -74,11 +65,12 @@ export class AutomaticScoringDialog {
   #run = 0
 
   constructor(
-    tasks: TaskRunner,
+    backend: Backend,
     recording: RecordingInfo,
     onScored: (scores: AutomaticScores) => void,
   ) {
-    this.#tasks = tasks
+    this.#backend = backend
+    this.#tasks = backend.tasks
     this.#recording = recording
     this.#onScored = onScored
     const { config, epochLength } = recording
@@ -163,8 +155,8 @@ export class AutomaticScoringDialog {
 
   /** Get the selected model, opening it if necessary. */
   #getModel(): Promise<OpenedModel> {
-    const source: File | 'included' | undefined = isChecked('use-model-file')
-      ? this.#modelFile.files?.[0]
+    const source: AppFile | 'included' | undefined = isChecked('use-model-file')
+      ? this.#backend.getFile(this.#modelFile)
       : 'included'
     if (!source) return Promise.reject(new Error('Choose a model file'))
     // if it failed, try again, since that might have been a network problem
@@ -178,9 +170,9 @@ export class AutomaticScoringDialog {
     return promise
   }
 
-  async #openModel(source: File | 'included'): Promise<OpenedModel> {
+  async #openModel(source: AppFile | 'included'): Promise<OpenedModel> {
     const { epochLength, config } = this.#recording
-    const file = source === 'included' ? await fetchIncludedModel(epochLength) : source
+    const file = source === 'included' ? await this.#backend.getIncludedModel(epochLength) : source
     const { id, info } = await this.#tasks.run('open-model', file)
     return { id, warning: checkModel(info, epochLength, config.brain_states) }
   }
@@ -189,7 +181,7 @@ export class AutomaticScoringDialog {
     if (isChecked('use-labels')) {
       return this.#tasks.run('create-calibration', this.#recording.getLabels())
     }
-    const file = this.#calibrationFile.files?.[0]
+    const file = this.#backend.getFile(this.#calibrationFile)
     if (!file) throw new Error('Choose a calibration file')
     return this.#tasks.run('open-calibration', file).catch((error) => {
       throw new Error(`${file.name}: ${error.message}`, { cause: error })
@@ -200,7 +192,9 @@ export class AutomaticScoringDialog {
     this.#error.hidden = true
     try {
       const contents = formatCalibration(await this.#getCalibration())
-      download(contents, `${this.#recording.name}_calibration.csv`, 'text/csv')
+      const name = `${this.#recording.name}_calibration.csv`
+      const saved = await download(contents, name, 'text/csv')
+      if (saved?.file) this.#recording.onCalibrationSaved(saved.file)
     } catch (error) {
       this.#showError(error)
     }

@@ -4,7 +4,7 @@ import { UpdateTimer } from './performance'
 import { Detail } from './plots/detail'
 import { Overview } from './plots/overview'
 import type { RecoveryStore } from './recovery'
-import { canOverwriteFiles, LabelSaver } from './save'
+import { canOverwriteFiles, type LabelSaver } from './save'
 import { type Command, getCommand } from './shortcuts'
 import { type Direction, type EpochRange, ScoringState } from './state'
 import { onThemeChange } from './theme'
@@ -64,7 +64,7 @@ export class ScoringScreen {
   constructor(
     recording: PreparedRecording,
     config: Config,
-    labelFilename: string,
+    saver: LabelSaver,
     recovery: RecoveryStore,
   ) {
     const { brain_states: brainStates } = config
@@ -72,7 +72,7 @@ export class ScoringScreen {
     this.state.autoscroll = config.autoscroll_state
     this.#names = new Map(brainStates.map(({ name, digit }) => [digit, name]))
     this.#names.set(UNDEFINED_LABEL, 'Undefined')
-    this.#saver = new LabelSaver(labelFilename)
+    this.#saver = saver
     this.#recovery = recovery
     const overview = getElement<HTMLCanvasElement>('overview')
     const brightnessControls = getElement('spectrogram-controls')

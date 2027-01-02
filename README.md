@@ -5,7 +5,7 @@
 
 ## Description
 
-AccuSleePy is set of graphical user interfaces for scoring rodent sleep
+AccuSleePy is a graphical user interface for scoring rodent sleep
 using EEG and EMG recordings.
 It offers the following improvements over the MATLAB version (AccuSleep):
 
@@ -15,8 +15,9 @@ It offers the following improvements over the MATLAB version (AccuSleep):
       epoch length, number of epochs)
     - Models optimized for real-time scoring can be trained
 - Confidence scores can be saved and visualized
-- Lists of recordings can be imported and exported for repeatable batch processing
-- Undo/redo functionality in the manual scoring interface
+- Lists of recordings can be saved and opened again for repeatable batch processing
+- EDF files can be scored without converting them
+- Labels can be undone and redone during manual scoring
 
 If you use AccuSleep in your research, please cite our
 [publication](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0224642):
@@ -30,37 +31,42 @@ Please contact zekebarger (at) gmail (dot) com with any questions or comments ab
 
 ## Installation
 
-A web version is now available at [accusleep.info](https://accusleep.info). It can score recordings manually or automatically, and train models. If you want to score recordings in batches or train models for real-time scoring, follow the instructions below to install the desktop version.
+A web version is now available at [accusleep.info](https://accusleep.info). It can score recordings manually or automatically, and train models. If you want to score recordings in batches or train models for real-time scoring, follow the instructions below to install the desktop app.
 
 - make sure you have python 3.11, 3.12, 3.13, or 3.14 (but not 3.14.1)
+- on Linux, install the system libraries that the app's window needs. For Ubuntu 24.04:
+    - `sudo apt install python3-venv libxcb-cursor0`
+    - on ARM computers, also run `sudo apt install libsnappy1v5 libminizip1t64`
 - (recommended) create a new virtual environment (using
 [venv](https://docs.python.org/3/library/venv.html),
 [conda](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html),
 etc.)
-- (optional) if you have a CUDA device and want to speed up model training, [install PyTorch](https://pytorch.org/)
 - `pip install accusleepy`
-- (optional) download a classification model from https://osf.io/py5eb/ under /python_format/models/
+
+Classification models for epoch lengths of 2.5, 4, 5, and 10 seconds are included.
 
 There have been issues reported with installing pytorch on M1 Macs. Please contact us if you have trouble with this.
 
 
 ## Usage
 
-`python -m accusleepy` will open the primary interface.
+`python -m accusleepy` will open the app.
+
+To learn how to use it, click "Guide" at the bottom of the window. The screen for scoring a
+recording manually has its own guide. If you don't have any recordings yet, you can try a sample
+recording at [accusleep.info](https://accusleep.info).
 
 Your settings are saved to a platform-specific location
 (e.g., `~/Library/Application Support/accusleepy/config.json` on macOS)
 
-[Guide to the primary interface](accusleepy/gui/text/main_guide.md)
-
-[Guide to the manual scoring interface](accusleepy/gui/text/manual_scoring_guide.md)
-
 ## Developer guide
 If you want to contribute to the project or modify the code for your own use,
-please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
+please consult the [developer guide](docs/developer_guide.md).
 
 ## Changelog
 
+- 1.0.0: New desktop interface, EDF support, built-in classification models,
+    in-app updates. **`accusleepy.gui` was removed.**
 - 0.14.0: Automatic scoring and model training in the web app, more accurate confidence scores, bugfixes
 - 0.13.1: First version of web app, improve memory efficiency, bugfixes
 - 0.13.0: Add support for python 3.14, use cross-platform visual style
@@ -77,11 +83,11 @@ please consult the [developer guide](accusleepy/gui/text/dev_guide.md).
 
 ## Screenshots
 
-Primary interface
-![AccuSleePy primary interface](accusleepy/gui/images/primary_window.png)
+List of recordings
+![A list of recordings, with options for scoring all of them automatically](docs/images/recordings.png)
 
-Manual scoring interface
-![AccuSleePy manual scoring interface](accusleepy/gui/images/viewer_window.png)
+Manual scoring
+![A recording's brain states, EEG spectrogram, EMG power, and signals](docs/images/scoring.png)
 
 ## Acknowledgements
 

@@ -43,8 +43,8 @@ export function checkModel(
   }
   if (model.epochLength !== epochLength) {
     throw new Error(
-      `This model needs an epoch length of ${model.epochLength} seconds, but this recording was ` +
-        `opened with ${epochLength} seconds.`,
+      `This model needs an epoch length of ${model.epochLength} seconds, but the current one is ` +
+        `${epochLength} seconds.`,
     )
   }
   const expected = getScoredNames(model.brainStates)

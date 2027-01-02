@@ -27,6 +27,10 @@
   --primary: light-dark(#2156c4, #2d62d0);
   --primary-hover: light-dark(#1a479f, #2453b5);
 
+  /* the order is reversed in dark mode, since the blue is hard to read there */
+  --logo-front: light-dark(#2e3f96, #f4c344);
+  --logo-back: light-dark(#f4c344, #2e3f96);
+
   --notice-text: light-dark(#6b4500, #f5cf85);
   --notice: light-dark(#fff3d6, #382b10);
   --error-text: light-dark(#8c1233, #ffafc0);
@@ -46,6 +50,33 @@
 
 [hidden] {
   display: none !important;
+}
+
+/* things that don't make sense in the native window */
+[data-local] .hosted-only,
+:root:not([data-local]) .local-only {
+  display: none !important;
+}
+
+/* three copies of the name, each one a bit lower and to the right of the one behind it */
+.logo {
+  display: inline-block;
+  /* make room for the copies behind it */
+  padding: 0.19em 0 0 0.19em;
+  font-size: 28px;
+  font-style: italic;
+  font-weight: bold;
+  line-height: 1.2;
+  color: var(--logo-front);
+  text-shadow:
+    -0.095em -0.095em #82a944,
+    -0.19em -0.19em var(--logo-back);
+}
+
+/* where files would go if the user dropped them now */
+[data-dropping] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
 }
 
 body {
@@ -201,7 +232,7 @@ button.theme {
   margin: 8vh auto 32px;
 }
 
-#start nav {
+main > nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -209,23 +240,23 @@ button.theme {
   margin: 16px 32px;
 }
 
-#start nav > span {
+main > nav > span {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-#start .theme {
+main > nav .theme {
   margin-left: auto;
 }
 
-#start svg.icon {
+main > nav svg.icon {
   fill: currentcolor;
   width: 16px;
   height: 16px;
 }
 
-#welcome {
+.banner {
   position: relative;
   margin-bottom: 16px;
   padding: 16px 48px 16px 20px;
@@ -234,12 +265,12 @@ button.theme {
   background: var(--welcome);
 }
 
-#welcome h2 {
+.banner h2 {
   margin: 0;
   font-size: 16px;
 }
 
-#welcome p {
+.banner p {
   margin: 6px 0 0;
 }
 
@@ -253,14 +284,30 @@ button.dismiss {
   background: none;
 }
 
-#dismiss-welcome {
+.banner .dismiss {
   position: absolute;
   top: 10px;
   right: 10px;
 }
 
-#dismiss-welcome:hover {
+.banner .dismiss:hover {
   background: var(--welcome-hover);
+}
+
+#install-update {
+  margin-top: 10px;
+}
+
+.banner code {
+  display: block;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  background: var(--field);
+  /* Clicking it selects all of it. pywebview prevents text from being selected by default. */
+  -webkit-user-select: all;
+  user-select: all;
 }
 
 #open {
@@ -352,12 +399,12 @@ button.dismiss {
   display: block;
 }
 
-#training {
-  width: min(1040px, calc(100vw - 32px));
-  margin: 24px auto 48px;
+#workspace {
+  width: min(1240px, calc(100vw - 32px));
+  margin: 24px auto 32px;
 }
 
-#training > header {
+#workspace > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -365,79 +412,87 @@ button.dismiss {
   margin-bottom: 16px;
 }
 
-#training h1,
-#training h2 {
+#workspace :is(h1, h2) {
   margin: 0;
   font-size: 20px;
 }
 
-#training h2:focus {
+#workspace :is(form, .banner) h2 {
+  font-size: 16px;
+}
+
+#workspace h2:focus {
   outline: none;
 }
 
-#training form,
-#training-result {
+/* next to the logo, instead of halfway between it and the buttons */
+#version {
+  margin-right: auto;
+  color: var(--muted);
+}
+
+#workspace-form {
   padding: 20px 24px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
 }
 
-#training-result {
-  margin-top: 16px;
-}
-
-#training fieldset {
-  /* otherwise, a wide table would make this wider than the screen */
+#workspace fieldset {
+  /* otherwise, long names would make this wider than the screen */
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-#training fieldset .row {
+#workspace fieldset .row {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;
 }
 
-#training fieldset .row label,
-#training details label {
+#workspace fieldset .row label,
+#workspace details label {
   display: grid;
   justify-items: start;
   gap: 4px;
 }
 
-#training details label {
+[data-local] #workspace fieldset .row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#workspace details label {
   margin: 12px 0;
 }
 
-#training summary {
+#workspace summary {
   width: fit-content;
   cursor: pointer;
 }
 
-#training small,
-#training-empty,
-#training-count,
-#model-save-status {
+#workspace small,
+#recordings-count,
+#training-blocked {
   color: var(--muted);
 }
 
-#training small {
+#workspace small {
   font-size: 12px;
 }
 
-#training details,
-#training-message,
-#training-table,
-#training-progress,
-#training-error {
+#recordings-count {
+  font-weight: 400;
+}
+
+#workspace details {
   margin: 14px 0;
 }
 
-#training input[type="number"],
-#training select {
+#workspace :is(input[type="number"], select) {
   max-width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--control-border);
@@ -447,90 +502,324 @@ button.dismiss {
   background: var(--field);
 }
 
-#training input[type="number"] {
+#workspace input[type="number"] {
   width: 110px;
 }
 
-#training .button {
+#workspace .button {
   position: relative;
 }
 
-#training .button:has(:disabled) {
+#workspace .button:has(:disabled) {
   opacity: 0.55;
   cursor: default;
 }
 
-#clear-training {
-  margin-left: auto;
+/* the list is on the left, and the details of one recording are on the right */
+#recordings {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+  margin: 20px 0;
 }
 
-#training-table {
-  overflow-x: auto;
+#recordings > section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
 }
 
-#training table {
+#recordings p {
+  margin: 0;
+}
+
+[role="listbox"] {
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  list-style: none;
+  background: var(--field);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[role="option"] {
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--divider);
+  cursor: default;
+}
+
+[role="option"]:hover {
+  background: var(--control-hover);
+}
+
+[role="option"][aria-selected="true"] {
+  color: #fff;
+  background: var(--primary);
+}
+
+#recording-list {
+  /* for finding the positions of the items */
+  position: relative;
+  flex: 1 1 200px;
+  align-self: stretch;
+  min-height: 160px;
+  max-height: 300px;
+}
+
+#workspace .path,
+#details-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#recordings > #details {
+  align-items: stretch;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* enough for most recordings, so that selecting another one doesn't move everything below this */
+[data-local] #details {
+  min-height: 380px;
+}
+
+#details .empty {
+  color: var(--muted);
+}
+
+#details-channels {
+  display: grid;
+  gap: 10px;
+}
+
+#details .field {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: baseline;
+}
+
+#details .field .buttons {
+  margin-top: 4px;
+}
+
+#details .field :is(button, .button) {
+  padding: 3px 10px;
+}
+
+#open-recording {
+  align-self: flex-start;
+}
+
+/* In the hosted app, the messages are next to the actions. In the native window, they're below them. */
+#lower {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 16px;
+}
+
+[data-local] #lower {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* as tall as either tab, so that choosing the other one doesn't move the messages */
+[data-local] #actions {
+  min-height: 168px;
+}
+
+@media (max-width: 860px) {
+  #recordings,
+  #lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* the progress bar uses some of the space for messages, so this is always the same height */
+#messages {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 240px;
+}
+
+[data-local] #messages {
+  position: static;
+  height: 180px;
+}
+
+#message-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--field);
+  /* pywebview prevents text from being selected by default */
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#message-log > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--divider);
+}
+
+#message-log time {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#message-log span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#message-log button {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+#message-log .warning {
+  color: var(--notice-text);
+  background: var(--notice);
+}
+
+#message-log .error {
+  border-radius: 0;
+  color: var(--error-text);
+  background: var(--error);
+}
+
+#message-log :is(.warning, .error) time {
+  color: inherit;
+}
+
+/* a button, and why it can't be used or what to check first. The text can't move the button. */
+.start {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.start > button {
+  flex-shrink: 0;
+}
+
+.start > :not(button) {
+  flex: 1;
+  min-width: 0;
+}
+
+.start p {
+  margin: 0;
+}
+
+.start p:not(.notice, .error, :empty) {
+  padding: 7px 0;
+}
+
+.start p:is(.notice, .error) {
+  padding: 7px 12px;
+}
+
+#actions [role="tablist"] {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+#actions [role="tab"] {
+  margin-bottom: -1px;
+  border-color: transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: none;
+}
+
+#actions [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+#training-result {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+#training-result table {
   border-collapse: collapse;
 }
 
-#training-table table {
-  width: 100%;
-}
-
-#training :is(th, td) {
+#training-result :is(th, td) {
   padding: 6px 14px 6px 0;
   border-bottom: 1px solid var(--divider);
   text-align: left;
   font-weight: 400;
 }
 
-#training thead :is(th, td) {
+#training-result thead th {
   font-size: 12px;
   color: var(--muted);
 }
 
-#training tbody th {
-  overflow-wrap: anywhere;
-}
-
-#training-table td select {
-  display: block;
-  width: 190px;
-}
-
-#training-table td select + select {
-  margin-top: 4px;
-}
-
-#training-table .problem {
-  color: var(--error-text);
-}
-
-#training button.dismiss:hover:enabled {
-  background: var(--control-hover);
-}
-
-#training-progress {
+#workspace-progress {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 6px 12px;
 }
 
-#training-progress span,
-#training-progress small {
+#workspace-progress :is(span, small) {
   grid-column: 1 / -1;
-}
-
-#training-progress span {
   overflow-wrap: anywhere;
 }
 
-#training-progress progress {
+#workspace-progress progress {
   width: 100%;
 }
 
-#confirm-training {
-  width: min(440px, calc(100vw - 32px));
+#batch-model,
+#batch-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+#batch-model-status:not(.notice, .error) {
+  color: var(--muted);
+}
+
+#batch-min-bout-length {
+  margin-left: 6px;
+}
+
+#confirm {
+  width: min(480px, calc(100vw - 32px));
+}
+
+/* there could be hundreds of files */
+#confirm ul {
+  max-height: 40vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 #scoring {
@@ -912,19 +1201,46 @@ dialog header {
   background: var(--surface);
 }
 
-#guide table {
+.guide > header + p {
+  margin-top: 20px;
+}
+
+.guide table {
   border-collapse: collapse;
 }
 
-#guide td {
+.guide td {
   padding: 5px 16px 5px 0;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
 
 #settings {
+  width: min(760px, calc(100vw - 32px));
   /* keep the header from covering fields that are focused with the keyboard */
   scroll-padding-top: 72px;
+}
+
+#settings-groups {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  /* about as tall as the brain states, so that the size doesn't change with each group */
+  min-height: 440px;
+  margin-top: 16px;
+}
+
+#settings-groups h3 {
+  margin-top: 0;
+}
+
+@media (max-width: 720px) {
+  #settings-groups {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 16px;
+  }
 }
 
 #settings .error {
@@ -970,6 +1286,13 @@ dialog header {
 #settings .row label {
   display: grid;
   gap: 4px;
+}
+
+#settings .theme-setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 #settings .button {

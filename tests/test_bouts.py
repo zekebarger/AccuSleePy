@@ -1,6 +1,7 @@
 from operator import attrgetter
 
 import numpy as np
+import pytest
 
 from accusleepy.bouts import (
     Bout,
@@ -84,3 +85,45 @@ def test_long_bout_sequence():
         labels=labels, epoch_length=1, min_bout_length=2
     )
     assert np.array_equal(new_labels, [1] * 2000 + [2] * 2000)
+
+
+@pytest.mark.parametrize(
+    "labels,kept,expected",
+    [
+        # nothing in the short bout has to be kept
+        ("1112111", [0, 1, 2, 4, 5, 6], "1111111"),
+        ("1112111", [3], "1112111"),
+        # part of the short bout does
+        ("111221111", [4], "111221111"),
+        # consecutive short bouts, with an odd or even number of them
+        ("1112121111", [5], "1112121111"),
+        ("11121212222", [3], "11121212222"),
+        # other short bouts are still changed, including longer ones
+        ("111211112111", [3], "111211111111"),
+        ("1112111221111", [3], "1112111111111"),
+    ],
+)
+def test_keep_labels(labels, kept, expected):
+    """Don't change short bouts if they have labels that should be kept"""
+    keep = np.isin(np.arange(len(labels)), kept)
+    new_labels = enforce_min_bout_length(
+        labels=np.array([int(label) for label in labels]),
+        epoch_length=1,
+        min_bout_length=3,
+        keep=keep,
+    )
+    assert "".join(map(str, new_labels)) == expected
+
+
+def test_keep_random_labels():
+    """Labels that should be kept never change, and the others only do if it's allowed"""
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        labels = rng.integers(1, 4, 60).repeat(rng.integers(1, 5, 60))
+        keep = rng.random(labels.size) < rng.choice([0.01, 0.1, 0.5])
+        new_labels = enforce_min_bout_length(labels.copy(), 1, 4, keep)
+        assert np.array_equal(new_labels[keep], labels[keep])
+        # doing it again doesn't change anything
+        assert np.array_equal(
+            enforce_min_bout_length(new_labels.copy(), 1, 4, keep), new_labels
+        )

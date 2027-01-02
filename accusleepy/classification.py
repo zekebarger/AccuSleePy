@@ -1,6 +1,7 @@
 """Model training and brain state classification."""
 
 import os
+from collections.abc import Callable, Iterable
 
 import numpy as np
 import pandas as pd
@@ -22,6 +23,9 @@ from accusleepy.inference import (
 )
 from accusleepy.models import SSANN
 from accusleepy.signal_processing import create_eeg_emg_image
+
+# number of epochs to score at once, which limits how much memory is needed
+SCORING_BATCH_SIZE = 1024
 
 
 class AccuSleepImageDataset(Dataset):
@@ -105,7 +109,29 @@ def train_ssann(
         img_dir=img_dir,
         hyperparameters=hyperparameters,
     )
+    return train_with_batches(
+        train_dataloader, training_class_balance, n_classes, hyperparameters
+    )
 
+
+def train_with_batches(
+    batches: Iterable[tuple[torch.Tensor, torch.Tensor]],
+    training_class_balance: np.ndarray,
+    n_classes: int,
+    hyperparameters: Hyperparameters,
+    after_batch: Callable[[torch.Tensor], object] | None = None,
+) -> SSANN:
+    """Train a SSANN classification model, using images from any source
+
+    :param batches: images and their classes. This is used once per training epoch, and
+        should be in a different order each time.
+    :param training_class_balance: proportion of each class in the training set
+    :param n_classes: number of classes the model will learn
+    :param hyperparameters: model training hyperparameters
+    :param after_batch: called with the loss of each batch. If this is None, progress is
+        shown in the terminal instead.
+    :return: trained Sleep Scoring Artificial Neural Network model
+    """
     device = get_device()
     model = SSANN(n_classes=n_classes)
     model.to(device)
@@ -121,8 +147,8 @@ def train_ssann(
         momentum=hyperparameters.momentum,
     )
 
-    for _ in trange(hyperparameters.training_epochs):
-        for data in train_dataloader:
+    for _ in trange(hyperparameters.training_epochs, disable=after_batch is not None):
+        for data in batches:
             inputs, labels = data
             (inputs, labels) = (inputs.to(device), labels.to(device))
             optimizer.zero_grad()
@@ -130,8 +156,41 @@ def train_ssann(
             loss = criterion(outputs, labels)
             loss.backward()
             optimizer.step()
+            if after_batch is not None:
+                after_batch(loss.detach())
 
     return model
+
+
+def run_model(
+    model: nn.Module,
+    img: np.ndarray,
+    epochs_per_img: int,
+    on_progress: Callable[[float], object] = lambda _: None,
+) -> np.ndarray:
+    """Get a model's output for each epoch of a recording
+
+    :param model: classification model
+    :param img: formatted EEG + EMG image, with padding - see format_img()
+    :param epochs_per_img: number of epochs for the model to consider
+    :param on_progress: called with the proportion that's done
+    :return: logits, with shape (epochs, classes)
+    """
+    device = get_device()
+    model = model.to(device)
+    model.eval()
+    n_padding = epochs_per_img - 1
+    n_epochs = img.shape[1] - n_padding
+    outputs = []
+    with torch.no_grad():
+        for start in range(0, n_epochs, SCORING_BATCH_SIZE):
+            stop = min(start + SCORING_BATCH_SIZE, n_epochs)
+            images = create_model_input(
+                img[:, start : stop + n_padding], epochs_per_img
+            )
+            outputs.append(model(torch.from_numpy(images).to(device)).cpu().numpy())
+            on_progress(stop / n_epochs)
+    return np.concatenate(outputs)
 
 
 def score_recording(
@@ -163,11 +222,6 @@ def score_recording(
     :param emg_filter: EMG filter parameters
     :return: brain state labels, confidence scores
     """
-    # prepare model
-    device = get_device()
-    model = model.to(device)
-    model.eval()
-
     # create and scale eeg+emg spectrogram
     img = create_eeg_emg_image(eeg, emg, sampling_rate, epoch_length, emg_filter)
     img, _ = mixture_z_score_img(
@@ -179,8 +233,6 @@ def score_recording(
     img = format_img(img=img, epochs_per_img=epochs_per_img, add_padding=True)
 
     # perform classification
-    images = torch.from_numpy(create_model_input(img, epochs_per_img)).to(device)
-    with torch.no_grad():
-        logits = model(images).cpu().numpy()
-
-    return interpret_model_output(logits, brain_state_set)
+    return interpret_model_output(
+        run_model(model, img, epochs_per_img), brain_state_set
+    )

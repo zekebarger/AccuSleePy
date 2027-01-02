@@ -3,10 +3,13 @@ import type { ModelInfo } from '../model'
 import type { ChannelChoice } from '../readers/edf'
 import type { DisplayScale } from '../signal'
 
-/** Settings and files needed to open a recording */
-export interface OpenRequest {
-  recording: File
-  labels: File | null
+/**
+ * Settings and files needed to open a recording. In the native window, the files stay outside of
+ * the page (see local/server.ts).
+ */
+export interface OpenRequest<FileType = File> {
+  recording: FileType
+  labels: FileType | null
   /** ignored if the recording is an EDF file, since those contain the sampling rate */
   samplingRate: number
   /** only for EDF files */
@@ -33,8 +36,8 @@ export interface ScoringRequest {
 }
 
 /** Settings and files needed to use a recording to train a model */
-export interface ProcessingRequest extends OpenRequest {
-  labels: File
+export interface ProcessingRequest<FileType = File> extends OpenRequest<FileType> {
+  labels: FileType
   epochsPerImage: number
 }
 
@@ -50,8 +53,14 @@ export interface TrainingRecording {
   warnings: string[]
 }
 
-export interface TrainingRequest {
-  recordings: TrainingRecording[]
+/**
+ * Where the epoch that a model scores is in each image. It's in the center by default, or at the end
+ * for real-time scoring.
+ */
+export type ModelType = 'default' | 'real-time'
+
+export interface TrainingRequest<RecordingType = TrainingRecording> {
+  recordings: RecordingType[]
   epochLength: number
   /** must be the same as when the recordings were processed */
   epochsPerImage: number
@@ -59,6 +68,8 @@ export interface TrainingRequest {
   hyperparameters: Hyperparameters
   /** proportion of epochs to use for calibrating confidence scores, instead of training */
   calibrationFraction: number
+  /** The hosted app can only train models with the "default" type. */
+  modelType: ModelType
 }
 
 export interface TrainedModel {
@@ -74,10 +85,13 @@ export interface TrainedModel {
 /**
  * Things the worker can do, with their inputs and outputs. All of them need a recording to be
  * open, except for the ones related to training. Those would interfere with it.
+ *
+ * In the native window, Python does these instead (see accusleepy/window/server.py). It has its own
+ * types of files and processed recordings.
  */
-export interface Tasks {
-  'open-model': { input: Blob; output: { id: number; info: ModelInfo } }
-  'open-calibration': { input: File; output: Calibration }
+export interface Tasks<FileType = File, RecordingType = TrainingRecording> {
+  'open-model': { input: Blob | FileType; output: { id: number; info: ModelInfo } }
+  'open-calibration': { input: FileType; output: Calibration }
   /** the input is the current labels */
   'create-calibration': { input: Int8Array; output: Calibration }
   score: {
@@ -86,8 +100,8 @@ export interface Tasks {
   }
   /** download everything that's needed for training, to find problems early */
   'prepare-training': { input: null; output: null }
-  'process-recording': { input: ProcessingRequest; output: TrainingRecording }
-  train: { input: TrainingRequest; output: TrainedModel }
+  'process-recording': { input: ProcessingRequest<FileType>; output: RecordingType }
+  train: { input: TrainingRequest<RecordingType>; output: TrainedModel }
 }
 
 export type TaskName = keyof Tasks

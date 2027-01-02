@@ -1,5 +1,7 @@
 """Neural network model definitions for sleep stage classification."""
 
+from typing import IO
+
 from torch import device, flatten, nn
 from torch import load as torch_load
 from torch import save as torch_save
@@ -43,7 +45,7 @@ class SSANN(nn.Module):
 
 def save_model(
     model: SSANN | ModelWithTemperature,
-    filename: str,
+    filename: str | IO[bytes],
     epoch_length: int | float,
     epochs_per_img: int,
     model_type: str,
@@ -53,7 +55,7 @@ def save_model(
     """Save classification model and its metadata
 
     :param model: classification model
-    :param filename: filename
+    :param filename: filename or file object
     :param epoch_length: epoch length used when training the model
     :param epochs_per_img: number of epochs in each model input
     :param model_type: default or real-time
